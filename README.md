@@ -4,7 +4,10 @@
 
 AeroVision provides windsurfing telemetry through a heads-up display and a coach application. A Raspberry Pi 4 running Android collects sensor data, drives Everysight Maverick glasses, and synchronizes sessions with the cloud.
 
-**Stage:** design and device integration. Maverick hardware tests run on the Android Pi; production application projects have not been initialized. Team members: pending confirmation.
+**Stage:** device integration and a [native Android session UI](raspberry_pi_hub/README.md)
+using synthetic metrics. Sensor acquisition and session recording are not implemented
+in the hub. Maverick bench tests run separately on the Android Pi. Team members:
+pending confirmation.
 
 ## Project guide
 
@@ -52,7 +55,7 @@ Planned quantities for one rider; equipment availability remains to be confirmed
 | Component | Tested version |
 | --- | --- |
 | Pi Android image and API level | emteria 14.16.0, Android 14 / API 34, arm64-v8a; Maverick handshake verified; image checksum not recorded |
-| Hub build tools and dependencies | Pending |
+| Hub session UI | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36, minimum API 30, Maverick SDK 2.6.2; synthetic UI tested on Pi Android 14/API 34; see [verification](raspberry_pi_hub/README.md#verification) |
 | Maverick test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JDK 25.0.3 |
 | Maverick SDK and device firmware | SDK 2.6.2; firmware reported by SDK: 124; handshake, IMU read, visible HUD write and Pi HUD preview verified; [bench limitations](<Unit Tests/maverick/README.md>) |
 | Flutter and backend dependencies | Pending |

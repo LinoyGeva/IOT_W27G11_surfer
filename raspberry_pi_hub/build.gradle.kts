@@ -1,0 +1,97 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application") version "9.0.1"
+}
+
+val secrets = Properties().apply {
+    val source = file("SECRETS.local.properties")
+    if (source.isFile) source.inputStream().use { load(it) }
+}
+repositories {
+    google()
+    mavenCentral()
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = uri("https://maven.pkg.github.com/everysight-maverick/m1-android-maven")
+                credentials {
+                    username = providers.environmentVariable("GITHUB_ACTOR")
+                        .getOrElse(secrets.getProperty("github.user", ""))
+                    password = providers.environmentVariable("GITHUB_TOKEN")
+                        .getOrElse(secrets.getProperty("github.token", ""))
+                }
+            }
+        }
+        filter { includeGroup("com.everysight") }
+    }
+}
+
+// Public build configuration; see Parameters/README.md.
+val simulatorEnabled = providers.gradleProperty("simulatorEnabled").getOrElse("true").also {
+    require(it == "true" || it == "false") { "simulatorEnabled must be true or false" }
+}
+val speedUnit = providers.gradleProperty("speedUnit").getOrElse("km/h").also {
+    require(it == "km/h" || it == "knots") { "speedUnit must be km/h or knots" }
+}
+
+abstract class PrepareSdkKey : DefaultTask() {
+    @get:Optional @get:InputFile abstract val key: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @TaskAction fun prepare() {
+        val destination = outputDirectory.get().asFile.apply { mkdirs() }.resolve("sdk.key")
+        val source = key.orNull?.asFile
+        if (source != null) {
+            check(source.length() > 0) { "SDK key is empty" }
+            source.copyTo(destination, overwrite = true)
+        } else {
+            destination.delete()
+        }
+    }
+}
+val prepareSdkKey = tasks.register<PrepareSdkKey>("prepareSdkKey") {
+    val source = rootDir.resolve("../glasses_sdk.key")
+    if (source.isFile) key.set(source)
+    outputDirectory.set(layout.buildDirectory.dir("generated/sdkAssets"))
+}
+
+android {
+    namespace = "org.aerovision.hub"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "org.aerovision.hub"
+        minSdk = 30
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
+        buildConfigField("String", "SPEED_UNIT", "\"$speedUnit\"")
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets {
+        getByName("main") {
+            manifest.srcFile("main/AndroidManifest.xml")
+            kotlin.directories.apply { clear(); addAll(listOf("main", "maverick", "garmin_hrm", "vakaros_atlas")) }
+            res.directories.apply { clear(); add("main/res") }
+        }
+        getByName("test").kotlin.directories.apply { clear(); add("tests/unit") }
+        getByName("androidTest").kotlin.directories.apply { clear(); add("tests/android") }
+    }
+}
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(prepareSdkKey, PrepareSdkKey::outputDirectory)
+}
+dependencies {
+    implementation("androidx.activity:activity:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.9.0")
+    implementation("com.everysight:evskit:2.6.2")
+    implementation("com.everysight:nativeevskit:2.6.2")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+}

@@ -4,13 +4,12 @@ The Garmin and Atlas experiments have moved to
 [sensor_understanding/](../sensor_understanding/README.md). They investigate the
 sensors before integration and are separate from the Raspberry Pi implementation.
 
-Implementation unit tests will be added when the Android/Pi code is initialized.
-They should exercise the production decoders, state handling and other isolated
-logic, using the module's configured test source sets. BLE/hardware checks and
-end-to-end integration checks must be identified separately.
-
-No production Android/Pi unit-test suite is implemented yet. Follow
-[Development](../Documentation/DEVELOPMENT.md) when introducing it.
+The production Android session UI has unit and instrumentation tests in
+`raspberry_pi_hub/tests/`, using the module's configured source sets. See the
+[hub guide](../raspberry_pi_hub/README.md) for commands, coverage, evidence and the
+separate opt-in physical-display test. Sensor decoders and broader system
+integration remain unimplemented. Follow [Development](../Documentation/DEVELOPMENT.md)
+for future verification.
 
 [Maverick hardware integration](maverick/README.md) uses a standalone Android
 test fixture in this directory, separate from the production hub. It is being

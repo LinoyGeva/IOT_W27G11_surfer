@@ -3,12 +3,12 @@
 ## Implementation sequence
 
 1. Select and boot Android on the Pi. Record image source, release/checksum, API level, ABI, power setup and Bluetooth/Wi-Fi behavior.
-2. Initialize the Android project in `raspberry_pi_hub/` and map its source sets to the four folders listed in the [hub guide](../raspberry_pi_hub/README.md). Keep the flat layout; Java/Kotlin package declarations do not require the repository to mirror a long package path.
+2. Extend the UI-only Android project in `raspberry_pi_hub/`, whose source sets map to the four folders listed in the [hub guide](../raspberry_pi_hub/README.md). Keep the flat layout; Java/Kotlin package declarations do not require the repository to mirror a long package path.
 3. Run a minimal app and the Maverick vendor sample on the actual Pi. Verify an HRM notification and investigate Atlas live access before committing to its fields.
 4. Agree on one sample contract. Implement sensor → telemetry → HUD, then local persistence, cloud ingestion and coach display.
 5. Test concurrent links and interruption/recovery before adding further features.
 
-Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. Framework projects and dependency versions are not supplied by this scaffold.
+Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub has a session UI build; the coach and backend remain scaffolds.
 
 ## Configuration
 
@@ -30,8 +30,8 @@ Keep exploratory sensor receivers, protocol notes and bench experiments in
 [sensor_understanding](../sensor_understanding/README.md), under one subdirectory
 per sensor. Their local decoder/harness regression checks remain alongside those
 tools; they are not the Android/Pi implementation's test suite. Add unit tests
-for production logic and separate Android runtime/hardware tests when the build
-project is initialized, using its configured source sets. See
+for production logic and separate Android runtime/hardware tests using the hub's
+configured source sets. See
 [implementation test guidance](<../Unit Tests/README.md>).
 
 For a hardware result, record the commit, device/image/SDK versions, setup, input mode, expected behavior, observed result and limitation. Report measured latency and losses with the clock method and workload. Synthetic or replay input must remain identifiable throughout the pipeline.
