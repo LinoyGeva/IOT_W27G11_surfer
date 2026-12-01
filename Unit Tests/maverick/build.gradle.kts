@@ -5,6 +5,8 @@ plugins {
     id("com.android.application") version "9.0.1"
 }
 
+val maverickVersion = "2.6.2"
+
 val secrets = Properties().apply {
     val file = file("SECRETS.local.properties")
     if (file.isFile) file.inputStream().use { load(it) }
@@ -71,10 +73,10 @@ val maverickSdk by configurations.creating {
     attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
 }
 dependencies {
-    maverickSdk("com.everysight:evskit:2.6.1")
-    maverickSdk("com.everysight:nativeevskit:2.6.1")
-    implementation("com.everysight:evskit:2.6.1")
-    implementation("com.everysight:nativeevskit:2.6.1")
+    maverickSdk("com.everysight:evskit:$maverickVersion")
+    maverickSdk("com.everysight:nativeevskit:$maverickVersion")
+    implementation("com.everysight:evskit:$maverickVersion")
+    implementation("com.everysight:nativeevskit:$maverickVersion")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
@@ -91,6 +93,9 @@ tasks.register("verifySdk") {
                 if (artifact.extension == "aar") {
                     check(archive.getEntry("AndroidManifest.xml") != null) { "Invalid AAR: ${artifact.name}" }
                     check(archive.getEntry("classes.jar") != null) { "Missing SDK classes: ${artifact.name}" }
+                    check(archive.getEntry("jni/arm64-v8a/libEvsSim.so") != null) {
+                        "Missing ARM64 HUD preview renderer: ${artifact.name}"
+                    }
                     val abis = archive.entries().asSequence()
                         .map { it.name }.filter { it.startsWith("jni/") && it.endsWith(".so") }
                         .map { it.split('/')[1] }.toSortedSet()

@@ -38,7 +38,7 @@ uses **two separate credentials**:
 
 - Root `glasses_sdk.key`: existing, ignored glasses developer license. Later,
   package it as `sdk.key` in the local test APK; never log its contents.
-- GitHub username + token with `read:packages`: downloads SDK **2.6.1**.
+- GitHub username + token with `read:packages`: downloads SDK **2.6.2**.
   Set `github.user` and `github.token` in the ignored `SECRETS.local.properties`
   in this folder, or set `GITHUB_ACTOR` and `GITHUB_TOKEN`.
 
@@ -125,6 +125,17 @@ text, alternating one second visible / one second hidden for 16 seconds. It then
 removes the screen, turns off the display and disconnects. The runner checks
 connection and write completion; the user must confirm visibility and blinking.
 
+The Pi screen opens a live HUD preview during this test. It uses the SDK's native
+ARM64 renderer and receives the same outgoing drawing commands as the connected
+glasses, with the image scaled to fit while preserving its aspect ratio. Compare
+the message and blinking on both displays. The preview closes on test exit.
+
+SDK 2.6.2 supplies `libEvsSim.so`, missing from 2.6.1. The preview uses that
+version's `PreviewView`; it is an SDK-rendered view, not optical capture or proof
+that every command reached the physical display. Physical validation is still
+required. This Pi-only preview requires ARM64 and does not switch the connection
+to the desktop UDP simulator.
+
 ## Laptop logs
 
 Use ADB logcat over USB initially; it needs no extra logging service. The test
@@ -176,3 +187,15 @@ Successful data delivery is separate from the user's physical validation.
   zero failures). The user confirmed the green message and blinking were visible.
   Runner reports, logs, source hashes and manual confirmation are local under
   `local_data/maverick/phase4-20261124/` (ignored).
+
+## Verification — 2026-12-01
+
+- Updated the test fixture to SDK 2.6.2 for its ARM64 native preview renderer.
+  `verifySdk`, both APK builds and `lintDebug` passed.
+- The user ran all three tests independently. Pi logs report PASS for handshake,
+  IMU delivery and HUD; captured IMU/HUD runner reports have zero failures.
+- Pi-screen captures show the native-rendered green message and its blank blink
+  state. The user confirmed that the preview and physical glasses matched.
+  The preview detached after test cleanup. No overlay permission was required.
+- Setup, logs, runner reports, source hashes, Pi frames and manual confirmation
+  are local under `local_data/maverick/preview-20261201/` (ignored).

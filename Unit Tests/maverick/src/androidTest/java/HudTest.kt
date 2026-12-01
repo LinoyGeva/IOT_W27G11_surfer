@@ -5,7 +5,10 @@ import UIKit.app.data.Align
 import UIKit.app.data.EvsColor
 import UIKit.app.resources.Font
 import UIKit.widgets.Text
+import android.app.Activity
+import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -15,6 +18,8 @@ class HudTest {
     fun blinkMessage() {
         MaverickSession("hud").use { glasses ->
             glasses.connect()
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            var preview: Activity? = null
             val text = Text()
             val screen = object : Screen() {
                 override fun onCreate() {
@@ -27,6 +32,12 @@ class HudTest {
                 }
             }
             try {
+                preview = instrumentation.startActivitySync(
+                    Intent(instrumentation.targetContext, HudPreviewActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                instrumentation.waitForIdleSync()
+                glasses.log("PREVIEW_START source=sdk_commands target=pi")
                 glasses.onMain {
                     glasses.app.screens().addScreen(screen)
                     glasses.app.display().turnDisplayOn()
@@ -47,8 +58,10 @@ class HudTest {
                     text.setVisibility(false)
                     glasses.app.screens().removeScreen(screen)
                     glasses.app.display().turnDisplayOff()
+                    preview?.finish()
                     glasses.log("HUD_STOP")
                 }
+                instrumentation.waitForIdleSync()
             }
             glasses.log("PASS test=hud writes_completed=true manual_validation=pending")
         }
