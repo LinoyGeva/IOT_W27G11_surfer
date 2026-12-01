@@ -15,3 +15,6 @@ No production Android/Pi unit-test suite is implemented yet. Follow
 [Maverick hardware integration](maverick/README.md) uses a standalone Android
 test fixture in this directory, separate from the production hub. It is being
 introduced in four verified phases, starting with MCP and SDK dependency setup.
+
+[Garmin HRM tests](garmin_hrm/README.md) is a standalone Flutter fixture with
+synthetic-data unit tests and a live Bluetooth heart-rate check on the Pi.
