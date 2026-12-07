@@ -66,3 +66,12 @@ class AtlasSetup {
         activationSent = true
     }
 }
+
+// Bound repeated failures; only valid telemetry or an explicit new run resets the budget.
+class AtlasRetries {
+    var attempt = 0
+        private set
+    fun nextDelayMs(): Long? = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L).getOrNull(attempt)
+        ?.also { attempt++ }
+    fun reset() { attempt = 0 }
+}

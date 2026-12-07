@@ -33,10 +33,19 @@ class AtlasBle(
     private var scanTarget: String? = null
     private var scanCount = 0
     private var atlasHintCount = 0
-    private val deadline = Runnable { fail("Timeout: $phase. Disconnect, then scan to retry.") }
+    private var reconnectAddress: String? = null
+    private val retries = AtlasRetries()
+    private val reconnect = Runnable {
+        val target = reconnectAddress
+        if (target != null) guard {
+            check(adapter?.isEnabled == true) { "Bluetooth is disabled" }
+            openConnection(checkNotNull(adapter).getRemoteDevice(target))
+        }
+    }
+    private val deadline = Runnable { fail("Timeout: $phase") }
     private val scanEnd = Runnable {
         stopScan()
-        if (scanTarget != null) fail("Device not detected: $scanTarget. Retry the start command.")
+        if (scanTarget != null) fail("Device not detected: $scanTarget")
         else report("SCAN_COMPLETE sources=$scanCount atlas_hints=$atlasHintCount. Select an exact address to connect.")
     }
 
@@ -57,12 +66,17 @@ class AtlasBle(
     }
 
     private fun guard(action: () -> Unit) {
-        try { action() } catch (e: Exception) { fail("${e.javaClass.simpleName}: ${e.message}") }
+        try { action() } catch (e: Exception) {
+            Log.e("VakarosTest", "GATT failure phase=$phase", e)
+            fail("${e.javaClass.simpleName}: ${e.message}")
+        }
     }
 
     fun scan(targetAddress: String? = null) = guard {
         close()
         scanTarget = targetAddress
+        reconnectAddress = targetAddress
+        address = targetAddress ?: "none"
         scanCount = 0
         atlasHintCount = 0
         check(adapter?.isEnabled == true) { "Enable Bluetooth on the Pi, then scan again" }
@@ -99,6 +113,12 @@ class AtlasBle(
 
     fun connect(selected: BluetoothDevice) = guard {
         close()
+        reconnectAddress = selected.address
+        openConnection(selected)
+    }
+
+    private fun openConnection(selected: BluetoothDevice) {
+        closeTransport()
         address = selected.address
         setup = AtlasSetup()
         count = 0
@@ -122,6 +142,14 @@ class AtlasBle(
     }
 
     fun close() {
+        handler.removeCallbacks(reconnect)
+        reconnectAddress = null
+        retries.reset()
+        closeTransport()
+        address = "none"
+    }
+
+    private fun closeTransport() {
         stopScan()
         handler.removeCallbacks(deadline)
         val old = gatt
@@ -131,13 +159,21 @@ class AtlasBle(
             runCatching { old.close() }.onFailure { log("GATT cleanup: $it") }
         }
         clear()
-        address = "none"
     }
 
     private fun fail(message: String) {
-        // Log identity before close clears the connection.
         report("FAILED: $message")
-        close()
+        closeTransport()
+        handler.removeCallbacks(reconnect)
+        if (reconnectAddress != null) {
+            val delay = retries.nextDelayMs()
+            if (delay != null) {
+                report("RETRY ${retries.attempt}/5 same_device=$reconnectAddress delay_ms=$delay")
+                handler.postDelayed(reconnect, delay)
+            } else {
+                report("RETRIES_EXHAUSTED same_device=$reconnectAddress. Service remains running; scan or repeat start to retry.")
+            }
+        }
     }
 
     private fun active(connection: BluetoothGatt, action: () -> Unit) {
@@ -162,8 +198,10 @@ class AtlasBle(
         }
         val characteristic = connection.getService(AtlasProtocol.SERVICE).getCharacteristic(next)
         awaitStep("Subscribing to $next…")
+        log("GATT local_notify uuid=$next instance_id=${characteristic.instanceId}")
         check(connection.setCharacteristicNotification(characteristic, true)) { "Local notification routing failed" }
         val descriptor = checkNotNull(characteristic.getDescriptor(AtlasProtocol.CCCD)) { "Missing CCCD: $next" }
+        log("GATT cccd_write characteristic=$next descriptor=${descriptor.uuid}")
         val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         val accepted = if (Build.VERSION.SDK_INT >= 33) {
             connection.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
@@ -182,7 +220,7 @@ class AtlasBle(
                     awaitStep("CONNECTED; discovering Atlas services…")
                     check(connection.discoverServices()) { "Service discovery rejected" }
                 }
-                BluetoothProfile.STATE_DISCONNECTED -> fail("Device disconnected. Scan to retry.")
+                BluetoothProfile.STATE_DISCONNECTED -> fail("Device disconnected")
             }
         }
 
@@ -228,7 +266,10 @@ class AtlasBle(
             val sample = AtlasProtocol.decode(channel, bytes)
             if (sample != null) {
                 handler.removeCallbacks(deadline)
-                if (count++ == 0L) report("STREAMING from $address; compare GPS and angles with Atlas")
+                if (count++ == 0L) {
+                    retries.reset()
+                    report("STREAMING from $address; compare GPS and angles with Atlas")
+                }
                 log("VALUE n=$count mono_ms=$receivedMs heel_trim_verified=false heading_verified=false cog_mapping=human_screen_confirmed sog_mapping=human_screen_confirmed $sample sog_knots=${sample.sogKnots} trim_signed=${AtlasProtocol.signed(sample.trimRaw)} heel_signed=${AtlasProtocol.signed(sample.heelRaw)}")
                 reading(sample, receivedMs)
             }
