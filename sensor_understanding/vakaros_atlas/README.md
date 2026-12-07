@@ -126,13 +126,36 @@ binary32 values.
 | 16–19 | 4 | F32 LE | Heading candidate; true/magnetic reference and corrections unverified |
 | 20–23 | 4 | F32 LE | Trim candidate in degrees; mapping supported by the comparison in the history |
 | 24–27 | 4 | F32 LE | Heel candidate in degrees; mapping supported by the comparison in the history |
-| 28–31 | 4 | F32 LE | Unvalidated scalar; external code calls this speed, but units/meaning are not established here |
-| 32–34 | 3 | Opaque | Unknown tail; do not assume flags, battery, sequence or checksum semantics |
+| 28–31 | 4 | F32 LE | SOG in m/s; user confirmed agreement with the Atlas screen after conversion to knots. See the [investigation](INVESTIGATION.md#13-inspecting-the-unknown-live-scalar-at-offset-28) |
+| 32–33 | 2 | U16 LE | COG in whole degrees, 0–359; user confirmed agreement with the Atlas COG screen. See [investigation](INVESTIGATION.md#14-two-byte-cog-candidate-at-offset-32) |
+| 34 | 1 | Opaque | Observed `01` in the analyzed captures; meaning unknown, not an established fix/validity flag |
 
-The current code intentionally exposes only the two angle candidates and raw
-packet evidence. It does not turn the other candidates into verified metrics.
+The Python bench receiver exposes only the two angle candidates and raw
+packet evidence. The standalone Android test also displays SOG and coordinate/
+heading candidates and native COG. The heading candidate is labelled unverified,
+not `hdg_true`; SOG and COG screen agreement were confirmed by the user.
 Quaternion values used during the earlier investigation came from recorded VKX
 logs and are not decoded from this live message.
+
+The vendor lists [SOG and COG as GPS measurements](https://www.vakaros.com/en-eu/products/wireless-sailing-instrument-bundle-1).
+Its [VKX recorded-log format](https://github.com/vakaros/vkx#0x02-position-velocity-and-orientation)
+has explicit SOG (m/s) and COG (radians), but that is a different packet layout.
+That format alone does not establish offsets in this live BLE message; the SOG
+mapping above was subsequently confirmed by the user's screen comparison.
+Display knots as `sog_m_s × 3600 / 1852`, preserving the raw m/s value.
+COG uses a two-byte integer, not a float. Do not label the heading
+candidate at offset 16 as COG. Calculating speed/course from successive coordinate
+candidates would be a separate derived estimate with position noise and time
+uncertainty, not a decoded native SOG/COG field.
+
+A position-based COG estimate can use the [bearing from one GPS position to the next](https://www.movable-type.co.uk/scripts/latlong.html#bearing),
+expressed in degrees clockwise from geographic north. A single position is
+insufficient. Coincident positions have no travel direction; small changes due
+to GPS drift can give unstable bearings. If added, expose this as **estimated
+COG from positions**, with unavailable output when movement cannot be resolved.
+This does not identify the native Atlas COG field or establish how the Atlas
+computes the COG in its CSV. The current fixture shows direct two-byte native
+COG instead of calculating this estimate.
 
 ### Angle extraction and signed display
 

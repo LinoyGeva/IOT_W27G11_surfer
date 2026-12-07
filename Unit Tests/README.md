@@ -17,3 +17,8 @@ introduced in four verified phases, starting with MCP and SDK dependency setup.
 
 [Garmin HRM tests](garmin_hrm/README.md) is a standalone Flutter fixture with
 synthetic-data unit tests and a live Bluetooth heart-rate check on the Pi.
+
+[Vakaros Atlas tests](vakaros_atlas/README.md) is a standalone native Android
+fixture with synthetic discovery/setup/decoder checks, live BLE detection and
+connection, and Logcat values for human GPS, trim and heel validation. It runs
+from ADB without a screen; its optional Pi display shows the same live receiver.

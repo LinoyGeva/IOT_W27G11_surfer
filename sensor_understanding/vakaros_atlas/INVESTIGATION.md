@@ -299,6 +299,138 @@ experimental paths were removed with them. The final cleanup verification is
 recorded in the task result rather than reusing historical test counts as a
 hardware claim.
 
+## 13. Inspecting the unknown live scalar at offset 28
+
+On 2026-12-07, the user rejected the test screen's suggestion that Scalar @28
+was speed and requested inspection. The fixture initially described it solely
+as an unknown field. The [specification](README.md#main-live-packet-layout) owns the
+field mapping and the distinction between live BLE and recorded SOG/COG.
+
+An offline analysis decoded 8,560 existing 35-byte `02 0a` packets: 520 from
+the phone capture, 6,865 from four direct Mac recordings, and 1,175 from retained
+Pi Logcat. The analysis was **replay of originally live captures**, not a new
+controlled movement experiment. All Scalar @28 values were finite and
+nonnegative, spanning approximately `0.000000207` to `6.67948`; the Pi subset
+spanned `0.19685`–`2.79851`, with median `0.91868`. At this stage these were raw
+numbers without assigned units.
+
+To test relationships without guessing a label, the analysis compared Scalar
+@28 with position-displacement rate calculated from coordinate candidates and
+host reception intervals, and separately with wrapped heading/trim/heel changes.
+At approximately one-second windows, the longest Mac capture (5,794 packets)
+gave Pearson correlation `0.779` with coordinate-displacement rate and `0.072`
+with the norm of the three Euler-angle changes per second. The Pi subset gave
+`0.728` and `0.145`, respectively. This suggests a stronger relationship to
+the GNSS position solution than to angular movement in these captures. It
+does **not** identify the field or distinguish physical movement from GNSS
+drift, speed from an uncertainty metric, or establish units. The comparisons
+are descriptive; no statistical independence or calibration is claimed.
+
+During this inspection, the user reported that the stationary Atlas screen
+showed `0–2 knots` while Scalar @28 stayed below approximately `1.7`. This is a
+human-reported range comparison, not synchronized pairs. The Atlas's nonzero
+stationary speed is consistent with GNSS drift in this setup. It does not prove
+that Scalar @28 is unrelated to SOG: different units or damping remain possible.
+For comparison only, `1.7 m/s` converts to approximately `3.30 knots`; this range
+comparison alone did not justify assigning a unit to the field.
+
+The user subsequently supplied approximate simultaneous `(Atlas knots,
+Scalar @28)` pairs: `(2.2, 1.02)`, `(0.8, ~0.5)`, `(1.1, ~0.7)`. Treating the
+scalar as m/s and multiplying by `3600 / 1852` predicts `1.98`, `0.97` and
+`1.36 knots`, respectively. This is a closer match than treating the scalar
+itself as knots, and supports **GNSS SOG in m/s as the leading hypothesis**.
+These human-reported pairs have no common recorded timestamp, and the latter
+two scalar values were approximate; device/display damping was not measured.
+This does not establish exact screen agreement or native field semantics.
+
+A second descriptive check averaged the scalar over three-second windows with
+more than three metres of candidate-coordinate displacement. In the longest
+Mac capture, 1,141 such overlapping windows had correlation `0.865` with
+coordinate-displacement rate; the median ratio `(displacement m / host seconds)
+to averaged raw scalar was `1.031`. This is consistent with an m/s scale, but
+coordinate drift, quantization, host timing and path curvature prevent it from
+being a unit calibration. Local `scaling-diagnostic.json` retains these results.
+
+For further human comparison, the fixture initially displayed the raw field and a
+separate conditional **If @28 is m/s: … kn (unverified)** line. It does not
+establish field semantics on its own.
+
+The user then explicitly confirmed: **“verified the value now matched”** after
+comparing the converted display with the Atlas. This is the human acceptance
+evidence for the [current SOG mapping](README.md#main-live-packet-layout) on the
+tested setup. No additional exact paired values, acceptance tolerance or
+independent velocity reference were supplied. The Android fixture consequently
+names the field SOG, preserves raw m/s, and displays/logs knots. This confirmation
+applies to SOG screen agreement; it does not validate COG, coordinates, trim/heel
+calibration or absolute GNSS accuracy.
+
+The retained external protocol source calls this value `field_6`; that name is
+not a definition. Its speculative COG read at offset 32 would require at least
+36 bytes, while all packets analyzed here have 35 bytes. It cannot establish
+a complete F32 COG there. The older CSV/recorded-data comparison also has the
+previously documented source-clock discrepancy, so it was not silently aligned
+to assign a speed unit to this live scalar.
+
+Reproduction code, source hashes, decoded fields and the numeric summary are
+local and ignored under `local_data/vakaros_atlas/scalar-inspection-20261207/`
+(`analyze_scalar.py`, `fields.csv`, `summary.json`). The Pi source copy is
+`pi-fixture-20261207/logcat-scalar-inspection.txt`. Further accuracy/range checks
+can record usable-fix stationary, rotation-only and known-speed straight-line
+movement with display units and GPS damping recorded. At this stage locating live
+COG required its own screen/packet comparison, later recorded in section 14.
+The SOG mapping was accepted from the
+user's confirmation, not from correlation alone.
+
+## 14. Two-byte COG candidate at offset 32
+
+On 2026-12-07 the user asked whether a native COG field might exist in the live
+packet. Rechecking all 8,560 packets from the six sources in section 13 found
+that bytes 32–33, interpreted as **unsigned 16-bit little endian**, span exactly
+`0–359`, covering all 360 integer values with none outside that range. Byte 34
+was `01` throughout this dataset; its meaning remains unknown.
+
+The earlier rejection applied to the external parser's **four-byte float** at
+offset 32: it cannot fit in 35 bytes. That did not rule out a two-byte integer.
+The old three-byte-unknown-tail interpretation was therefore too broad.
+
+In the longest Mac capture, the integer's median circular difference from
+coordinate-displacement bearing was `8.32°` over 774 roughly one-second windows,
+compared with `96.26°` for the float at offset 16. Over 240 roughly half-second
+windows the differences were `5.94°` and `120.77°`, respectively. These diagnostic
+comparisons retained candidate-coordinate displacements of at least 1.5 metres
+and raw SOG of at least 0.5 m/s; these cuts are not validated quality thresholds.
+The Pi capture was noisier, with `47.47°` median difference over 230 one-second
+windows. Position noise, quantization, reception timing and differing filters
+prevent these numbers from being accuracy measurements against ground truth.
+
+The range and directional relationship make this a strong **native COG
+candidate in whole degrees**, separate from the float heading candidate.
+At that stage COG screen agreement had not been confirmed by the user. The
+Android fixture initially exposed it with `cog_verified=false`, preserving
+raw packet evidence. Values outside 0–359 or missing either byte are unavailable
+without discarding independent fields. The four-file/four-test suite retains
+this decoding check inside the values test.
+
+Replay analysis, source hash and results are local under
+`local_data/vakaros_atlas/cog-offset-20261207/` (`inspect_cog.py`, `summary.json`).
+The [specification](README.md#main-live-packet-layout) owns the current offsets.
+The requested next check was comparison with the Atlas's **COG** display, not
+its compass heading. When explicitly asked for Atlas COG versus Pi candidate
+readings, the user confirmed: **“i verifyed the value with my vakaros screen”**.
+This is the human screen-match evidence for the current native COG mapping on
+the tested setup. No new exact pairs, movement range or tolerance were supplied.
+It does not establish absolute course accuracy, heading reference or GPS fix
+validity. The fixture now names the field `cogDegrees`, shows COG without a
+candidate label, and records `cog_mapping=human_screen_confirmed` in Logcat.
+
+A separate read-only check paired 1,726 values from retained Pi Logcat with
+their original main-notification bytes, using process identity and monotonic
+reception time. All matched unsigned little-endian extraction at offsets 32–33,
+with zero decoder/log mismatches. That is a software consistency check, separate
+from the user's screen comparison. The evidence is local
+`cog-offset-20261207/screen-confirmation-and-decoder-check.json`. No derived-position
+COG is substituted for this field.
+
 ## What is established and what remains
 
 The investigation progressed from passive silence, through a working but buffered
