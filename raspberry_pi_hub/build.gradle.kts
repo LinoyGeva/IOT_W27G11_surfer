@@ -34,6 +34,12 @@ val simulatorEnabled = providers.gradleProperty("simulatorEnabled").getOrElse("t
 val speedUnit = providers.gradleProperty("speedUnit").getOrElse("km/h").also {
     require(it == "km/h" || it == "knots") { "speedUnit must be km/h or knots" }
 }
+val hudColor = providers.gradleProperty("hudColor").getOrElse("#FFBF00").also {
+    require(it.matches(Regex("#[0-9a-fA-F]{6}"))) { "hudColor must be #RRGGBB" }
+}
+val hudBrightness = providers.gradleProperty("hudBrightness").getOrElse("200").toInt().also {
+    require(it in 1..255) { "hudBrightness must be between 1 and 255" }
+}
 
 abstract class PrepareSdkKey : DefaultTask() {
     @get:Optional @get:InputFile abstract val key: RegularFileProperty
@@ -67,6 +73,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
         buildConfigField("String", "SPEED_UNIT", "\"$speedUnit\"")
+        buildConfigField("String", "HUD_COLOR", "\"$hudColor\"")
+        buildConfigField("int", "HUD_BRIGHTNESS", hudBrightness.toString())
     }
     buildFeatures { buildConfig = true }
     compileOptions {
@@ -81,6 +89,11 @@ android {
         }
         getByName("test").kotlin.directories.apply { clear(); add("tests/unit") }
         getByName("androidTest").kotlin.directories.apply { clear(); add("tests/android") }
+        getByName("debug") {
+            manifest.srcFile("tests/appearance/AndroidManifest.xml")
+            kotlin.directories.add("tests/appearance")
+        }
+        getByName("testDebug").kotlin.directories.add("tests/appearance-unit")
     }
 }
 androidComponents.onVariants { variant ->

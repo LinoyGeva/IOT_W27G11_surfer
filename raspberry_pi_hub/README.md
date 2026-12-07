@@ -60,10 +60,10 @@ offline Canvas renderer; text rasterization can differ from the glasses.
 The mapping uses Sport SDK 2.6.2 `Screen.onTouch(TouchDirection)` and enables touch
 only. See the vendor [samples](https://github.com/everysight-maverick/samples/tree/main/android)
 and [display capabilities](https://everysight.github.io/maverick_docs/sdk-engine/display/).
-The HUD uses a 640×400 `FullScreen`, green native vector lines and stock small text,
+The HUD uses a 640×400 `FullScreen`, configurable native vector colors and stock small text,
 fixed numeric cells, a lower metrics layout and a small red dot at the top right
 throughout an active UI session. The dot does not represent persistent recording.
-The blank page keeps only that dot and remains in the active session; a swipe
+The blank page keeps only the dot and battery status and remains in the active session; a swipe
 returns to HR. Simulation banners, page counters and angle-unit labels are omitted.
 COG and speed are spaced farther apart. HR has a vector heart. Heel/trim keep short labels and
 show unsigned magnitudes with native vector direction arrows. Negative heel
@@ -78,6 +78,13 @@ degrees; these are UI bounds, not validated sensor ranges.
 The **Mock data** switch and **Sailing / Wide / Missing values** selector are
 simulator controls. Turning mock data off cancels its ticks and clears values.
 The red dot derives only from session state, independently of mock-data mode.
+Beside it, a small battery icon fills in proportion to the glasses' reported
+percentage. It is green above 35%, orange at 35% or below, and red at 20% or
+below. At 10% or below while unplugged, a tiny steady plug symbol requests
+charging. There is no flashing, popup or percentage label. Unknown/disconnected
+battery status uses a gray outline with a dash, never a fabricated zero.
+SDK battery/charger callbacks and the initial READY status update the same frame
+for glasses and PU; mock metric updates never replace this device status.
 Sailing mock angles periodically become positive and negative so arrows visibly change.
 UI state survives Activity recreation in memory; process death/relaunch starts
 ready. Gesture hints and session explanations are kept out of the display; use
@@ -85,6 +92,60 @@ this guide for controls. Updates pause while the Activity is not foregrounded. P
 units and defaults are owned by [Parameters](../Parameters/README.md).
 
 ## Verification
+
+Amber/battery verification on 2026-12-07 passed 23 unit tests, six Pi software UI
+tests and the opt-in `GlassesSessionTest#configuredAppearanceAndLiveBatteryReachNativeDisplay`.
+Debug/release builds passed; lint reported zero errors and 15 warnings. The live
+SDK reported brightness 200, battery 93%, charger disconnected, with a created
+640×400 native screen and matching shared frame. Threshold colors, proportional
+fill, unknown status and the low-battery plug were checked with synthetic battery
+fixtures, without draining the glasses. Optical comfort remains a wearer judgment.
+The ignored evidence record is `local_data/session-ui/amber-battery-20261207/EXPERIMENT.md`.
+
+### Color and brightness comparison (debug only)
+
+The current UI baseline is committed as `c3d425e`. The separate appearance fixture
+uses the same HUD renderer with bolder numeric strokes, frozen mock values and
+eight color/brightness pairs. It does not select a permanent session theme.
+Launch it alone from a debug build:
+
+```sh
+raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon installDebug
+adb shell am start -S -n org.aerovision.hub/.HudAppearanceActivity
+```
+
+`-S` closes any existing UI-only app session before opening the comparison. Normal
+sessions use the configured appearance from [Parameters](../Parameters/README.md);
+comparison presets remain temporary. Numbers use heavier vector strokes in both views.
+
+| Preset | Color | Raw glasses brightness |
+| --- | --- | --- |
+| 1 | Green reference | Reported pre-test level, or 128 if unavailable |
+| 2 | Green | 64 (32 if the reference is already 64) |
+| 3 | White | 64 |
+| 4 | White | 112 |
+| 5 | Warm white | 80 |
+| 6 | Cyan | 64 |
+| 7 | Cyan | 112 |
+| 8 | Amber | 80 |
+
+The PU shows the preset number, color and raw brightness on the SDK's 1–255 scale;
+these values are not perceptual percentages. Swipe forward/back or use
+**Previous preset / Next preset** to compare manually. **Start 12s cycle** advances
+through the remaining presets and stops at preset 8; **Pause cycle** or a manual
+selection holds the current choice. No HUD metrics pages change during this test.
+The red session-reference dot stays red. The PU preview shows color; evaluate the
+brightness and comfort through the actual glasses. **Close comparison** or Back
+restores the reported pre-test brightness when still connected. A forced process
+termination cannot guarantee restoration. No choice is saved automatically.
+
+The fixture lives in `tests/appearance/`, mapped only into the debug source set.
+It is absent from release builds. Its software UI test disables auto-connection,
+checks all eight offline preview colors and the unchanged red dot/page, and captures
+selected preview frames. The original automatic page-cycling integration test is
+a separate opt-in test; it does not run inside the normal app or this fixture.
+
+### Automated checks
 
 ```sh
 raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon testDebugUnitTest connectedDebugAndroidTest

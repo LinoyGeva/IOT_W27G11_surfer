@@ -40,6 +40,7 @@ data class SessionUiState(
     val page: MetricsPage = MetricsPage.HEART_RATE,
     val endRequestedAtMillis: Long? = null,
     val metrics: UiMetrics = UiMetrics(),
+    val glassesBattery: GlassesBattery = GlassesBattery(),
 )
 
 enum class SideInput { TAP, LONG_TAP, FORWARD, BACKWARD, UNKNOWN }
@@ -118,6 +119,8 @@ class SessionController(
     fun acceptMock(metrics: UiMetrics) {
         if (state.active && state.simulatorEnabled) update(state.copy(metrics = metrics))
     }
+
+    fun updateGlassesBattery(battery: GlassesBattery) = update(state.copy(glassesBattery = battery))
 
     companion object { const val END_CONFIRMATION_MILLIS = 8_000L }
 }

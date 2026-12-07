@@ -3,6 +3,8 @@ package org.aerovision.hub.maverick
 import UIKit.services.AppErrorCode
 import UIKit.services.IEvsAppEvents
 import UIKit.services.IEvsCommunicationEvents
+import UIKit.services.IEvsGlassesEvents
+import UIKit.app.data.BatteryLevel
 import UIKit.app.data.BTConstants
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -18,6 +20,7 @@ import android.os.Looper
 import android.os.ParcelUuid
 import com.everysight.evskit.android.Evs
 import org.aerovision.hub.SideInput
+import org.aerovision.hub.GlassesBattery
 import java.util.UUID
 
 // SessionActivity grants Bluetooth/location permission before connect(). No metric sources here.
@@ -25,9 +28,12 @@ import java.util.UUID
 class MaverickDisplay(
     private val activity: Activity,
     onSideInput: (SideInput) -> Unit,
+    private val appearance: HudAppearanceConfig? = configuredHudAppearance(),
+    private val onBatteryChanged: (GlassesBattery) -> Unit = {},
     private val onStatus: (String) -> Unit,
-) : IEvsAppEvents, IEvsCommunicationEvents {
-    val screen = SessionHudScreen(onSideInput)
+) : IEvsAppEvents, IEvsCommunicationEvents, IEvsGlassesEvents {
+    val screen = SessionHudScreen(onSideInput, appearance?.colorArgb ?: configuredHudAppearance().colorArgb)
+    private var battery = GlassesBattery()
     private var attached = false
     private var initialized = false
     private var started = false
@@ -46,6 +52,7 @@ class MaverickDisplay(
             initialized = true
             app.registerAppEvents(this)
             app.comm().registerCommunicationEvents(this)
+            app.glasses().registerGlassesEvents(this)
             check(app.start()) { "SDK did not start" }
             started = true
             app.screens().addScreen(screen)
@@ -142,6 +149,12 @@ class MaverickDisplay(
         val app = Evs.instance()
         // Touch only: no IMU, Garmin or Atlas acquisition is enabled.
         app.sensors().enableTouch(true)
+        appearance?.let { app.display().setBrightness(it.brightness.toShort()) }
+        val level = app.glasses().batteryPercentage()
+        publishBattery(GlassesBattery(
+            percentage = level.takeIf { it in 0..100 && app.glasses().batteryLevel() != BatteryLevel.Unknown },
+            charging = app.glasses().isChargerConnected(),
+        ))
         screen.latestFrame?.let(screen::submit)
         app.display().turnDisplayOn()
         onStatus("Connected")
@@ -153,11 +166,29 @@ class MaverickDisplay(
     override fun onBeginAuth(serial: String, fwVersion: Int) = Unit
     override fun onFailedToConnect() = status("Connection failed")
     override fun onError(errCode: AppErrorCode, description: String) = status("SDK error: $errCode")
+    override fun onBatteryChanged(percentage: Int) = activity.runOnUiThread {
+        if (!closed && ready) publishBattery(battery.copy(percentage = percentage.takeIf { it in 0..100 }))
+    }
+    override fun onChargerStateChanged(isChargerConnected: Boolean) = activity.runOnUiThread {
+        if (!closed && ready) publishBattery(battery.copy(charging = isChargerConnected))
+    }
+    private fun publishBattery(next: GlassesBattery) {
+        if (next != battery) {
+            battery = next
+            onBatteryChanged(next)
+        }
+    }
     private fun status(message: String) = activity.runOnUiThread {
-        if (!closed) { ready = false; connecting = message == "Connecting glasses…" || message == "Authenticating glasses…"; onStatus(message) }
+        if (!closed) {
+            ready = false
+            publishBattery(GlassesBattery())
+            connecting = message == "Connecting glasses…" || message == "Authenticating glasses…"
+            onStatus(message)
+        }
     }
 
     fun close() {
+        publishBattery(GlassesBattery())
         closed = true
         stopScan()
         handler.removeCallbacksAndMessages(null)
@@ -167,6 +198,7 @@ class MaverickDisplay(
         val app = Evs.instance()
         app.unregisterAppEvents(this)
         app.comm().unregisterCommunicationEvents(this)
+        app.glasses().unregisterGlassesEvents(this)
         if (ready) {
             app.sensors().enableTouch(false)
             app.display().turnDisplayOff()

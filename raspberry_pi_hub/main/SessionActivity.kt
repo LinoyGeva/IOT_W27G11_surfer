@@ -78,7 +78,10 @@ class SessionActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, sessionBack)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
-        glasses = MaverickDisplay(this, { input -> runOnUiThread { controller.sideInput(input, now()) } }) { message ->
+        glasses = MaverickDisplay(this,
+            { input -> runOnUiThread { controller.sideInput(input, now()) } },
+            onBatteryChanged = { controller.updateGlassesBattery(it) },
+        ) { message ->
             if (!destroyed) {
                 status.text = message
                 livePreview.visibility = if (glasses.ready) View.VISIBLE else View.GONE

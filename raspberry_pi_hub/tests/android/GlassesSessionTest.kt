@@ -17,6 +17,44 @@ import org.junit.runner.RunWith
 /** Opt-in BLE/display check. Metrics remain synthetic; no sensor acquisition or optical claims. */
 @RunWith(AndroidJUnit4::class)
 class GlassesSessionTest {
+    @Test fun configuredAppearanceAndLiveBatteryReachNativeDisplay() {
+        assumeTrue("Requires powered glasses nearby",
+            InstrumentationRegistry.getArguments().getString("glasses") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        if (Build.VERSION.SDK_INT >= 31) {
+            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT).forEach {
+                instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it)
+            }
+        }
+        val activity = instrumentation.startActivitySync(Intent(context, SessionActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SessionActivity
+        try {
+            val deadline = SystemClock.elapsedRealtime() + 45_000
+            var ready = false
+            while (!ready && SystemClock.elapsedRealtime() < deadline) {
+                instrumentation.runOnMainSync { ready = Evs.instance().isReady() }
+                if (!ready) Thread.sleep(100)
+            }
+            assertTrue("Authentication timed out", ready)
+            Thread.sleep(1_000)
+            instrumentation.runOnMainSync {
+                val sdk = Evs.instance()
+                assertEquals(BuildConfig.HUD_BRIGHTNESS, sdk.display().getBrightness().toInt())
+                assertEquals(sdk.glasses().batteryPercentage(), activity.controller.state.glassesBattery.percentage)
+                assertEquals(sdk.glasses().isChargerConnected(), activity.controller.state.glassesBattery.charging)
+                activity.controller.start(SystemClock.elapsedRealtime())
+                val screen = sdk.screens().getTopmostScreen() as SessionHudScreen
+                assertEquals(org.aerovision.hub.maverick.HudScene.frame(activity.controller.state), screen.latestFrame)
+                assertTrue(screen.wasCreated())
+                assertEquals(640f, screen.getWidth())
+                assertEquals(400f, screen.getHeight())
+                android.util.Log.i("AeroVisionStatusTest", "color=${BuildConfig.HUD_COLOR}; brightness=${sdk.display().getBrightness()}; battery=${activity.controller.state.glassesBattery}")
+            }
+            UiEvidence.screenshot("glasses-configured-appearance-live-battery")
+        } finally { instrumentation.runOnMainSync { activity.finish() } }
+    }
+
     @Test fun connectedGlassesRenderAllPagesAndRemainReady() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue("Use -Pandroid.testInstrumentationRunnerArguments.glasses=true with powered glasses nearby",

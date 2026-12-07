@@ -10,9 +10,10 @@ object HudLayout {
 }
 
 sealed interface HudMark
-data class HudStroke(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val thickness: Int = 3) : HudMark
+data class HudStroke(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val thickness: Int = 3, val colorArgb: Int? = null) : HudMark
 data class HudCaption(val value: String, val centerX: Float, val top: Float) : HudMark
 data class HudSessionDot(val centerX: Float = 600f, val centerY: Float = 24f, val radius: Float = 5f) : HudMark
+data class HudRect(val x: Float, val y: Float, val width: Float, val height: Float, val colorArgb: Int, val filled: Boolean) : HudMark
 
 data class HudFrame(val marks: List<HudMark>, val description: String)
 
@@ -21,7 +22,10 @@ object HudScene {
     fun frame(state: SessionUiState): HudFrame {
         val marks = mutableListOf<HudMark>()
         fun caption(value: String, x: Float, y: Float) { marks += HudCaption(value, x, y) }
-        if (state.active) marks += HudSessionDot()
+        if (state.active) {
+            marks += HudSessionDot()
+            marks += batteryMarks(state.glassesBattery)
+        }
         if (!state.active) {
             caption("READY", 320f, 270f)
             caption("Start Session", 320f, 334f)
@@ -31,7 +35,7 @@ object HudScene {
             caption("END SESSION?", 320f, 244f)
             caption("End", 320f, 304f)
             caption("Cancel", 320f, 350f)
-            return HudFrame(marks, "End session? End. Cancel.")
+            return HudFrame(marks, "End session? End. Cancel. ${state.glassesBattery.description()}")
         }
         val metrics = state.metrics
         val heel = metrics.heelDisplay()
@@ -74,7 +78,35 @@ object HudScene {
             MetricsPage.SPEED_HEEL_TRIM -> "Speed $speed ${state.speedUnit.label}. Heel ${heel.description()}. Trim ${trim.description()}"
             MetricsPage.BLANK -> "Blank page. Session active."
         }
-        return HudFrame(marks, "${if (state.simulatorEnabled) "Mock data. " else ""}$description")
+        return HudFrame(marks, "${if (state.simulatorEnabled) "Mock data. " else ""}$description ${state.glassesBattery.description()}")
+    }
+
+    private fun GlassesBattery.description() = if (percentage == null) "Glasses battery unavailable."
+        else "Glasses battery $percentage percent${if (charging) ", charging" else if (chargeRequired) ", charge required" else ""}."
+
+    /** Compact 32×14 body beside the session dot; no percentage text, flashing or popup. */
+    internal fun batteryMarks(battery: GlassesBattery): List<HudMark> {
+        val color = battery.tone.argb
+        val marks = mutableListOf<HudMark>(
+            HudRect(548f, 17f, 32f, 14f, color, false),
+            HudRect(581f, 21f, 3f, 6f, color, true),
+        )
+        val percentage = battery.percentage
+        if (percentage == null) marks += HudStroke(559f, 24f, 569f, 24f, 2, color)
+        else if (percentage > 0) marks += HudRect(551f, 20f, 26f * percentage / 100f, 8f, color, true)
+        if (battery.chargeRequired) {
+            // Small plug silhouette, distinct from a "currently charging" lightning bolt.
+            marks += listOf(
+                HudStroke(532f, 18f, 532f, 23f, 2, color),
+                HudStroke(537f, 18f, 537f, 23f, 2, color),
+                HudStroke(530f, 23f, 539f, 23f, 2, color),
+                HudStroke(530f, 23f, 532f, 28f, 2, color),
+                HudStroke(539f, 23f, 537f, 28f, 2, color),
+                HudStroke(532f, 28f, 537f, 28f, 2, color),
+                HudStroke(534.5f, 28f, 534.5f, 32f, 2, color),
+            )
+        }
+        return marks
     }
 
     private fun AttitudeDisplay.description() = "$magnitude degrees${direction?.let { " ${it.name.lowercase()}" }.orEmpty()}"
@@ -110,7 +142,7 @@ object HudScene {
         val cell = width / (slots - if (decimalColumn >= 0) 0.65f else 0f)
         if (value == "--" && slots > 2) return digits(value, x + width / 2 - cell, y, cell * 2, height, 2)
         val glyphWidth = minOf(cell * 0.70f, height * 0.58f)
-        val thickness = maxOf(3, (height * 0.055f).toInt())
+        val thickness = maxOf(5, kotlin.math.round(height * 0.09f).toInt())
         val result = mutableListOf<HudMark>()
         val padded = value.padStart(slots)
         val segments = mapOf('0' to "abcdef", '1' to "bc", '2' to "abged", '3' to "abgcd",

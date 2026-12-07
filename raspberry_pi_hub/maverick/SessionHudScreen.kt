@@ -8,10 +8,12 @@ import UIKit.app.resources.Font
 import UIKit.widgets.Line
 import UIKit.widgets.Text
 import UIKit.widgets.Ellipse
+import UIKit.widgets.Rect
 import org.aerovision.hub.SideInput
 
 /** Only this adapter knows vendor widgets and touch values. All mutations run on the main thread. */
-class SessionHudScreen(private val onSideInput: (SideInput) -> Unit) : FullScreen() {
+class SessionHudScreen(private val onSideInput: (SideInput) -> Unit, initialColor: Int = configuredHudAppearance().colorArgb) : FullScreen() {
+    private var contentColor = initialColor
     internal var latestFrame: HudFrame? = null
         private set
 
@@ -22,17 +24,28 @@ class SessionHudScreen(private val onSideInput: (SideInput) -> Unit) : FullScree
         if (wasCreated()) render(frame)
     }
 
+    internal fun setContentColor(color: Int) {
+        contentColor = color
+        if (wasCreated()) latestFrame?.let(::render)
+    }
+
     private fun render(frame: HudFrame) {
         removeAll()
         frame.marks.forEach { mark ->
             when (mark) {
+                is HudRect -> add(Rect().apply {
+                    setDimensions(mark.x, mark.y, mark.width, mark.height)
+                    setForegroundColor(mark.colorArgb)
+                    setPenThickness(2)
+                    if (mark.filled) setFillColor(mark.colorArgb)
+                })
                 is HudSessionDot -> add(Ellipse().apply {
                     setEllipseInfo(mark.centerX, mark.centerY, mark.radius)
                     setForegroundColor(EvsColor.Red)
                     setFillColor(EvsColor.Red)
                 })
                 is HudStroke -> add(Line(mark.x1, mark.y1, mark.x2, mark.y2).apply {
-                    setForegroundColor(EvsColor.Green)
+                    setForegroundColor(mark.colorArgb ?: contentColor)
                     setPenThickness(mark.thickness)
                 })
                 is HudCaption -> add(Text().apply {
@@ -40,7 +53,7 @@ class SessionHudScreen(private val onSideInput: (SideInput) -> Unit) : FullScree
                     setText(mark.value)
                     setTextAlign(Align.center)
                     setXY(mark.centerX, mark.top)
-                    setForegroundColor(EvsColor.Green)
+                    setForegroundColor(contentColor)
                 })
             }
         }

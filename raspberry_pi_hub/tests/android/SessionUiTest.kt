@@ -61,7 +61,7 @@ class SessionUiTest {
                 assertEquals(MetricsPage.SPEED_HEEL_TRIM, activity.controller.state.page)
                 sdkScreen.onTouch(TouchDirection.backward)
                 assertEquals(MetricsPage.BLANK, activity.controller.state.page)
-                assertEquals(listOf(HudSessionDot()), sdkScreen.latestFrame!!.marks)
+                assertEquals(listOf(HudSessionDot()) + HudScene.batteryMarks(GlassesBattery()), sdkScreen.latestFrame!!.marks)
                 sdkScreen.onTouch(TouchDirection.forward)
                 assertEquals(MetricsPage.HEART_RATE, activity.controller.state.page)
                 assertEquals(initial.sessionNumber, activity.controller.state.sessionNumber)
@@ -87,7 +87,7 @@ class SessionUiTest {
                 assertEquals(MetricsPage.BLANK, activity.controller.state.page)
                 assertTrue(activity.controller.state.active)
                 assertEquals(initial.sessionNumber, activity.controller.state.sessionNumber)
-                assertEquals(listOf(HudSessionDot()), sdkScreen.latestFrame!!.marks)
+                assertEquals(listOf(HudSessionDot()) + HudScene.batteryMarks(GlassesBattery()), sdkScreen.latestFrame!!.marks)
                 repeat(3) { activity.controller.nextPage() }
                 assertEquals(MetricsPage.SPEED_HEEL_TRIM, activity.controller.state.page)
                 descendants(activity.window.decorView).filterIsInstance<Switch>().single().isChecked = false

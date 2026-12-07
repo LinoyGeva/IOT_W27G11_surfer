@@ -177,13 +177,13 @@ class SessionControllerTest {
         }
     }
 
-    @Test fun blankPageKeepsOnlyTheActiveSessionDotAndWrapsWithoutEnding() {
+    @Test fun blankPageKeepsOnlySessionStatusAndWrapsWithoutEnding() {
         val controller = SessionController()
         controller.start(100)
         val session = controller.state
         repeat(3) { controller.nextPage() }
         assertEquals(MetricsPage.BLANK, controller.state.page)
-        assertEquals(listOf(HudSessionDot()), HudScene.frame(controller.state).marks)
+        assertEquals(listOf(HudSessionDot()) + HudScene.batteryMarks(GlassesBattery()), HudScene.frame(controller.state).marks)
         assertTrue(controller.state.active)
         assertEquals(session.startedAtMillis, controller.state.startedAtMillis)
         controller.sideInput(SideInput.FORWARD, 200)
@@ -221,7 +221,7 @@ class SessionControllerTest {
         val state = SessionUiState(active = true, page = MetricsPage.COURSE_SPEED,
             metrics = UiMetrics(courseDegrees = 359.0, speedMetresPerSecond = 99.9 / 3.6))
         val frame = HudScene.frame(state)
-        val strokes = frame.marks.filterIsInstance<HudStroke>()
+        val strokes = frame.marks.filterIsInstance<HudStroke>().filter { it.colorArgb == null }
         assertTrue(strokes.all { it.y1 >= 230 && it.y2 >= 230 })
         assertTrue(strokes.none { it.x1 in 265f..375f || it.x2 in 265f..375f })
         val dot = frame.marks.filterIsInstance<HudSessionDot>().single()
@@ -236,7 +236,7 @@ class SessionControllerTest {
             SimulationScenario.entries.forEach { scenario ->
                 controller.acceptMock(SessionSimulator().sample(1_000, scenario))
                 repeat(MetricsPage.entries.size) {
-                    HudScene.frame(controller.state).marks.filterIsInstance<HudStroke>().forEach { line ->
+                    HudScene.frame(controller.state).marks.filterIsInstance<HudStroke>().filter { it.colorArgb == null }.forEach { line ->
                         val pad = line.thickness / 2f
                         listOf(line.x1, line.x2).forEach { assertTrue("horizontal clipping: $line", it - pad >= 32 && it + pad <= 608) }
                         listOf(line.y1, line.y2).forEach { assertTrue("vertical clipping: $line", it - pad >= 32 && it + pad <= 388) }
