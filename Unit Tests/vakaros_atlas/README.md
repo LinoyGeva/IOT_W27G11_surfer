@@ -3,7 +3,7 @@
 Minimal standalone Android fixture for the Pi: scan, choose a device, connect,
 and show live SOG plus GPS/heading/trim/heel candidates on screen and in **Logcat**. It is separate
 from the hub app. A foreground service runs independently of the optional screen.
-There is no mock-data mode, selection by name, automatic reconnect or calibration
+There is no mock-data mode, selection by name or calibration
 algorithm.
 
 The [protocol reference](../../sensor_understanding/vakaros_atlas/README.md)
@@ -42,7 +42,7 @@ The unit tests use **synthetic input**, without Bluetooth hardware:
 | Area | Automated check |
 | --- | --- |
 | [DetectionTest.kt](src/test/java/DetectionTest.kt) | Name/service hints, unnamed and unrelated advertisements |
-| [ConnectionTest.kt](src/test/java/ConnectionTest.kt) | Main then auxiliary subscription acknowledgements, activation only after both and only once, rejection of wrong order, fresh setup on reconnect |
+| [ConnectionTest.kt](src/test/java/ConnectionTest.kt) | Main then auxiliary subscription acknowledgements, activation only after both and only once, rejection of wrong order, fresh setup on reconnect, bounded retry delays and reset |
 | [ValuesTest.kt](src/test/java/ValuesTest.kt) | GPS/heading/angle extraction, U16 little-endian COG including values above 255°, 0/45/90° attitudes, signed wrapping, truncation, independent missing fields, and SOG conversion |
 | [FreshnessTest.kt](src/test/java/FreshnessTest.kt) | Missing readings and the two-second stale boundary |
 
@@ -118,8 +118,15 @@ unrelated packets cannot keep values fresh.
 The foreground service owns the single BLE connection and holds a partial wake
 lock during the test, so it continues when the display sleeps or the Activity
 closes. The explicit address filter allows detection with the display asleep.
-The service stays running until stopped; it does not automatically reconnect or
-restart after process death/reboot. To retry, repeat the start command. No device
+The service stays running until stopped. After a disconnect, timeout or setup
+failure it retries only the selected address, up to five times with delays of
+2, 4, 8, 16 and 30 seconds. Each attempt closes the previous GATT connection,
+clears old values and repeats subscriptions and activation. The retry budget
+resets on the first valid telemetry packet, not merely a successful connection.
+Logcat and the optional screen show `RETRY` and `RETRIES_EXHAUSTED`. After
+exhaustion the service remains available; repeat the start command or use Scan
+to begin a new run. Stop cancels pending retries. Discovery-only scans do not
+connect or retry. The service does not restart after process death/reboot. No device
 is selected by name alone. Confirm physical identity by powered-off/on scans
 before using a new address; do not copy the Mac identifier from the investigation.
 
@@ -135,8 +142,19 @@ Ctrl+C in the Logcat terminal only stops viewing logs; use the stop command to
 stop the receiver. Save captures under ignored `local_data/` if keeping evidence.
 
 If a reconnect reports Android BLE status `133`, close Connect and any Mac
-collector before retrying. The fixture reports this as a connection failure;
+collector before retrying. The fixture reports this as a connection failure and retries;
 successful detection alone does not establish a working stream.
+Retries also contain Bluetooth permission exceptions without crashing the receiver,
+but cannot repair Android stack faults or grant system-only permissions.
+
+Reconnect-change verification (2026-12-07, working changes based on `097b3f6`):
+`assembleDebug`, all four unit tests
+and `lintDebug` passed. The updated APK on the same Android 14/API 34 Pi received
+164 live samples and stopped cleanly via ADB, with no subsequent connection in
+the five-second observation window. No source disconnect occurred during that
+run, so automatic recovery after physical source loss remains a hardware check;
+retry delays, exhaustion and reset were checked with synthetic unit input.
+Ignored live logs: `local_data/vakaros_atlas/retry-20261207/`.
 
 ## Optional visual display
 
@@ -162,7 +180,7 @@ Use a known angle reference and the physical Atlas screen simultaneously.
 
 | Check | Procedure and evidence |
 | --- | --- |
-| Detection and connection | Compare powered-off/on scans and record the address. Confirm CONNECTED → subscriptions → activation → STREAMING. On source loss, values must become unavailable; repeat the start command to reconnect |
+| Detection and connection | Compare powered-off/on scans and record the address. Confirm CONNECTED → subscriptions → activation → STREAMING. On source loss, values must become unavailable and retries must target the same address. Restore Atlas power to check recovery; Stop must cancel retries |
 | Trim | Hold 0°, 45°, 90° on the trim axis; also check negative tilt direction. Log reference and observed Atlas/Pi readings at each pose |
 | Heel | Repeat 0°, 45°, 90° on the heel axis, plus the negative direction; keep the other axis controlled |
 | GPS / movement | Indoors, compare stationary, slow and faster movement in both directions. Record the physical Atlas display, coordinate candidates and SOG, with an independent velocity reference if available. Indoor loss of GNSS or no position change is inconclusive for movement accuracy; repeat with a usable fix outdoors if necessary |
