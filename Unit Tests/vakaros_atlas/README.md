@@ -13,7 +13,8 @@ The user confirmed SOG and COG screen agreement; the protocol reference owns the
 mapping and units, and the
 [investigation](../../sensor_understanding/vakaros_atlas/INVESTIGATION.md#13-inspecting-the-unknown-live-scalar-at-offset-28)
 records that confirmation. The screen shows **SOG in knots** beside the raw m/s
-value. Coordinates, heading and angles still await their own human validation.
+value. Coordinates and heading remain candidates. The protocol reference owns the
+current field-validation status, including heel/trim confirmation.
 Heading is exposed as a candidate, with true/magnetic reference unknown; it is
 not labelled `hdg_true` or COG. Native **COG** is decoded separately;
 the [packet specification](../../sensor_understanding/vakaros_atlas/README.md#main-live-packet-layout)
@@ -191,7 +192,7 @@ On 2026-12-07, `assembleDebug`, the four synthetic unit tests and `lintDebug`
 passed using AGP 9.0.1 / Gradle 9.1.0 / JBR 25.0.3 / SDK 36. Lint reported
 zero errors and 10 warnings (English UI strings, application icon/backup and
 an API-31 manifest attribute). The user subsequently confirmed SOG and COG screen
-agreement after conversion to knots; the other human checks remain outstanding.
+agreement after conversion to knots; see the protocol reference for subsequent field-validation updates.
 
 Headless verification on the same Pi started the service entirely through ADB,
 with no Activity open and Android reporting `mWakefulness=Asleep`. Detection,

@@ -4,11 +4,12 @@ The Garmin and Atlas experiments have moved to
 [sensor_understanding/](../sensor_understanding/README.md). They investigate the
 sensors before integration and are separate from the Raspberry Pi implementation.
 
-The production Android session UI has unit and instrumentation tests in
+The production Android hub has unit and instrumentation tests in
 `raspberry_pi_hub/tests/`, using the module's configured source sets. See the
 [hub guide](../raspberry_pi_hub/README.md) for commands, coverage, evidence and the
-separate opt-in physical-display test. Sensor decoders and broader system
-integration remain unimplemented. Follow [Development](../Documentation/DEVELOPMENT.md)
+opt-in physical-display and three-device live integration tests. Production tests
+cover both decoders, serialized BLE setup, independent freshness, contact loss,
+input-mode isolation and session boundaries. Follow [Development](../Documentation/DEVELOPMENT.md)
 for future verification.
 
 [Maverick hardware integration](maverick/README.md) uses a standalone Android

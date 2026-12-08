@@ -11,25 +11,40 @@ import UIKit.widgets.Ellipse
 import UIKit.widgets.Rect
 import org.aerovision.hub.SideInput
 
-/** Only this adapter knows vendor widgets and touch values. All mutations run on the main thread. */
+/** Widget mutations run in the SDK's pre-draw callback, never alongside its drawing thread. */
 class SessionHudScreen(private val onSideInput: (SideInput) -> Unit, initialColor: Int = configuredHudAppearance().colorArgb) : FullScreen() {
-    private var contentColor = initialColor
-    internal var latestFrame: HudFrame? = null
+    @Volatile private var contentColor = initialColor
+    @Volatile internal var latestFrame: HudFrame? = null
         private set
+    @Volatile internal var appliedFrame: HudFrame? = null
+        private set
+    private var appliedColor: Int? = null
 
-    override fun onCreate() { latestFrame?.let(::render) }
+    override fun onCreate() {
+        appliedFrame = null
+        applyLatest()
+    }
+
+    override fun onUpdateUI(timeMillis: Long) = applyLatest()
 
     fun submit(frame: HudFrame) {
         latestFrame = frame
-        if (wasCreated()) render(frame)
     }
 
     internal fun setContentColor(color: Int) {
         contentColor = color
-        if (wasCreated()) latestFrame?.let(::render)
     }
 
-    private fun render(frame: HudFrame) {
+    private fun applyLatest() {
+        val frame = latestFrame ?: return
+        val color = contentColor
+        if (frame == appliedFrame && color == appliedColor) return
+        render(frame, color)
+        appliedColor = color
+        appliedFrame = frame
+    }
+
+    private fun render(frame: HudFrame, color: Int) {
         removeAll()
         frame.marks.forEach { mark ->
             when (mark) {
@@ -45,7 +60,7 @@ class SessionHudScreen(private val onSideInput: (SideInput) -> Unit, initialColo
                     setFillColor(EvsColor.Red)
                 })
                 is HudStroke -> add(Line(mark.x1, mark.y1, mark.x2, mark.y2).apply {
-                    setForegroundColor(mark.colorArgb ?: contentColor)
+                    setForegroundColor(mark.colorArgb ?: color)
                     setPenThickness(mark.thickness)
                 })
                 is HudCaption -> add(Text().apply {
@@ -53,7 +68,7 @@ class SessionHudScreen(private val onSideInput: (SideInput) -> Unit, initialColo
                     setText(mark.value)
                     setTextAlign(Align.center)
                     setXY(mark.centerX, mark.top)
-                    setForegroundColor(contentColor)
+                    setForegroundColor(color)
                 })
             }
         }

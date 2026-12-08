@@ -124,8 +124,8 @@ binary32 values.
 | 8–11 | 4 | F32 LE | Latitude candidate, consistent with geographic coordinates; not emitted by the current angle receiver |
 | 12–15 | 4 | F32 LE | Longitude candidate, consistent with geographic coordinates; not emitted by the current angle receiver |
 | 16–19 | 4 | F32 LE | Heading candidate; true/magnetic reference and corrections unverified |
-| 20–23 | 4 | F32 LE | Trim candidate in degrees; mapping supported by the comparison in the history |
-| 24–27 | 4 | F32 LE | Heel candidate in degrees; mapping supported by the comparison in the history |
+| 20–23 | 4 | F32 LE | Trim in degrees; user confirmed verification on 2026-12-07 |
+| 24–27 | 4 | F32 LE | Heel in degrees; user confirmed verification on 2026-12-07 |
 | 28–31 | 4 | F32 LE | SOG in m/s; user confirmed agreement with the Atlas screen after conversion to knots. See the [investigation](INVESTIGATION.md#13-inspecting-the-unknown-live-scalar-at-offset-28) |
 | 32–33 | 2 | U16 LE | COG in whole degrees, 0–359; user confirmed agreement with the Atlas COG screen. See [investigation](INVESTIGATION.md#14-two-byte-cog-candidate-at-offset-32) |
 | 34 | 1 | Opaque | Observed `01` in the analyzed captures; meaning unknown, not an established fix/validity flag |
@@ -133,7 +133,10 @@ binary32 values.
 The Python bench receiver exposes only the two angle candidates and raw
 packet evidence. The standalone Android test also displays SOG and coordinate/
 heading candidates and native COG. The heading candidate is labelled unverified,
-not `hdg_true`; SOG and COG screen agreement were confirmed by the user.
+not `hdg_true`. The user confirmed SOG/COG screen agreement and subsequently
+confirmed that heel and trim were also verified (2026-12-07). Detailed angle
+reference poses, tolerances and mounting/calibration settings were not supplied
+with that confirmation; it does not establish heading or GNSS-fix validity.
 Quaternion values used during the earlier investigation came from recorded VKX
 logs and are not decoded from this live message.
 
@@ -193,7 +196,9 @@ This is an observation, not a guaranteed device rate or end-to-end latency.
 Each packet is journaled with raw hex, channel UUID, sequence, host UTC reception
 time and host monotonic reception time. The unknown device clock bytes are not
 used to calculate sample age. `input_mode=live` describes direct acquisition;
-`heel_trim_verified=false` preserves the current validation limitation.
+Historical bench captures use `heel_trim_verified=false`; that flag predates
+the user's angle verification confirmation above. It must not override the
+current field-mapping status. The hub uses the signed angle fields directly.
 
 `mean_angle_packet_gap_ms` is the arithmetic mean of intervals between consecutive
 **valid angle** callbacks in the current connection. It is unavailable before the

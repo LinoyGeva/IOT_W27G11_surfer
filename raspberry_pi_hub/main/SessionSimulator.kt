@@ -8,7 +8,7 @@ enum class SimulationScenario { SAILING, WIDE, MISSING }
 class SessionSimulator {
     fun sample(elapsedMillis: Long, scenario: SimulationScenario = SimulationScenario.SAILING): UiMetrics {
         when (scenario) {
-            SimulationScenario.WIDE -> return UiMetrics(999.0, 359.0, 99.9 / 3.6, -180.0, -180.0)
+            SimulationScenario.WIDE -> return UiMetrics(999.0, 359.0, 99.9 / 3.6, -180.0, -180.0, 179.0)
             SimulationScenario.MISSING -> return UiMetrics()
             else -> Unit
         }
@@ -19,6 +19,7 @@ class SessionSimulator {
             speedMetresPerSecond = 9.4 + 1.6 * sin(t / 9.0),
             heelDegrees = 17.0 * sin(t * kotlin.math.PI / 6.0),
             trimDegrees = 5.5 * sin(t * kotlin.math.PI / 6.0 + kotlin.math.PI / 2.0),
+            headingDegrees = ((247.0 + t * 0.7 - 25.0 * sin(t / 6.0)) % 360.0 + 360.0) % 360.0,
         )
     }
 }

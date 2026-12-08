@@ -29,6 +29,8 @@ class SessionControllerTest {
         controller.sideInput(SideInput.FORWARD, 1)
         assertEquals(MetricsPage.SPEED_HEEL_TRIM, controller.state.page)
         controller.nextPage()
+        assertEquals(MetricsPage.COURSE_HEADING_OFFSET, controller.state.page)
+        controller.nextPage()
         assertEquals(MetricsPage.BLANK, controller.state.page)
         controller.nextPage()
         assertEquals(MetricsPage.HEART_RATE, controller.state.page)
@@ -87,7 +89,7 @@ class SessionControllerTest {
             val frame = HudScene.frame(controller.state)
             assertFalse(frame.description.contains("Simulation"))
             assertFalse(frame.marks.filterIsInstance<HudCaption>().any { it.value.contains("SIMULATION") })
-            assertTrue(frame.description.contains("--"))
+            assertEquals(MetricsPage.BLANK, controller.state.page)
             controller.nextPage()
         }
         assertTrue(controller.state.active)
@@ -181,9 +183,9 @@ class SessionControllerTest {
         val controller = SessionController()
         controller.start(100)
         val session = controller.state
-        repeat(3) { controller.nextPage() }
+        repeat(MetricsPage.BLANK.ordinal) { controller.nextPage() }
         assertEquals(MetricsPage.BLANK, controller.state.page)
-        assertEquals(listOf(HudSessionDot()) + HudScene.batteryMarks(GlassesBattery()), HudScene.frame(controller.state).marks)
+        assertEquals(HudScene.statusMarks(controller.state), HudScene.frame(controller.state).marks)
         assertTrue(controller.state.active)
         assertEquals(session.startedAtMillis, controller.state.startedAtMillis)
         controller.sideInput(SideInput.FORWARD, 200)

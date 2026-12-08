@@ -1,22 +1,35 @@
 # Parameter catalog
 
-Implemented session UI configuration is passed as Gradle project properties to
+Build configuration is passed as Gradle project properties to
 `raspberry_pi_hub/gradlew` (for example `-PspeedUnit=knots`). Changes require rebuild
-and reinstall. No user-facing settings screen is implemented. `HudAppearanceConfig`
+and reinstall. Sensor addresses are selected on the PU and saved locally without
+a rebuild. No general settings screen is implemented. `HudAppearanceConfig`
 also accepts color and brightness together for the future settings UI.
 
 | Parameter | Default | Accepted values / behavior | Source |
 | --- | --- | --- | --- |
-| `simulatorEnabled` | `true` | `true`, `false`; synthetic metrics on both displays. The PU **Mock data** switch can override it in memory. Off means no mock ticks and unavailable values. No simulation banner is rendered. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SIMULATOR_ENABLED` |
+| `simulatorEnabled` | `false` | `true`, `false`; live sensors by default. The PU **Mock data** switch overrides it in memory; enabled means synthetic metrics on both displays and stops sensor acquisition. No simulation banner is rendered. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SIMULATOR_ENABLED` |
 | `speedUnit` | `km/h` | `km/h` or `knots`, displayed as `km/h` or `kts`. One internal speed in m/s; multiply by 3.6 or 3600/1852 for display. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SPEED_UNIT`; `main/SessionController.kt` |
 | `hudColor` | `#FFBF00` (amber) | Opaque `#RRGGBB` color for metric numbers, labels and icons on both displays. Session and battery status retain their own colors. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.HUD_COLOR`; `maverick/HudAppearanceConfig.kt` |
 | `hudBrightness` | `200` | Integer 1–255, applied through the glasses SDK when ready, including reconnects. PU preview reflects color; brightness must be judged on the glasses. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.HUD_BRIGHTNESS`; `maverick/MaverickDisplay.kt` |
+| HR / Atlas address | Unassigned | Explicit selection from the PU BLE scan; saved locally per hub. Different addresses required. Changing one reconnects only that source during a live session. | `main/SensorSelection.kt`; `main/SessionActivity.kt` |
+| HR freshness | 5,000 ms | At or above this age, BPM becomes unavailable. Uses valid notification reception time; reported no-contact or zero BPM also hides HR. Rebuild to change. | `main/LiveTelemetry.kt` → `HR_STALE_MS` |
+| Atlas freshness | 2,000 ms | At or above this age, all Atlas fields become unavailable. Unrelated/malformed packets do not refresh the age. Rebuild to change. | `main/LiveTelemetry.kt` → `ATLAS_STALE_MS` |
+| Live publish interval | 250 ms | Shared HUD/PU metrics and freshness evaluation; host monotonic clock. Rebuild to change. | `main/LiveSensorService.kt` → `PUBLISH_INTERVAL_MS` |
+| BLE progress timeout | 15,000 ms | Scan/setup or absence of valid data closes that source and starts a retry. Rebuild to change. | `main/BleSensorConnection.kt` → `PROGRESS_TIMEOUT_MS` |
+| Sensor retry backoff | 3,000–30,000 ms | Doubles per failure, resets after a valid packet; independent per selected source. Rebuild to change. | `main/BleSensorConnection.kt` → `INITIAL_RETRY_MS`, `MAX_RETRY_MS` |
+| Glasses retry backoff | 3,000–30,000 ms | Glasses discovery/connection retries after disconnection/failure; resets when SDK is ready. Rebuild to change. | `maverick/MaverickDisplay.kt` |
 
 For example, `-PhudColor='#FFBF00' -PhudBrightness=200` selects the default appearance.
 
 The simulator emits a UI sample every 1,000 ms while an active session is foregrounded.
 The flag controls synthetic input and never disables the physical
 glasses connection or HUD rendering. Mock values are displayed on glasses and PU together.
+All metric pages name their required sensor; independent availability uses the
+freshness limits above. The heart and satellite icons are crossed out when their
+source is unavailable. The Course–Heading Offset page and formula are documented in the
+[hub guide](../raspberry_pi_hub/README.md#controls-and-display).
+
 Sailing heel and trim oscillate across zero over a 12-second period; their
 amplitudes are 17 and 5.5 degrees. Synthetic provenance remains explicit in source
 code, accessibility descriptions, mock controls and test evidence, without a HUD banner.
@@ -29,9 +42,8 @@ Other configuration remains pending:
 
 | Area | Parameters to document |
 | --- | --- |
-| Devices | Rider/device assignment, connection timeout and reconnect policy |
-| Telemetry | Expected intervals, stale thresholds and display units |
-| HUD | Update rate |
+| Devices | Multi-rider assignment and device ownership across hubs |
+| Telemetry | Persistence/upload sample contract and device-origin timestamps |
 | Storage and sync | Queue capacity, retention, upload interval and public endpoint |
 | Motion | Calibration, sampling rate and analysis window |
 

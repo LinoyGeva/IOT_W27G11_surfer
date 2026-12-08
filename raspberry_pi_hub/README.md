@@ -1,19 +1,23 @@
 # Android hub
 
-The native Android application implements **UI-only sessions with synthetic metrics**.
-No sensors, database, upload or session recording are connected. The PU is the
+The native Android application integrates **live Garmin HRM + Vakaros Atlas data
+with the Maverick HUD**, extending the session UI from `ab0c7f1` with a fifth metrics page. An optional
+explicit simulator remains available. Database, upload and session recording are
+not implemented. The PU is the
 Android Pi screen; the coach Flutter client remains a separate component.
 
-`main/` owns session state, simulation and the PU Activity. `maverick/` owns HUD
+`main/` owns session state, live-source freshness, shared BLE lifecycle, the
+foreground receiver, simulation and the PU Activity. `garmin_hrm/` owns the SIG
+heart-rate decoder/adapter; `vakaros_atlas/` owns the Atlas decoder/adapter.
+`maverick/` owns HUD
 geometry, SDK rendering, the offline preview and touch translation. Gradle maps
 these flat directories to one application, following
 [Architecture](../Documentation/ARCHITECTURE.md). Tests use `tests/unit/` and
 `tests/android/`. Kotlin sources use AGP 9's
 [Kotlin source sets](https://developer.android.com/build/migrate-to-built-in-kotlin#configure-kotlin-source-sets).
 
-The requested sketch was not available in the task/workspace. Layouts follow the
-written page specifications and the existing Maverick fixture's native SDK and
-PU preview convention.
+Layouts and controls preserve the existing session UI and shared native SDK/PU
+preview scene.
 
 ## Build and run
 
@@ -24,8 +28,8 @@ The token needs package read access. The bench fixture has independent local
 credentials; never commit credentials into build scripts.
 
 For glasses, keep `glasses_sdk.key` at the repository root. Gradle copies it into
-generated assets; it remains ignored. Without a key, the offline PU simulation
-remains available, but SDK authentication requires a valid key.
+generated assets; it remains ignored. Without a key, the PU preview and sensor reception
+remain available, but SDK authentication requires a valid key.
 
 From the repository root, using this workspace's local tool locations:
 
@@ -46,11 +50,63 @@ to the physical glasses and PU together. A disconnect leaves the session active.
 PU shows SDK `PreviewView` output. Otherwise it shows the same scene through an
 offline Canvas renderer; text rasterization can differ from the glasses.
 
+### Live sensors
+
+1. Wear the HR band; power on Atlas and glasses. Close the standalone fixtures,
+   Connect and other receivers that might hold their connections.
+2. Use **Select HR band** and **Select Atlas**. Each eight-second scan lists
+   exact BLE addresses, with name/service hints. Use **Clear selection** to disconnect/unassign just that sensor. Confirm physical identity;
+   hints never select a device automatically. The selected addresses are saved
+   locally on this hub; use a different address for each source.
+3. Leave **Mock data** off (the default), then **Start Session**. Each selected
+   sensor scans for its saved address, connects, discovers services and enables
+   notifications. Atlas acknowledges MAIN then AUX subscriptions before the
+   `02 09 01` activation write, once per connection. Garmin enables `0x2A37`.
+4. The PU reports each source independently. **Connect sensors** retries service
+   startup after permission or foreground-start errors; connection failures
+   retry automatically. Missing selections remain available to choose during a
+   session. On Android 11, enable system location services for scanning.
+
+The [connected-device foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types#connected-device) owns both GATT links and a renewable partial wake lock,
+so live acquisition continues when the Activity pauses or the display sleeps.
+The existing Activity-owned Maverick SDK keeps receiving HUD frames while that
+Activity exists, including while paused; recreation reattaches and resubmits the
+current scene. Removing the task stops acquisition. Finishing the Activity ends
+the in-memory session; process death/reboot does not restore or record it.
+
+Each source has its own connection, timeout, retry and reception timestamp.
+Disconnects clear only that source. Valid-packet silence makes its fields `--`
+at the freshness limits in [Parameters](../Parameters/README.md), even if BLE
+remains connected. Malformed/unrelated packets cannot refresh values. A
+15-second setup/valid-data timeout closes the GATT and retries with bounded
+backoff; obsolete GATT callbacks are ignored. Glasses also retry discovery/connection
+after disconnects and receive the current page after authentication. SDK widgets
+are updated only in the vendor's [`onUpdateUI` pre-draw callback](https://everysight.github.io/maverick_docs/ui-kit/ui-lifecycle/),
+using the latest immutable frame and skipping unchanged formatted frames. Sensor
+callbacks never mutate the widget tree alongside SDK drawing or queue old frames.
+
+The production Garmin decoder ports the fixture's 8/16-bit BPM, contact, energy
+and RR flag handling. A reported lack of skin contact or zero BPM makes HR
+unavailable. The Atlas adapter uses native SOG in m/s and native U16 COG. It exposes the
+separate heading field as HDG; heading is never substituted for COG. Heel/trim wrap into `[-180, 180)` without offsets
+or filtering. The [protocol reference](../sensor_understanding/vakaros_atlas/README.md#main-live-packet-layout)
+owns the field mappings and their validation status. No GNSS fix flag or device
+observation timestamp is inferred.
+
+Live source evidence is logged with `AeroVisionLive`, `input_mode=live`, local
+session/generation, device address, UTC and monotonic **host reception** time.
+It is not a recording schema or end-to-end latency measurement. Keep captures
+under ignored `local_data/`; logs may contain personal readings/device identity.
+
+```sh
+adb logcat -T 1 -v time 'AeroVisionLive:I' '*:S'
+```
+
 ## Controls and display
 
-- **Start Session**, or side tap while ready: open HR.
+- **Start Session**, or side tap while ready: open the first available live metrics page (Blank while waiting for sources). Mock mode opens HR.
 - **Next page**, or one side swipe in either direction while active: HR →
-  course/speed → speed/heel/trim → blank → HR. Session identity/start time stay
+  course/speed → speed/heel/trim → Course–Heading Offset → blank → HR. Session identity/start time stay
   unchanged. A tap does not change the active metrics page.
 - **End Session…**, Android Back, or side long tap: request confirmation.
   Choose **End Session** on the PU or swipe forward on the glasses to end.
@@ -63,20 +119,58 @@ and [display capabilities](https://everysight.github.io/maverick_docs/sdk-engine
 The HUD uses a 640×400 `FullScreen`, configurable native vector colors and stock small text,
 fixed numeric cells, a lower metrics layout and a small red dot at the top right
 throughout an active UI session. The dot does not represent persistent recording.
-The blank page keeps only the dot and battery status and remains in the active session; a swipe
+The blank page keeps the dot, battery and source-status icons and remains in the active session; a swipe
 returns to HR. Simulation banners, page counters and angle-unit labels are omitted.
 COG and speed are spaced farther apart. HR has a vector heart. Heel/trim keep short labels and
 show unsigned magnitudes with native vector direction arrows. Negative heel
 points diagonally left/down; positive heel points diagonally right/down.
 Negative trim points down; positive trim points up. A displayed zero or missing
-value has no direction arrow. These are synthetic UI sign conventions; physical
-sensor-axis mapping is not implemented. Unavailable, non-finite and out-of-range
+value has no direction arrow. Live Atlas signed values use these same arrows.
+Unavailable, non-finite and out-of-range
 values show `--`. Speed reserves two digits before the decimal (`99.9` maximum).
 Formatting limits are 999 bpm, 99.9 speed units and ±180.0
 degrees; these are UI bounds, not validated sensor ranges.
 
+Live navigation skips pages whose sensor is unavailable: HR requires the band,
+and all Atlas metrics pages require fresh Atlas data. If the current page loses
+its source, the controller moves to an available metrics page; if neither source
+is available, it shows Blank with the crossed-out status icons. The initial
+waiting Blank opens the first available metrics page when readings arrive.
+A deliberately selected Blank remains blank. Recovered sources rejoin the cycle.
+Mock mode retains all pages so missing-value fixtures remain inspectable.
+
+Each metrics page names its required source in the PU session summary: HR needs the HR band; course/speed, speed/heel/trim and
+Course–Heading Offset need Atlas. Blank requires neither. Both source icons
+remain beside the battery on every active page and on end confirmation: a
+heart for HR, a satellite for Atlas. A red X crosses only an unavailable source.
+HR availability needs a fresh nonzero reading without reported contact loss;
+Atlas availability needs a fresh valid packet and does not imply a GNSS fix.
+Missing/unassigned/stale HR never suppresses Atlas fields, and missing Atlas
+never suppresses BPM. In mock mode, these indicators describe the synthetic
+fixture rather than physical connections.
+
+The **Course–Heading Offset** page places COG and HDG side by side above the
+large absolute difference (one decimal degree) and a horizontal direction arrow.
+It calculates `delta = ((COG - HDG + 540) % 360) - 180` from unrounded valid
+bearings, displays `abs(delta)`, and points right for positive / left for negative.
+At exactly zero or 180 degrees there is no arrow. For example HDG 355, COG 5
+shows 10.0 degrees right; the reverse shows 10.0 left. Missing, nonfinite or
+out-of-range bearings produce `--` and no arrow; one available bearing can still
+be shown independently. Both live bearings come from the same Atlas packet and
+share its stale deadline.
+
+HDG uses the native Atlas heading field without reference or mounting correction.
+Its true/magnetic reference and agreement with COG's reference remain unconfirmed;
+the page is not a calibrated leeway estimate. Field evidence remains in the
+[protocol reference](../sensor_understanding/vakaros_atlas/README.md#main-live-packet-layout).
+Sailing simulation varies signed offsets through both sides and zero; Wide gives
+exactly 180 degrees and Missing gives unavailable bearings/source indicators.
+
 The **Mock data** switch and **Sailing / Wide / Missing values** selector are
-simulator controls. Turning mock data off cancels its ticks and clears values.
+simulator controls. Turning mock data on stops live acquisition; turning it off
+cancels synthetic ticks, clears values and reconnects the selected live sensors
+in an active session. Session/input generations reject queued values from the
+previous mode or session. Live and synthetic metrics never mix.
 The red dot derives only from session state, independently of mock-data mode.
 Beside it, a small battery icon fills in proportion to the glasses' reported
 percentage. It is green above 35%, orange at 35% or below, and red at 20% or
@@ -88,10 +182,86 @@ for glasses and PU; mock metric updates never replace this device status.
 Sailing mock angles periodically become positive and negative so arrows visibly change.
 UI state survives Activity recreation in memory; process death/relaunch starts
 ready. Gesture hints and session explanations are kept out of the display; use
-this guide for controls. Updates pause while the Activity is not foregrounded. Public parameters,
+this guide for controls. Synthetic updates pause while the Activity is not
+foregrounded; live reception and freshness continue in the service. Public parameters,
 units and defaults are owned by [Parameters](../Parameters/README.md).
 
 ## Verification
+
+On 2026-12-08, live navigation was changed to skip unavailable sources and
+automatically leave an unavailable metrics page. All 38 unit tests passed.
+Session UI checks passed across the corrected fixture runs, including the
+source-loss/return navigation and synthetic course/heading scenarios. Mock
+mode intentionally retains every page for missing-value previewing.
+
+The five-page/source-status extension passed 36 unit tests, seven Pi software UI
+tests, debug/release builds and lint (zero errors, 27 warnings) on 2026-12-07.
+Synthetic screenshots cover wraparound in both directions, zero, exactly 180,
+missing bearings and each missing-source icon. A targeted recheck verified the
+corrected Course–Heading Offset label spacing in the PU preview.
+
+The focused `sourceIsolation=only` physical check passed: all five native SDK
+pages rendered live readings, Atlas remained fresh for six seconds with HR
+unassigned, HR remained fresh for six seconds with Atlas unassigned, both sources
+reconnected after selection and ending cleared the session. These checks used
+live data; the field reference/calibration limitation above still applies.
+
+The first extended live run rendered all five pages but **failed** its later
+recreation/background check: Atlas stopped delivering valid notifications while
+HR continued for roughly 50 seconds afterward. Atlas reconnect/activation did
+not restore streaming within that run. This failure is retained and unresolved;
+the focused source-isolation pass does not establish background recovery.
+Evidence, failed attempts and source fingerprints are local under ignored
+`local_data/course-heading-20261207/`. The earlier integration baseline follows.
+
+On 2026-12-07, debug/release builds, 30 production unit tests and six Pi software
+UI tests passed; lint reported zero errors and 26 warnings. Three opt-in hardware
+tests were skipped in that software run and the live test ran separately.
+
+Live integration verification on 2026-12-07 passed the opt-in three-device test
+on the Android 14/API 34 Pi: concurrent real HR/Atlas fields on all four native
+SDK pages, Activity recreation, six seconds in the background, mock/live
+isolation, Bluetooth off/on recovery and end cleanup. The user restarted the
+glasses after the initial scan could not find them; that initial attempt is
+retained as a failed check. The sensor-only lifecycle check also passed.
+
+**Android Bluetooth process aborts** occurred during mock-to-live reconnection
+in both full-device runs
+before the deliberate Bluetooth-off tests: the native HCI layer asserted while
+waiting for `LE_SET_SCAN_ENABLE` and receiving `LE_CREATE_CONNECTION_CANCEL`.
+Android restarted Bluetooth; the hub automatically reconnected all three links
+in each run. The final renderer build also passed the full live test, including
+verification that each page reached the native widget tree and visual review of
+the live preview captures.
+The cause is not diagnosed and this run does not establish platform reliability
+or on-water readiness. No hub-process crash was observed. Optical agreement,
+wearer gestures with live data, sustained load and independent single-source
+physical loss remain untested in this run. The local evidence and failed attempts
+are retained in ignored `local_data/main-integration-20261207/`.
+
+The live integration suite is separate from the historical synthetic-display
+checks below. It requires the actual three devices and explicit addresses:
+
+```sh
+raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=org.aerovision.hub.LiveIntegrationTest \
+  -Pandroid.testInstrumentationRunnerArguments.live=true \
+  -Pandroid.testInstrumentationRunnerArguments.hrAddress=AA:BB:CC:DD:EE:FF \
+  -Pandroid.testInstrumentationRunnerArguments.atlasAddress=11:22:33:44:55:66
+```
+
+It checks real fields on all HUD pages, Activity recreation, background
+reception, mock/live isolation, reconnect and end cleanup. Add `-Pandroid.testInstrumentationRunnerArguments.sourceIsolation=true` to
+deselect each source in turn and verify the other remains fresh for six seconds.
+Use `sourceIsolation=only` for the five-page/source-isolation check without the
+separate recreation/background and mock/live recovery phases.
+Add
+`-Pandroid.testInstrumentationRunnerArguments.bluetoothRecovery=true` to briefly
+disable Pi Bluetooth, check unavailable values and restore all links. This
+interrupts other Bluetooth connections too. Add `-Pandroid.testInstrumentationRunnerArguments.glasses=false`
+for a sensor-only lifecycle check; it makes no physical-glasses claim. Preview/SDK checks do not provide
+optical readback. Independent source freshness and packet decoding are covered
+with synthetic production unit tests.
 
 Amber/battery verification on 2026-12-07 passed 23 unit tests, six Pi software UI
 tests and the opt-in `GlassesSessionTest#configuredAppearanceAndLiveBatteryReachNativeDisplay`.
@@ -114,7 +284,7 @@ raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon installDebug
 adb shell am start -S -n org.aerovision.hub/.HudAppearanceActivity
 ```
 
-`-S` closes any existing UI-only app session before opening the comparison. Normal
+`-S` closes any existing app session before opening the comparison. Normal
 sessions use the configured appearance from [Parameters](../Parameters/README.md);
 comparison presets remain temporary. Numbers use heavier vector strokes in both views.
 
@@ -160,12 +330,12 @@ directions. Pi instrumentation exercises
 actual PU listeners, injects SDK touch enums through the production screen,
 checks native stock-font coverage/bounds and recreates the Activity. Injected
 events do not establish which events a physical slider emits.
-Software UI tests disable automatic Bluetooth connection through an internal
-launch extra. The real-display fixture connects normally, then disables physical
+Software UI tests disable automatic glasses and sensor connection through internal
+launch extras. The older real-display fixture enables glasses alone, then disables physical
 touch during scripted callbacks and timed screenshots so wearer input cannot
 alter its fixtures. The regular app always enables touch after authentication.
 
-Instrumentation retains synthetic screenshots in
+Instrumentation retains test screenshots (synthetic or live according to the fixture) in
 `/data/local/tmp/aerovision-session-ui/` on the Pi after test-app uninstall.
 Retrieve with `adb pull` for visual review. Reports live under `build/reports/`;
 keep generated evidence outside Git.

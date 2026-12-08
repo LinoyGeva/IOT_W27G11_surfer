@@ -17,19 +17,35 @@ enum class SpeedUnit(val label: String, private val perMetrePerSecond: Double) {
     }
 }
 
-enum class MetricsPage(val title: String) {
-    HEART_RATE("HR"), COURSE_SPEED("Course and speed"), SPEED_HEEL_TRIM("Speed, heel and trim"), BLANK("Blank");
+enum class MetricsPage(val title: String, val requiredSensor: SensorKind?) {
+    HEART_RATE("HR", SensorKind.HR),
+    COURSE_SPEED("Course and speed", SensorKind.ATLAS),
+    SPEED_HEEL_TRIM("Speed, heel and trim", SensorKind.ATLAS),
+    COURSE_HEADING_OFFSET("Course–Heading Offset", SensorKind.ATLAS),
+    BLANK("Blank", null);
     fun next() = entries[(ordinal + 1) % entries.size]
+    val requirement: String get() = requiredSensor?.let { "Requires ${it.label}" } ?: "No sensor required"
 }
 
-// Only an in-memory UI sample, deliberately separate from the future telemetry contract.
+// In-memory HUD values; deliberately separate from any persistence/upload contract.
 data class UiMetrics(
     val heartRateBpm: Double? = null,
     val courseDegrees: Double? = null,
     val speedMetresPerSecond: Double? = null,
     val heelDegrees: Double? = null,
     val trimDegrees: Double? = null,
+    val headingDegrees: Double? = null,
 )
+
+data class SensorAvailability(val heartRate: Boolean = false, val atlas: Boolean = false) {
+    companion object {
+        fun fromMetrics(metrics: UiMetrics) = SensorAvailability(
+            heartRate = metrics.heartRateBpm?.let { it.isFinite() && it > 0 } == true,
+            atlas = listOf(metrics.courseDegrees, metrics.speedMetresPerSecond, metrics.heelDegrees,
+                metrics.trimDegrees, metrics.headingDegrees).any { it?.isFinite() == true },
+        )
+    }
+}
 
 data class SessionUiState(
     val simulatorEnabled: Boolean = true,
@@ -41,34 +57,73 @@ data class SessionUiState(
     val endRequestedAtMillis: Long? = null,
     val metrics: UiMetrics = UiMetrics(),
     val glassesBattery: GlassesBattery = GlassesBattery(),
+    val inputGeneration: Long = 0,
+    val liveStatus: String = "Select HR band and Atlas, then start a session",
+    val sensors: SensorAvailability = SensorAvailability(),
 )
 
 enum class SideInput { TAP, LONG_TAP, FORWARD, BACKWARD, UNKNOWN }
 
 class SessionController(
-    simulatorEnabled: Boolean = true,
-    speedUnit: SpeedUnit = SpeedUnit.KM_H,
+    private val simulatorEnabled: Boolean = true,
+    private val speedUnit: SpeedUnit = SpeedUnit.KM_H,
 ) {
     var state = SessionUiState(simulatorEnabled = simulatorEnabled, speedUnit = speedUnit)
         private set
     var onChange: (SessionUiState) -> Unit = {}
+    private var automaticBlank = false
+
+    private fun MetricsPage.available(sensors: SensorAvailability) = when (requiredSensor) {
+        SensorKind.HR -> sensors.heartRate
+        SensorKind.ATLAS -> sensors.atlas
+        null -> true
+    }
+
+    private fun navigable(next: SessionUiState): SessionUiState {
+        // Mock mode retains every page so missing-value fixtures can still be inspected.
+        if (!next.active || next.simulatorEnabled) return next
+        val first = MetricsPage.entries.firstOrNull { it != MetricsPage.BLANK && it.available(next.sensors) }
+        if (automaticBlank && first != null) {
+            automaticBlank = false
+            return next.copy(page = first)
+        }
+        if (!next.page.available(next.sensors)) {
+            val page = (1..MetricsPage.entries.size).asSequence()
+                .map { MetricsPage.entries[(next.page.ordinal + it) % MetricsPage.entries.size] }
+                .first { it.available(next.sensors) && (first == null || it != MetricsPage.BLANK) }
+            automaticBlank = page == MetricsPage.BLANK && first == null
+            return next.copy(page = page)
+        }
+        return next
+    }
 
     private fun update(next: SessionUiState) {
-        if (next != state) {
-            state = next
+        val resolved = navigable(next)
+        if (resolved != state) {
+            state = resolved
             onChange(state)
         }
     }
 
     fun start(nowMillis: Long) {
         if (state.active) return
+        automaticBlank = !state.simulatorEnabled
         update(state.copy(active = true, sessionNumber = state.sessionNumber + 1,
             startedAtMillis = nowMillis, page = MetricsPage.HEART_RATE,
-            endRequestedAtMillis = null, metrics = UiMetrics()))
+            endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
+            inputGeneration = state.inputGeneration + 1))
     }
 
     fun nextPage() {
-        if (state.active && state.endRequestedAtMillis == null) update(state.copy(page = state.page.next()))
+        if (state.active && state.endRequestedAtMillis == null) {
+            automaticBlank = false
+            val page = (1..MetricsPage.entries.size).asSequence()
+                .map { MetricsPage.entries[(state.page.ordinal + it) % MetricsPage.entries.size] }
+                .first { state.simulatorEnabled || it.available(state.sensors) }
+            if (page == MetricsPage.BLANK && !state.sensors.heartRate && !state.sensors.atlas)
+                automaticBlank = true
+            update(state.copy(page = page))
+        }
     }
 
     fun requestEnd(nowMillis: Long) {
@@ -84,7 +139,8 @@ class SessionController(
             return
         }
         update(state.copy(active = false, startedAtMillis = null, page = MetricsPage.HEART_RATE,
-            endRequestedAtMillis = null, metrics = UiMetrics()))
+            endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
+            inputGeneration = state.inputGeneration + 1))
     }
 
     fun expireEndConfirmation(nowMillis: Long) {
@@ -112,15 +168,27 @@ class SessionController(
     }
 
     fun setSimulatorEnabled(enabled: Boolean) {
-        if (enabled != state.simulatorEnabled) update(state.copy(simulatorEnabled = enabled, metrics = UiMetrics()))
+        if (enabled != state.simulatorEnabled) update(state.copy(simulatorEnabled = enabled, metrics = UiMetrics(),
+            sensors = SensorAvailability(), inputGeneration = state.inputGeneration + 1))
     }
 
     // The sole synthetic input boundary. Late ticks cannot repopulate disabled/ended sessions.
     fun acceptMock(metrics: UiMetrics) {
-        if (state.active && state.simulatorEnabled) update(state.copy(metrics = metrics))
+        if (state.active && state.simulatorEnabled)
+            update(state.copy(metrics = metrics, sensors = SensorAvailability.fromMetrics(metrics)))
+    }
+
+    // A queued callback from another session or input mode cannot repopulate this HUD.
+    fun acceptLive(metrics: UiMetrics, status: String, generation: Long,
+                   sensors: SensorAvailability = SensorAvailability.fromMetrics(metrics)) {
+        if (state.active && !state.simulatorEnabled && generation == state.inputGeneration)
+            update(state.copy(metrics = metrics, liveStatus = status, sensors = sensors))
     }
 
     fun updateGlassesBattery(battery: GlassesBattery) = update(state.copy(glassesBattery = battery))
+
+    internal fun reset() = update(SessionUiState(simulatorEnabled = simulatorEnabled, speedUnit = speedUnit,
+        inputGeneration = state.inputGeneration + 1))
 
     companion object { const val END_CONFIRMATION_MILLIS = 8_000L }
 }
@@ -133,9 +201,30 @@ internal fun formatMetric(value: Double?, minimum: Double, maximum: Double, deci
 
 fun UiMetrics.heartRateText() = formatMetric(heartRateBpm, 0.0, 999.0, 0)
 fun UiMetrics.courseText(): String {
-    val course = courseDegrees ?: return "--"
-    if (!course.isFinite() || course !in 0.0..360.0) return "--"
-    return (kotlin.math.round(course).toInt() % 360).toString()
+    return bearingText(courseDegrees)
+}
+fun UiMetrics.headingText() = bearingText(headingDegrees)
+private fun bearingText(value: Double?): String = validBearing(value)?.let {
+    (kotlin.math.round(it).toInt() % 360).toString()
+} ?: "--"
+
+private fun validBearing(value: Double?): Double? = value?.takeIf { it.isFinite() && it in 0.0..360.0 }
+
+enum class CourseSide { LEFT, RIGHT }
+data class CourseHeadingOffset(val signedDegrees: Double) {
+    val absoluteDegrees get() = kotlin.math.abs(signedDegrees)
+    val side: CourseSide? get() = when {
+        signedDegrees == 0.0 || absoluteDegrees == 180.0 -> null
+        signedDegrees > 0 -> CourseSide.RIGHT
+        else -> CourseSide.LEFT
+    }
+    fun text() = formatMetric(absoluteDegrees, 0.0, 180.0, 1)
+}
+
+fun UiMetrics.courseHeadingOffset(): CourseHeadingOffset? {
+    val cog = validBearing(courseDegrees) ?: return null
+    val hdg = validBearing(headingDegrees) ?: return null
+    return CourseHeadingOffset(((cog - hdg + 540.0) % 360.0) - 180.0)
 }
 fun UiMetrics.heelText() = formatMetric(heelDegrees, -180.0, 180.0, 1)
 fun UiMetrics.trimText() = formatMetric(trimDegrees, -180.0, 180.0, 1)
@@ -143,7 +232,7 @@ fun UiMetrics.trimText() = formatMetric(trimDegrees, -180.0, 180.0, 1)
 enum class AttitudeDirection { LEFT, RIGHT, DOWN, UP }
 data class AttitudeDisplay(val magnitude: String, val direction: AttitudeDirection?)
 
-// UI convention for synthetic angles; physical sensor axes remain unconnected.
+// Atlas signed angles use the same direction convention as the simulator.
 fun UiMetrics.heelDisplay() = attitudeDisplay(heelText(), AttitudeDirection.LEFT, AttitudeDirection.RIGHT)
 fun UiMetrics.trimDisplay() = attitudeDisplay(trimText(), AttitudeDirection.DOWN, AttitudeDirection.UP)
 

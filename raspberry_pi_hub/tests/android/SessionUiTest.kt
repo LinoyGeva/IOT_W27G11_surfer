@@ -29,6 +29,7 @@ class SessionUiTest {
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
     private fun softwareUiIntent() = Intent(instrumentation.targetContext, SessionActivity::class.java)
         .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_GLASSES, false)
+        .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_SENSORS, false)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     @Before fun grantGlassesPermissions() {
@@ -42,6 +43,7 @@ class SessionUiTest {
         try {
             main {
                 assertFalse(activity.controller.state.active)
+                activity.controller.setSimulatorEnabled(true)
                 click(activity, "Start Session")
                 assertTrue(activity.controller.state.active)
                 assertEquals(MetricsPage.HEART_RATE, activity.controller.state.page)
@@ -60,8 +62,10 @@ class SessionUiTest {
                 sdkScreen.onTouch(TouchDirection.forward)
                 assertEquals(MetricsPage.SPEED_HEEL_TRIM, activity.controller.state.page)
                 sdkScreen.onTouch(TouchDirection.backward)
+                assertEquals(MetricsPage.COURSE_HEADING_OFFSET, activity.controller.state.page)
+                sdkScreen.onTouch(TouchDirection.forward)
                 assertEquals(MetricsPage.BLANK, activity.controller.state.page)
-                assertEquals(listOf(HudSessionDot()) + HudScene.batteryMarks(GlassesBattery()), sdkScreen.latestFrame!!.marks)
+                assertEquals(HudScene.statusMarks(activity.controller.state), sdkScreen.latestFrame!!.marks)
                 sdkScreen.onTouch(TouchDirection.forward)
                 assertEquals(MetricsPage.HEART_RATE, activity.controller.state.page)
                 assertEquals(initial.sessionNumber, activity.controller.state.sessionNumber)
@@ -82,12 +86,14 @@ class SessionUiTest {
             main { click(activity, "Next page") }
             screenshot("wide-speed-heel-trim")
             main { click(activity, "Next page") }
+            screenshot("wide-course-heading-offset")
+            main { click(activity, "Next page") }
             screenshot("blank-active-session")
             main {
                 assertEquals(MetricsPage.BLANK, activity.controller.state.page)
                 assertTrue(activity.controller.state.active)
                 assertEquals(initial.sessionNumber, activity.controller.state.sessionNumber)
-                assertEquals(listOf(HudSessionDot()) + HudScene.batteryMarks(GlassesBattery()), sdkScreen.latestFrame!!.marks)
+                assertEquals(HudScene.statusMarks(activity.controller.state), sdkScreen.latestFrame!!.marks)
                 repeat(3) { activity.controller.nextPage() }
                 assertEquals(MetricsPage.SPEED_HEEL_TRIM, activity.controller.state.page)
                 descendants(activity.window.decorView).filterIsInstance<Switch>().single().isChecked = false
@@ -103,7 +109,7 @@ class SessionUiTest {
                 val preview = descendants(activity.window.decorView).filterIsInstance<HudPreviewView>().single()
                 assertFalse("Preview is stale: ${preview.frame.description}; state=${activity.controller.state}",
                     preview.frame.description.contains("Simulation"))
-                assertTrue(preview.frame.description.contains("--"))
+                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
             }
             screenshot("missing-speed-heel-trim")
             main {
@@ -144,6 +150,52 @@ class SessionUiTest {
                     assertEquals("Unsupported stock glyph: $caption", caption.value, font.trimUncovered(caption.value))
                 }
             }
+        }
+    }
+
+    @Test fun courseHeadingPageAndSourceBadgesShareTheSameScene() {
+        // Synthetic adapter snapshots. Both automatic Bluetooth paths are disabled.
+        ActivityScenario.launch<SessionActivity>(softwareUiIntent()).use { scenario ->
+            fun show(metrics: UiMetrics) = scenario.onActivity { activity ->
+                activity.controller.acceptLive(metrics, "Synthetic source fixture", activity.controller.state.inputGeneration)
+                if (activity.controller.state.sensors.atlas) {
+                    repeat(MetricsPage.entries.size) {
+                        if (activity.controller.state.page != MetricsPage.COURSE_HEADING_OFFSET) activity.controller.nextPage()
+                    }
+                    assertEquals(activity.controller.state.toString(), MetricsPage.COURSE_HEADING_OFFSET, activity.controller.state.page)
+                }
+                val frame = HudScene.frame(activity.controller.state)
+                val screen = Evs.instance().screens().getTopmostScreen() as SessionHudScreen
+                assertEquals(frame, screen.latestFrame)
+                assertEquals(frame, descendants(activity.window.decorView).filterIsInstance<HudPreviewView>().single().frame)
+            }
+            scenario.onActivity { activity ->
+                activity.controller.setSimulatorEnabled(false)
+                activity.controller.start(SystemClock.elapsedRealtime())
+                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
+            }
+            val metrics = UiMetrics(72.0, 5.0, 10.0, -5.0, 3.0, 355.0)
+            show(metrics)
+            scenario.onActivity {
+                assertTrue(HudScene.frame(it.controller.state).description.contains("Course–Heading Offset 10.0 degrees right"))
+                assertEquals(SensorAvailability(true, true), it.controller.state.sensors)
+            }
+            screenshot("synthetic-course-heading-wrap-right")
+            show(metrics.copy(heartRateBpm = null))
+            scenario.onActivity { assertEquals(SensorAvailability(false, true), it.controller.state.sensors) }
+            screenshot("synthetic-course-heading-atlas-only")
+            show(UiMetrics(heartRateBpm = 72.0))
+            scenario.onActivity {
+                assertEquals(SensorAvailability(true, false), it.controller.state.sensors)
+                assertNull(it.controller.state.metrics.courseHeadingOffset())
+            }
+            screenshot("synthetic-course-heading-hr-only")
+            show(metrics.copy(courseDegrees = 355.0, headingDegrees = 5.0))
+            screenshot("synthetic-course-heading-wrap-left")
+            show(metrics.copy(courseDegrees = 0.0, headingDegrees = 180.0))
+            screenshot("synthetic-course-heading-opposite")
+            show(metrics.copy(courseDegrees = 5.0, headingDegrees = 5.0))
+            screenshot("synthetic-course-heading-zero")
         }
     }
 

@@ -21,6 +21,7 @@ class HudBatteryUiTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val intent = Intent(instrumentation.targetContext, SessionActivity::class.java)
             .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_GLASSES, false)
+        .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_SENSORS, false)
         ActivityScenario.launch<SessionActivity>(intent).use { scenario ->
             listOf(GlassesBattery(100), GlassesBattery(35), GlassesBattery(20),
                 GlassesBattery(10), GlassesBattery(10, true), GlassesBattery()).forEach { battery ->

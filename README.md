@@ -4,9 +4,9 @@
 
 AeroVision provides windsurfing telemetry through a heads-up display and a coach application. A Raspberry Pi 4 running Android collects sensor data, drives Everysight Maverick glasses, and synchronizes sessions with the cloud.
 
-**Stage:** device integration and a [native Android session UI](raspberry_pi_hub/README.md)
-using synthetic metrics. Sensor acquisition and session recording are not implemented
-in the hub. Maverick bench tests run separately on the Android Pi. Team members:
+**Stage:** [native Android live integration](raspberry_pi_hub/README.md) of the
+Garmin HR band, Vakaros Atlas and Maverick HUD, with an explicit optional simulator.
+Session recording and cloud upload remain unimplemented. Team members:
 pending confirmation.
 
 ## Project guide
@@ -46,7 +46,7 @@ Planned quantities for one rider; equipment availability remains to be confirmed
 | --- | --- | --- |
 | Raspberry Pi 4 | 1 | Android hub |
 | Garmin HRM-Dual | 1 | Heart-rate input |
-| Vakaros Atlas 2 | 1 | Board telemetry; live protocol unverified |
+| Vakaros Atlas 2 | 1 | Board telemetry; [observed live protocol and validation](sensor_understanding/vakaros_atlas/README.md#main-live-packet-layout) |
 | Everysight Maverick | 1 | HUD and motion readings |
 | Storage, power, enclosure and network equipment | To determine | Deployment |
 
@@ -55,7 +55,7 @@ Planned quantities for one rider; equipment availability remains to be confirmed
 | Component | Tested version |
 | --- | --- |
 | Pi Android image and API level | emteria 14.16.0, Android 14 / API 34, arm64-v8a; Maverick handshake verified; image checksum not recorded |
-| Hub session UI | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36, minimum API 30, Maverick SDK 2.6.2; synthetic UI tested on Pi Android 14/API 34; see [verification](raspberry_pi_hub/README.md#verification) |
+| Android hub | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36, minimum API 30, Maverick SDK 2.6.2; builds and tests on Pi Android 14/API 34; see [verification](raspberry_pi_hub/README.md#verification) |
 | Maverick test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JDK 25.0.3 |
 | Vakaros test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36; [test results and manual checks](<Unit Tests/vakaros_atlas/README.md#verification-status>) |
 | Maverick SDK and device firmware | SDK 2.6.2; firmware reported by SDK: 124; handshake, IMU read, visible HUD write and Pi HUD preview verified; [bench limitations](<Unit Tests/maverick/README.md>) |
