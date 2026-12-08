@@ -23,3 +23,7 @@ synthetic-data unit tests and a live Bluetooth heart-rate check on the Pi.
 fixture with synthetic discovery/setup/decoder checks, live BLE detection and
 connection, and Logcat values for human GPS, trim and heel validation. It runs
 from ADB without a screen; its optional Pi display shows the same live receiver.
+
+[Firebase Pi app](firebase/pi_app/README.md) is a standalone Flutter fixture with
+synthetic-data unit tests and a live check that creates a Firestore entry (UUID
+and timestamp) from the Pi over the Firebase REST APIs.
