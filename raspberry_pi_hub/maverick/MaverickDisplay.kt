@@ -39,7 +39,21 @@ class MaverickDisplay(
     private var started = false
     private var closed = false
     private var connecting = false
+    private var connectionWanted = false
+    private var retryDelay = 3_000L
     private val handler = Handler(Looper.getMainLooper())
+    private val retry: Runnable = Runnable {
+        if (!closed && connectionWanted && !ready) {
+            if (runCatching { activity.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled }.getOrDefault(false) != true) status("Bluetooth off or permission required")
+            else connect()
+        }
+    }
+    private val connectionTimeout = Runnable {
+        if (!closed && connecting) {
+            runCatching { Evs.instance().comm().disconnect() }
+            status("Glasses connection timed out")
+        }
+    }
     private var scanner: BluetoothLeScanner? = null
     private var scanCallback: ScanCallback? = null
     private var selection: AlertDialog? = null
@@ -65,36 +79,44 @@ class MaverickDisplay(
 
     /** Connection is independent of simulatorEnabled: synthetic metrics go to real glasses too. */
     fun connect() {
+        connectionWanted = true
+        handler.removeCallbacks(retry)
         if (!started || closed || connecting || scanCallback != null || selection != null) return
-        val app = Evs.instance()
-        if (app.isReady()) {
-            onReady()
-        } else if (app.comm().hasConfiguredDevice()) {
-            connecting = true
-            if (!app.comm().connect()) { connecting = false; discover() }
-        } else discover()
+        try {
+            val app = Evs.instance()
+            if (app.isReady()) {
+                onReady()
+            } else if (app.comm().hasConfiguredDevice()) {
+                connecting = true
+                handler.postDelayed(connectionTimeout, 30_000)
+                if (!app.comm().connect()) { connecting = false; handler.removeCallbacks(connectionTimeout); discover() }
+            } else discover()
+        } catch (error: Exception) {
+            connecting = false
+            status("Glasses connection failed (${error.javaClass.simpleName})")
+        }
     }
 
     private fun discover() {
         try {
             val adapter = activity.getSystemService(BluetoothManager::class.java)?.adapter
-            if (adapter == null || !adapter.isEnabled) { onStatus("Bluetooth off"); return }
+            if (adapter == null || !adapter.isEnabled) { status("Bluetooth off"); return }
             if (adapter.isDiscovering) adapter.cancelDiscovery()
             scanner = adapter.bluetoothLeScanner
-            val activeScanner = scanner ?: run { onStatus("Bluetooth unavailable"); return }
+            val activeScanner = scanner ?: run { status("Bluetooth unavailable"); return }
             val devices = linkedMapOf<String, BluetoothDevice>()
             val service = ParcelUuid(UUID.fromString(BTConstants.serviceUUID))
             val callback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
                     handler.post {
                         if (scanCallback !== this || closed) return@post
-                        val name = result.scanRecord?.deviceName ?: result.device.name
+                        val name = result.scanRecord?.deviceName ?: runCatching { result.device.name }.getOrNull()
                         if (result.scanRecord?.serviceUuids?.contains(service) == true || name?.matches(Regex("EV\\d+")) == true)
                             devices[result.device.address] = result.device
                     }
                 }
                 override fun onScanFailed(errorCode: Int) {
-                    handler.post { if (!closed && scanCallback === this) { stopScan(); onStatus("Scan failed ($errorCode)") } }
+                    handler.post { if (!closed && scanCallback === this) { stopScan(); status("Scan failed ($errorCode)") } }
                 }
             }
             scanCallback = callback
@@ -105,7 +127,7 @@ class MaverickDisplay(
                 stopScan()
                 val found = devices.values.toList()
                 when (found.size) {
-                    0 -> onStatus("Glasses not found")
+                    0 -> status("Glasses not found")
                     1 -> connectDevice(found.single())
                     else -> {
                         selection = AlertDialog.Builder(activity).setTitle("Glasses")
@@ -117,16 +139,22 @@ class MaverickDisplay(
             }, 6_000)
         } catch (error: SecurityException) {
             stopScan()
-            onStatus("Bluetooth permission required")
+            status("Bluetooth permission required")
         }
     }
 
     private fun connectDevice(device: BluetoothDevice) {
         if (closed) return
-        val app = Evs.instance()
-        app.comm().setDeviceInfo(device.address, device.name ?: "Maverick")
-        connecting = true
-        if (!app.comm().connect()) { connecting = false; onStatus("Connection failed") }
+        try {
+            val app = Evs.instance()
+            app.comm().setDeviceInfo(device.address, device.name ?: "Maverick")
+            connecting = true
+            handler.removeCallbacks(connectionTimeout)
+            handler.postDelayed(connectionTimeout, 30_000)
+            if (!app.comm().connect()) { connecting = false; status("Connection failed") }
+        } catch (error: Exception) {
+            status("Glasses connection failed (${error.javaClass.simpleName})")
+        }
     }
 
     private fun stopScan() {
@@ -146,8 +174,11 @@ class MaverickDisplay(
         stopScan()
         connecting = false
         ready = true
+        retryDelay = 3_000L
+        handler.removeCallbacks(retry)
+        handler.removeCallbacks(connectionTimeout)
         val app = Evs.instance()
-        // Touch only: no IMU, Garmin or Atlas acquisition is enabled.
+        // Touch only in the glasses SDK; HR/Atlas acquisition belongs to the sensor service.
         app.sensors().enableTouch(true)
         appearance?.let { app.display().setBrightness(it.brightness.toShort()) }
         val level = app.glasses().batteryPercentage()
@@ -178,18 +209,25 @@ class MaverickDisplay(
             onBatteryChanged(next)
         }
     }
-    private fun status(message: String) = activity.runOnUiThread {
+    private fun status(message: String): Unit = activity.runOnUiThread {
         if (!closed) {
             ready = false
             publishBattery(GlassesBattery())
             connecting = message == "Connecting glasses…" || message == "Authenticating glasses…"
+            if (!connecting) handler.removeCallbacks(connectionTimeout)
             onStatus(message)
+            if (!connecting && connectionWanted && started) {
+                handler.removeCallbacks(retry)
+                handler.postDelayed(retry, retryDelay)
+                retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
+            }
         }
     }
 
     fun close() {
         publishBattery(GlassesBattery())
         closed = true
+        connectionWanted = false
         stopScan()
         handler.removeCallbacksAndMessages(null)
         selection?.dismiss()

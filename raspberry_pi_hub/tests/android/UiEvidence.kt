@@ -5,7 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.FileInputStream
 
-/** Synthetic screenshots, retained outside the app only during instrumentation tests. */
+/** Test screenshots; the calling fixture identifies live or synthetic input. */
 object UiEvidence {
     fun screenshot(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

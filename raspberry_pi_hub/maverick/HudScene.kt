@@ -23,8 +23,7 @@ object HudScene {
         val marks = mutableListOf<HudMark>()
         fun caption(value: String, x: Float, y: Float) { marks += HudCaption(value, x, y) }
         if (state.active) {
-            marks += HudSessionDot()
-            marks += batteryMarks(state.glassesBattery)
+            marks += statusMarks(state)
         }
         if (!state.active) {
             caption("READY", 320f, 270f)
@@ -35,7 +34,7 @@ object HudScene {
             caption("END SESSION?", 320f, 244f)
             caption("End", 320f, 304f)
             caption("Cancel", 320f, 350f)
-            return HudFrame(marks, "End session? End. Cancel. ${state.glassesBattery.description()}")
+            return HudFrame(marks, "End session? End. Cancel. ${state.glassesBattery.description()} ${state.sensorDescription()}")
         }
         val metrics = state.metrics
         val heel = metrics.heelDisplay()
@@ -70,15 +69,81 @@ object HudScene {
                 marks += digits(heel.magnitude, 88f, 320f, 208f, 58f, 5)
                 marks += digits(trim.magnitude, 400f, 320f, 208f, 58f, 5)
             }
+            MetricsPage.COURSE_HEADING_OFFSET -> {
+                caption("COG", 170f, 64f)
+                caption("HDG", 470f, 64f)
+                marks += digits(metrics.courseText(), 70f, 102f, 200f, 86f, 3)
+                marks += digits(metrics.headingText(), 370f, 102f, 200f, 86f, 3)
+                // Native vector en dash: the stock font does not need to cover Unicode punctuation.
+                caption("COURSE", 205f, 207f)
+                marks += HudStroke(258f, 219f, 274f, 219f, 2)
+                caption("HEADING OFFSET", 386f, 207f)
+                val offset = metrics.courseHeadingOffset()
+                marks += digits(offset?.text() ?: "--", 122f, 252f, 316f, 108f, 5)
+                marks += degreeSymbol(466f, 258f)
+                offset?.side?.let { marks += courseOffsetArrow(it, 512f, 306f) }
+            }
             MetricsPage.BLANK -> Unit
         }
         val description = when (state.page) {
             MetricsPage.HEART_RATE -> "HR ${metrics.heartRateText()} bpm"
             MetricsPage.COURSE_SPEED -> "COG ${metrics.courseText()} degrees. Speed $speed ${state.speedUnit.label}"
             MetricsPage.SPEED_HEEL_TRIM -> "Speed $speed ${state.speedUnit.label}. Heel ${heel.description()}. Trim ${trim.description()}"
+            MetricsPage.COURSE_HEADING_OFFSET -> {
+                val offset = metrics.courseHeadingOffset()
+                "COG ${metrics.courseText()} degrees. HDG ${metrics.headingText()} degrees. Course–Heading Offset ${offset?.text() ?: "--"} degrees${offset?.side?.let { " ${it.name.lowercase()}" }.orEmpty()}."
+            }
             MetricsPage.BLANK -> "Blank page. Session active."
         }
-        return HudFrame(marks, "${if (state.simulatorEnabled) "Mock data. " else ""}$description ${state.glassesBattery.description()}")
+        return HudFrame(marks, "${if (state.simulatorEnabled) "Mock data. " else ""}$description ${state.glassesBattery.description()} ${state.sensorDescription()}")
+    }
+
+    private fun SessionUiState.sensorDescription() =
+        "HR band ${if (sensors.heartRate) "available" else "unavailable"}. Atlas ${if (sensors.atlas) "available" else "unavailable"}. ${page.requirement}."
+
+    internal fun statusMarks(state: SessionUiState): List<HudMark> =
+        listOf(HudSessionDot()) + batteryMarks(state.glassesBattery) + sensorMarks(state.sensors)
+
+    /** Always show both source states; crossed-out icons mean no fresh usable source data. */
+    internal fun sensorMarks(sensors: SensorAvailability): List<HudMark> {
+        val marks = mutableListOf<HudMark>()
+        val available = 0xffb8c4c7.toInt()
+        val unavailable = 0xff788487.toInt()
+        fun lines(points: List<Pair<Float, Float>>, color: Int) {
+            points.zipWithNext().forEach { (a, b) -> marks += HudStroke(a.first, a.second, b.first, b.second, 2, color) }
+        }
+        lines(listOf(442f to 18f, 437f to 13f, 432f to 13f, 428f to 18f,
+            428f to 23f, 442f to 36f, 456f to 23f, 456f to 18f,
+            452f to 13f, 447f to 13f, 442f to 18f), if (sensors.heartRate) available else unavailable)
+        val color = if (sensors.atlas) available else unavailable
+        // Central bus, solar panels, links and antenna: a compact satellite outline.
+        lines(listOf(486f to 20f, 494f to 20f, 494f to 29f, 486f to 29f, 486f to 20f), color)
+        lines(listOf(473f to 16f, 483f to 16f, 483f to 33f, 473f to 33f, 473f to 16f), color)
+        lines(listOf(497f to 16f, 507f to 16f, 507f to 33f, 497f to 33f, 497f to 16f), color)
+        lines(listOf(483f to 24f, 486f to 24f), color)
+        lines(listOf(494f to 24f, 497f to 24f), color)
+        lines(listOf(490f to 20f, 495f to 11f, 499f to 14f), color)
+        fun cross(x: Float) {
+            marks += HudStroke(x - 15, 10f, x + 15, 38f, 3, 0xffff4444.toInt())
+            marks += HudStroke(x - 15, 38f, x + 15, 10f, 3, 0xffff4444.toInt())
+        }
+        if (!sensors.heartRate) cross(442f)
+        if (!sensors.atlas) cross(490f)
+        return marks
+    }
+
+    private fun degreeSymbol(x: Float, y: Float): List<HudMark> {
+        val points = listOf(-3f to -5f, 3f to -5f, 5f to -3f, 5f to 3f,
+            3f to 5f, -3f to 5f, -5f to 3f, -5f to -3f, -3f to -5f)
+        return points.zipWithNext().map { (a, b) -> HudStroke(x + a.first, y + a.second, x + b.first, y + b.second, 2) }
+    }
+
+    internal fun courseOffsetArrow(side: CourseSide, x: Float, y: Float): List<HudMark> {
+        val tip = if (side == CourseSide.RIGHT) x + 40 else x
+        val tail = if (side == CourseSide.RIGHT) x else x + 40
+        val wing = if (side == CourseSide.RIGHT) tip - 13 else tip + 13
+        return listOf(HudStroke(tail, y, tip, y, 4), HudStroke(tip, y, wing, y - 11, 4),
+            HudStroke(tip, y, wing, y + 11, 4))
     }
 
     private fun GlassesBattery.description() = if (percentage == null) "Glasses battery unavailable."

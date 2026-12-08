@@ -1,39 +1,45 @@
 package org.aerovision.hub
 
-import android.Manifest
+import android.app.Application
 import android.app.AlertDialog
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.everysight.evskit.android.internal.ui.preview.PreviewView
 import org.aerovision.hub.maverick.*
 
 /** Kept in memory across Activity recreation; never serialized or stored on disk. */
-class SessionRuntime : ViewModel() {
-    val controller = SessionController(BuildConfig.SIMULATOR_ENABLED, SpeedUnit.fromConfiguration(BuildConfig.SPEED_UNIT))
+class SessionRuntime(application: Application) : AndroidViewModel(application) {
+    val controller = (application as HubApplication).controller
     val simulator = SessionSimulator()
     var scenario = SimulationScenario.SAILING
     var permissionsRequested = false
+    override fun onCleared() {
+        controller.reset()
+        getApplication<Application>().stopService(Intent(getApplication(), LiveSensorService::class.java))
+    }
 }
 
 class SessionActivity : ComponentActivity() {
     companion object {
         // Software UI tests isolate Bluetooth I/O; regular launches always auto-connect.
         internal const val EXTRA_AUTO_CONNECT_GLASSES = "org.aerovision.hub.AUTO_CONNECT_GLASSES"
+        internal const val EXTRA_AUTO_CONNECT_SENSORS = "org.aerovision.hub.AUTO_CONNECT_SENSORS"
     }
     lateinit var runtime: SessionRuntime
         private set
@@ -49,6 +55,11 @@ class SessionActivity : ComponentActivity() {
     private lateinit var end: Button
     private lateinit var mockControls: LinearLayout
     private lateinit var simulatorSwitch: Switch
+    private lateinit var sensorStatus: TextView
+    private lateinit var selection: SensorSelection
+    private lateinit var sensorPicker: SensorPicker
+    private var sensorServiceRequested = false
+    private var permissionAction: (() -> Unit)? = null
     internal var endDialog: AlertDialog? = null
         private set
     private var foreground = false
@@ -57,8 +68,13 @@ class SessionActivity : ComponentActivity() {
         override fun handleOnBackPressed() { controller.requestEnd(now()) }
     }
     private val bluetoothPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        if (grants.isNotEmpty() && grants.values.all { it }) glasses.connect()
-        else status.text = "Bluetooth permission required"
+        val action = permissionAction
+        permissionAction = null
+        if (grants.isNotEmpty() && grants.values.all { it }) action?.invoke()
+        else {
+            status.text = "Bluetooth permission required"
+            sensorStatus.text = "Bluetooth permission required · retry Connect sensors"
+        }
     }
 
     private val mockTick = object : Runnable {
@@ -75,6 +91,8 @@ class SessionActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runtime = ViewModelProvider(this)[SessionRuntime::class.java]
+        selection = SensorSelection(this)
+        sensorPicker = SensorPicker(this)
         onBackPressedDispatcher.addCallback(this, sessionBack)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
@@ -83,6 +101,7 @@ class SessionActivity : ComponentActivity() {
             onBatteryChanged = { controller.updateGlassesBattery(it) },
         ) { message ->
             if (!destroyed) {
+                Log.i("AeroVisionGlasses", "ready=${glasses.ready} status=$message")
                 status.text = message
                 livePreview.visibility = if (glasses.ready) View.VISIBLE else View.GONE
                 offlinePreview.visibility = if (glasses.ready) View.GONE else View.VISIBLE
@@ -148,6 +167,14 @@ class SessionActivity : ComponentActivity() {
         status = label("Disconnected", 13f)
         displayPanel.addView(status)
         displayPanel.addView(button("Connect glasses") { connectGlasses() })
+        sensorStatus = label("Select sensors for live data", 13f)
+        displayPanel.addView(sensorStatus)
+        displayPanel.addView(button("Select HR band") { selectSensor(SensorKind.HR) })
+        displayPanel.addView(button("Select Atlas") { selectSensor(SensorKind.ATLAS) })
+        displayPanel.addView(button("Connect sensors") {
+            sensorServiceRequested = false
+            withBluetoothPermission { ensureSensors() }
+        })
 
         summary = label("Ready", 21f).apply { setTypeface(typeface, Typeface.BOLD) }
         controls.addView(summary)
@@ -191,7 +218,7 @@ class SessionActivity : ComponentActivity() {
         offlinePreview.frame = frame
         livePreview.contentDescription = frame.description
         glasses.submit(frame)
-        summary.text = if (state.active) "Session ${state.sessionNumber} · ${state.page.title}" else "Ready to sail"
+        summary.text = if (state.active) "Session ${state.sessionNumber} · ${state.page.title}\n${state.page.requirement}" else "Ready to sail"
         start.visibility = if (state.active) View.GONE else View.VISIBLE
         next.visibility = if (state.active) View.VISIBLE else View.GONE
         end.visibility = if (state.active) View.VISIBLE else View.GONE
@@ -199,6 +226,13 @@ class SessionActivity : ComponentActivity() {
         end.isEnabled = state.endRequestedAtMillis == null
         mockControls.visibility = if (state.simulatorEnabled) View.VISIBLE else View.GONE
         simulatorSwitch.isChecked = state.simulatorEnabled
+        val assignments = "HR band: ${selection.address(SensorKind.HR) ?: "not selected"}\nAtlas: ${selection.address(SensorKind.ATLAS) ?: "not selected"}"
+        sensorStatus.text = "$assignments\n${when {
+            state.simulatorEnabled -> "Mock data · live sensors stopped"
+            !state.active -> "Live mode · start a session to receive data"
+            else -> state.liveStatus
+        }}"
+        ensureSensors()
         handler.removeCallbacks(expireConfirmation)
         if (state.endRequestedAtMillis != null) {
             handler.postDelayed(expireConfirmation,
@@ -242,23 +276,63 @@ class SessionActivity : ComponentActivity() {
     }
 
     private fun connectGlasses() {
-        val needed = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-            else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        withBluetoothPermission {
+            glasses.connect()
+            ensureSensors()
+        }
+    }
+
+    private fun withBluetoothPermission(action: () -> Unit) {
+        val needed = LiveSensorService.requiredBluetoothPermissions()
         if (needed.any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+            if (permissionAction != null) return
             runtime.permissionsRequested = true
+            permissionAction = action
             bluetoothPermissions.launch(needed)
-        } else glasses.connect()
+        } else action()
+    }
+
+    private fun selectSensor(kind: SensorKind) = withBluetoothPermission {
+        sensorPicker.open(kind) { address ->
+            val other = if (kind == SensorKind.HR) SensorKind.ATLAS else SensorKind.HR
+            if (address != null && address == selection.address(other)) {
+                sensorStatus.text = "Choose a different address for each sensor"
+            } else {
+                if (address == null) selection.clear(kind) else selection.select(kind, address)
+                render(controller.state)
+            }
+        }
+    }
+
+    private fun ensureSensors() {
+        val wanted = controller.state.active && !controller.state.simulatorEnabled
+        if (!wanted) {
+            if (sensorServiceRequested) stopService(Intent(this, LiveSensorService::class.java))
+            sensorServiceRequested = false
+            return
+        }
+        if (!intent.getBooleanExtra(EXTRA_AUTO_CONNECT_SENSORS, true) || sensorServiceRequested || !foreground) return
+        if (LiveSensorService.requiredBluetoothPermissions().any { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }) {
+            if (!runtime.permissionsRequested) withBluetoothPermission { ensureSensors() }
+            return
+        }
+        try {
+            startForegroundService(Intent(this, LiveSensorService::class.java))
+            sensorServiceRequested = true
+        } catch (error: Exception) {
+            sensorStatus.text = "Sensors unavailable: ${error.message} · retry Connect sensors"
+        }
     }
 
     override fun onResume() {
         super.onResume()
         foreground = true
+        sensorServiceRequested = false
         controller.expireEndConfirmation(now())
         refreshMock()
         render(controller.state)
         if (intent.getBooleanExtra(EXTRA_AUTO_CONNECT_GLASSES, true)) {
-            val needed = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-                else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            val needed = LiveSensorService.requiredBluetoothPermissions()
             if (needed.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } || !runtime.permissionsRequested) connectGlasses()
         }
     }
@@ -274,6 +348,7 @@ class SessionActivity : ComponentActivity() {
         controller.onChange = {}
         handler.removeCallbacksAndMessages(null)
         endDialog?.dismiss()
+        sensorPicker.close()
         glasses.close()
         super.onDestroy()
     }

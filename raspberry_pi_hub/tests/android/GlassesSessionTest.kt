@@ -28,6 +28,7 @@ class GlassesSessionTest {
             }
         }
         val activity = instrumentation.startActivitySync(Intent(context, SessionActivity::class.java)
+            .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_SENSORS, false)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SessionActivity
         try {
             val deadline = SystemClock.elapsedRealtime() + 45_000
@@ -64,6 +65,7 @@ class GlassesSessionTest {
             else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         permissions.forEach { instrumentation.uiAutomation.grantRuntimePermission(context.packageName, it) }
         val activity = instrumentation.startActivitySync(Intent(context, SessionActivity::class.java)
+            .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_SENSORS, false)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SessionActivity
         try {
             val deadline = SystemClock.elapsedRealtime() + 60_000
@@ -113,7 +115,7 @@ class GlassesSessionTest {
             }
             assertEquals(setOf(AttitudeDirection.LEFT, AttitudeDirection.RIGHT), heelDirections)
             assertEquals(setOf(AttitudeDirection.DOWN, AttitudeDirection.UP), trimDirections)
-            instrumentation.runOnMainSync { repeat(2) { activity.controller.nextPage() } }
+            instrumentation.runOnMainSync { repeat(MetricsPage.entries.size - 2) { activity.controller.nextPage() } }
             instrumentation.runOnMainSync { activity.controller.setSimulatorEnabled(false) }
             repeat(MetricsPage.entries.size) {
                 UiEvidence.screenshot("glasses-missing-${it + 1}")
@@ -123,7 +125,7 @@ class GlassesSessionTest {
                 }
             }
             instrumentation.runOnMainSync {
-                assertEquals(MetricsPage.HEART_RATE, activity.controller.state.page)
+                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
                 val screen = Evs.instance().screens().getTopmostScreen() as SessionHudScreen
                 screen.onTouch(TouchDirection.longTap)
                 assertTrue(activity.controller.state.active)

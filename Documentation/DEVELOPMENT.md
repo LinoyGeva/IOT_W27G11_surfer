@@ -3,12 +3,12 @@
 ## Implementation sequence
 
 1. Select and boot Android on the Pi. Record image source, release/checksum, API level, ABI, power setup and Bluetooth/Wi-Fi behavior.
-2. Extend the UI-only Android project in `raspberry_pi_hub/`, whose source sets map to the four folders listed in the [hub guide](../raspberry_pi_hub/README.md). Keep the flat layout; Java/Kotlin package declarations do not require the repository to mirror a long package path.
+2. Extend the Android hub in `raspberry_pi_hub/`, whose source sets map to the four folders listed in the [hub guide](../raspberry_pi_hub/README.md). Keep the flat layout; Java/Kotlin package declarations do not require the repository to mirror a long package path.
 3. Run a minimal app and the Maverick vendor sample on the actual Pi. Verify an HRM notification and investigate Atlas live access before committing to its fields.
 4. Agree on one sample contract. Implement sensor → telemetry → HUD, then local persistence, cloud ingestion and coach display.
 5. Test concurrent links and interruption/recovery before adding further features.
 
-Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub has a session UI build; the coach and backend remain scaffolds.
+Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub implements live sensor-to-HUD sessions; the coach and backend remain scaffolds.
 
 ## Configuration
 

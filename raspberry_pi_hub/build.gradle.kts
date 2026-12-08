@@ -28,7 +28,7 @@ repositories {
 }
 
 // Public build configuration; see Parameters/README.md.
-val simulatorEnabled = providers.gradleProperty("simulatorEnabled").getOrElse("true").also {
+val simulatorEnabled = providers.gradleProperty("simulatorEnabled").getOrElse("false").also {
     require(it == "true" || it == "false") { "simulatorEnabled must be true or false" }
 }
 val speedUnit = providers.gradleProperty("speedUnit").getOrElse("km/h").also {
