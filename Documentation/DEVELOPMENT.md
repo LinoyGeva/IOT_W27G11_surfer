@@ -10,6 +10,11 @@
 
 Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub implements live sensor-to-HUD sessions; the coach and backend remain scaffolds.
 
+Implement the dashboard in reviewable phases, committing each phase and waiting
+for user review and feedback before continuing. Phase 0 contract checks are in
+the [contracts guide](../contracts/README.md); backend readiness and controller
+coordination are tracked in the [backend guide](../cloud/README.md).
+
 ## Configuration
 
 Document public settings in [Parameters](../Parameters/README.md). Component secrets templates use `SECRETS.example.*`; local copies use `SECRETS.local.*` and are ignored by Git. Configuration loading remains to be implemented. Client applications must not contain backend administrator credentials.

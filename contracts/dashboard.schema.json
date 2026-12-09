@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AeroVision dashboard contracts",
+  "description": "Proposed JSON boundary models. Select a definition by fragment. These are not Firestore rules or authorization checks.",
+  "$defs": {
+    "Uuid": {"type": "string", "format": "uuid"},
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Full RFC 3339 timestamp with an offset. Normalize to UTC at the storage boundary."
+    },
+    "NullableTimestamp": {"anyOf": [{"$ref": "#/$defs/Timestamp"}, {"type": "null"}]},
+    "NullableNumber": {"type": ["number", "null"]},
+    "AccountRole": {"enum": ["coach", "surfer", "admin"]},
+    "MembershipRole": {"enum": ["coach", "surfer"]},
+    "MembershipStatus": {"enum": ["pending", "approved", "rejected", "removed"]},
+    "DisplayName": {
+      "type": "string", "minLength": 1, "maxLength": 80,
+      "pattern": "^\\S", "not": {"pattern": "\\s$"}
+    },
+    "User": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user_id", "display_name", "user_type"],
+      "properties": {
+        "user_id": {"$ref": "#/$defs/Uuid"},
+        "display_name": {"$ref": "#/$defs/DisplayName"},
+        "user_type": {"$ref": "#/$defs/AccountRole"}
+      }
+    },
+    "RegistrationProfile": {
+      "description": "Application profile input after Firebase email/password registration. Identity comes from a verified Firebase token. Admin is never a public registration role.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display_name", "user_type"],
+      "properties": {
+        "display_name": {"$ref": "#/$defs/DisplayName"},
+        "user_type": {"enum": ["coach", "surfer"]}
+      }
+    },
+    "ProfileUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display_name"],
+      "properties": {"display_name": {"$ref": "#/$defs/DisplayName"}}
+    },
+    "Group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group_id", "group_name", "head_coach_user_id"],
+      "properties": {
+        "group_id": {"$ref": "#/$defs/Uuid"},
+        "group_name": {"type": "string", "minLength": 1},
+        "head_coach_user_id": {"$ref": "#/$defs/Uuid"}
+      }
+    },
+    "Membership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user_id", "group_id", "user_type", "membership_status", "requested_at", "reviewed_at", "reviewed_by"],
+      "properties": {
+        "user_id": {"$ref": "#/$defs/Uuid"},
+        "group_id": {"$ref": "#/$defs/Uuid"},
+        "user_type": {"$ref": "#/$defs/MembershipRole"},
+        "membership_status": {"$ref": "#/$defs/MembershipStatus"},
+        "requested_at": {"$ref": "#/$defs/Timestamp"},
+        "reviewed_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "reviewed_by": {"anyOf": [{"$ref": "#/$defs/Uuid"}, {"type": "null"}]}
+      }
+    },
+    "Session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "user_id", "started_at", "ended_at", "last_received_at", "display_name", "sharing_revision"],
+      "properties": {
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "user_id": {"$ref": "#/$defs/Uuid"},
+        "started_at": {"$ref": "#/$defs/Timestamp"},
+        "ended_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "last_received_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "display_name": {"type": ["string", "null"]},
+        "sharing_revision": {"type": "integer", "minimum": 0}
+      }
+    },
+    "AtlasSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "session_id", "received_at", "trim_raw_deg", "heel_raw_deg", "sog_mps", "latitude", "longitude", "heading_candidate_deg", "cog_deg"],
+      "properties": {
+        "sample_id": {"$ref": "#/$defs/Uuid"},
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "received_at": {"$ref": "#/$defs/Timestamp"},
+        "trim_raw_deg": {"$ref": "#/$defs/NullableNumber"},
+        "heel_raw_deg": {"$ref": "#/$defs/NullableNumber"},
+        "sog_mps": {"$ref": "#/$defs/NullableNumber"},
+        "latitude": {"type": ["number", "null"], "minimum": -90, "maximum": 90},
+        "longitude": {"type": ["number", "null"], "minimum": -180, "maximum": 180},
+        "heading_candidate_deg": {"$ref": "#/$defs/NullableNumber"},
+        "cog_deg": {"type": ["integer", "null"]}
+      }
+    },
+    "HeartRateSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "session_id", "received_at", "bpm", "contact_detected", "energy_expended_kj", "rr_intervals_ms"],
+      "properties": {
+        "sample_id": {"$ref": "#/$defs/Uuid"},
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "received_at": {"$ref": "#/$defs/Timestamp"},
+        "bpm": {"type": "integer"},
+        "contact_detected": {"type": ["boolean", "null"]},
+        "energy_expended_kj": {"type": ["integer", "null"]},
+        "rr_intervals_ms": {"type": "array", "items": {"type": "number"}}
+      }
+    },
+    "Vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}
+    },
+    "NullableVector": {"anyOf": [{"$ref": "#/$defs/Vector"}, {"type": "null"}]},
+    "MotionSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "session_id", "received_at", "acc", "gyro", "mag", "source_timestamp_ns", "source_clock"],
+      "properties": {
+        "sample_id": {"$ref": "#/$defs/Uuid"},
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "received_at": {"$ref": "#/$defs/Timestamp"},
+        "acc": {"$ref": "#/$defs/NullableVector"},
+        "gyro": {"$ref": "#/$defs/NullableVector"},
+        "mag": {"$ref": "#/$defs/NullableVector"},
+        "source_timestamp_ns": {"type": ["string", "null"], "pattern": "^(0|-?[1-9][0-9]*)$"},
+        "source_clock": {"type": ["string", "null"]}
+      }
+    },
+    "ApiError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "request_id"],
+      "properties": {
+        "code": {"type": "string", "minLength": 1},
+        "message": {"type": "string", "minLength": 1},
+        "request_id": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

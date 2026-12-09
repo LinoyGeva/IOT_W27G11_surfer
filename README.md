@@ -9,12 +9,18 @@ Garmin HR band, Vakaros Atlas and Maverick HUD, with an explicit optional simula
 Session recording and cloud upload remain unimplemented. Team members:
 pending confirmation.
 
+Dashboard Phase 0 has [proposed shared contracts](contracts/README.md) ready for
+review. Flutter web remains the planned client; confirmed Firebase choices and
+the proposed storage boundary are in the [backend guide](cloud/README.md).
+The dashboard and backend are not implemented yet.
+
 ## Project guide
 
 | Document | Purpose |
 | --- | --- |
 | [Architecture](Documentation/ARCHITECTURE.md) | Components, source directories and device integration |
 | [Development](Documentation/DEVELOPMENT.md) | Implementation sequence, configuration and verification |
+| [Dashboard contracts](contracts/README.md) | Proposed shared models, metric registry and executable contract checks |
 | [Sensor understanding](sensor_understanding/README.md) | Per-sensor bench tools, protocol notes and investigation evidence |
 | [Course submission](Documentation/COURSE_SUBMISSION.md) | Required deliverables and unresolved course details |
 | [Project proposal](<agent_docs/project proposal.pdf>) | Original proposal; available locally in the ignored agent_docs directory |
@@ -60,6 +66,7 @@ Planned quantities for one rider; equipment availability remains to be confirmed
 | Vakaros test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36; [test results and manual checks](<Unit Tests/vakaros_atlas/README.md#verification-status>) |
 | Maverick SDK and device firmware | SDK 2.6.2; firmware reported by SDK: 124; handshake, IMU read, visible HUD write and Pi HUD preview verified; [bench limitations](<Unit Tests/maverick/README.md>) |
 | Flutter and backend dependencies | Pending |
+| Dashboard contract checks | Python 3.9.6, jsonschema 4.25.1; 11 synthetic contract checks passed; [command and limitations](contracts/README.md#verification) |
 
 Record versions after successful builds and device tests.
 
