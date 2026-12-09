@@ -39,7 +39,7 @@ device, add that investigation folder and its eventual adapter directly under
 production module's configured test source sets, not the sensor investigations.
 No extra package hierarchy is needed in the repository layout.
 
-The planned Flutter web dashboard for coaches, surfers and administrators lives
+The Flutter web dashboard for coaches, surfers and administrators lives
 in `flutter_app/`, backend code in `cloud/`, and shared payload definitions in
 `contracts/`. See the [backend guide](../cloud/README.md) for confirmed providers
 and the proposed persistence boundary. Add subdivisions when implementation

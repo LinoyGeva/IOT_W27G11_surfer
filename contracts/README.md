@@ -1,9 +1,10 @@
 # Data contracts
 
-Phase 0 introduces proposed dashboard JSON models in
+The dashboard JSON models live in
 [dashboard.schema.json](dashboard.schema.json) and a shared
-[metric registry](metrics.json). They are preparation for implementation, not a
-deployed API, database migration or agreed Pi upload contract. Use a schema
+[metric registry](metrics.json). Phase 1 validates account/group API inputs against
+this schema. Telemetry models remain proposed until the controller teammate
+confirms them; there is no connected Pi ingestion. Use a schema
 fragment such as `dashboard.schema.json#/$defs/AtlasSample` to validate a model.
 Authentication and Firestore integration decisions live in the
 [backend guide](../cloud/README.md).
@@ -13,11 +14,16 @@ three sample streams and API errors. It validates shapes only; membership state
 transitions, session time ordering, ownership and permissions require server-side
 checks. Registration never accepts an admin role or caller-selected user UUID.
 Profile updates accept only the display name. Trim names before validation.
+Membership responses include `revision`; review, withdrawal and leave operations
+require `expected_revision` so stale dialogs cannot act on a resubmitted request.
+Group names contain 1–100 trimmed characters. Invitations expire after 24 hours
+and are invalidated when the Head Coach changes.
 
 The metric registry owns display keys, labels, source fields, units and precision
 limits. Speed conversions use m/s × 3.6 for km/h and m/s × 3600 / 1852 for knots.
 Heel and trim wrap to [-180, 180) for display only. These transforms do not change
-stored values. Heading retains the controller field name `heading_candidate_deg`.
+stored values. The application uses `heading_deg` consistently. Heading reference,
+heel/trim signs and motion event timing still require controller confirmation.
 Consumers must reject non-finite JSON numbers rather than replace them with zero.
 
 Nullable sample fields are present with `null` when missing. Zero remains a value.

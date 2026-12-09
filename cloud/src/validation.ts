@@ -1,0 +1,50 @@
+import Ajv2020 from "ajv/dist/2020";
+import addFormats from "ajv-formats";
+import { ApiError } from "./models";
+
+const ajv = new Ajv2020({ allErrors: false });
+addFormats(ajv);
+// Build copies the canonical contract into the deployable Functions bundle.
+ajv.addSchema(require("./contracts/dashboard.schema.json"), "dashboard");
+
+export function validate(name: string, value: unknown): void {
+  const check = ajv.getSchema(`dashboard#/$defs/${name}`);
+  if (!check) throw new Error(`Missing contract: ${name}`);
+  if (!check(value))
+    throw new ApiError(
+      422,
+      "INVALID_INPUT",
+      "Check the submitted fields and try again.",
+    );
+}
+
+export function uuid(value: string): string {
+  validate("Uuid", value);
+  return value;
+}
+
+export function page(query: Record<string, unknown>): {
+  limit: number;
+  after?: string;
+} {
+  const limit = query.limit === undefined ? 50 : Number(query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw new ApiError(
+      422,
+      "INVALID_PAGE",
+      "Page size must be between 1 and 100.",
+    );
+  if (query.cursor === undefined) return { limit };
+  try {
+    if (typeof query.cursor !== "string" || query.cursor.length > 200)
+      throw new Error();
+    const decoded = JSON.parse(
+      Buffer.from(query.cursor, "base64url").toString("utf8"),
+    );
+    return { limit, after: uuid(decoded.after) };
+  } catch {
+    throw new ApiError(422, "INVALID_CURSOR", "This page cursor is invalid.");
+  }
+}
+export const cursor = (after: string) =>
+  Buffer.from(JSON.stringify({ after })).toString("base64url");

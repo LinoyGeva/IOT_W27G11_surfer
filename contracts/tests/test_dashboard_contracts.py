@@ -59,7 +59,7 @@ class DashboardContractsTest(unittest.TestCase):
         membership = {
             "user_id": USER_ID, "group_id": GROUP_ID, "user_type": "coach",
             "membership_status": "pending", "requested_at": TIME,
-            "reviewed_at": None, "reviewed_by": None,
+            "reviewed_at": None, "reviewed_by": None, "revision": 1,
         }
         self.assert_valid("Membership", membership)
         self.assert_invalid("Membership", dict(membership, user_type="admin"))
@@ -89,7 +89,7 @@ class DashboardContractsTest(unittest.TestCase):
         sample = {
             "sample_id": SAMPLE_ID, "session_id": SESSION_ID, "received_at": TIME,
             "trim_raw_deg": None, "heel_raw_deg": None, "sog_mps": 0,
-            "latitude": 0, "longitude": 0, "heading_candidate_deg": None, "cog_deg": None,
+            "latitude": 0, "longitude": 0, "heading_deg": None, "cog_deg": None,
         }
         self.assert_valid("AtlasSample", sample)
         self.assert_valid("AtlasSample", dict(sample, sog_mps=None))

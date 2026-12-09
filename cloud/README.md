@@ -1,71 +1,193 @@
 # Cloud service
 
-The selected database is **Cloud Firestore** and sign-in uses **Firebase
-Authentication**. The colleague owns the Android/Pi implementation and ingestion;
-dashboard work must coordinate its contract without redesigning that producer.
-The planned Flutter web client stays in `flutter_app/`.
+Phase 1 implements accounts and groups using **Firebase Authentication**, **Cloud
+Firestore**, **Firebase Hosting**, and a **TypeScript/Node.js 22 backend on Cloud
+Functions Gen 2**. Application data passes through authenticated REST operations;
+direct client Firestore access is denied by [rules](firestore.rules), including
+for admin accounts. The Flutter client is in [flutter_app](../flutter_app/README.md).
 
-Phase 0 supplies [proposed boundary models](../contracts/README.md). There is no
-backend implementation, Firebase project configuration or deployed database rule
-set yet. No cloud resources have been provisioned.
+Development uses Firebase Emulators only. No production resources have been
+provisioned or deployed. Production deployment requires Blaze billing and a
+separate review; see [Firebase runtime guidance](https://firebase.google.com/docs/functions/manage-functions).
 
-## Proposed Firestore mapping for review
+## Run locally
 
-Document identifiers below use application UUIDs. Firebase Authentication UIDs
-remain separate: a server-controlled `auth_identities/{firebase_uid}` maps each
-identity to one stable `user_id`. Never accept the identity mapping or account
-role from a client profile update. Passwords and tokens stay outside these records.
+Use Node.js 22, Java 21 or newer, and Flutter. Build the client first:
+
+```sh
+cd flutter_app
+flutter pub get
+flutter build web --release
+cd ../cloud
+npm ci
+npm run emulators
+```
+
+Open **http://127.0.0.1:5050**. The Emulator UI is at
+**http://127.0.0.1:4000**; Authentication is on 9099, Firestore on 8080 and
+Functions on 5001. Hosting uses 5050 to avoid the Mac service on port 5000.
+The default project is `demo-aerovision`; emulators do not need service credentials
+or a Firebase login. Verification and reset emails appear as local emulator
+action links rather than being sent to a real inbox.
+
+Create a coach or surfer, verify their email using the action link, then choose
+**I have verified**. A coach can create a group, copy an invitation and approve
+requests. Invitations expire after 24 hours and stop working after Head Coach
+transfer. A pending request never grants access. Profile updates permit only the
+display name; the signed-in user can see their own email and account role.
+
+Local emulator data is in memory and is lost when the interactive emulators stop.
+Rebuilding the client requires refreshing the browser; backend changes require
+`npm run build`. The Functions emulator reloads the compiled backend.
+
+## REST and live transport
+
+All routes below use `/api/v1` and require a Firebase ID token in
+`Authorization: Bearer ...`. Firebase Authentication handles account creation,
+sign-in, email verification, password reset and sign-out; `/registration` creates
+the application profile afterward. Registration retries reuse the UUID and do
+not change a saved role. A missing profile returns `PROFILE_REQUIRED` so the
+client can recover an interrupted registration.
+
+| Route | Phase 1 behavior |
+| --- | --- |
+| `POST /registration` | Coach/surfer application profile only |
+| `GET /me`, `PATCH /me` | Own identity/profile; update display name only |
+| `GET /groups`, `POST /groups` | Own memberships; create group as a verified coach/admin |
+| `POST /groups/join-preview` | Limited preview using an invitation token |
+| `POST /groups/{id}/requests` | Verified email, invitation token and explicit consent |
+| `DELETE /groups/{id}/requests/me` | Withdraw pending request using its revision |
+| `GET /groups/{id}/members` | Approved member list for approved members |
+| `GET /groups/{id}/requests` | Pending requests for that group's Head Coach |
+| `PATCH /groups/{id}/members/{user}` | Head Coach approve/reject/remove using expected revision |
+| `POST /groups/{id}/invite` | Head Coach issues an invitation; token stored only as a hash |
+| `POST /groups/{id}/leave` | Leave using expected revision; Head Coach must transfer first |
+| `PATCH /groups/{id}` | Head Coach renames the group |
+| `POST /groups/{id}/head-coach-transfer` | Atomically assign another approved coach |
+| `GET /groups/events` | Authorized SSE invalidations, with reconnect/reconciliation |
+| `GET /sessions/{id}` | Metadata only, to establish the session authorization boundary |
+
+Lists return `items` and `next_cursor`; default page size is 50, maximum 100.
+Own group lists include approved memberships and pending requests only.
+The client follows every page. Inputs are validated against the canonical
+[shared schema](../contracts/dashboard.schema.json), copied into the deployable
+Functions bundle during build. Identity always comes from the verified token.
+Administrative SDK access does not replace application authorization. Admins
+still need approved common coach membership to read a surfer's session metadata.
+Surfers can read their own ended metadata; peer sharing is introduced in Phase 7.
+
+Group SSE uses header authentication, never URL tokens. Each initial connection
+and five-second pulse asks the client to reconcile authoritative paginated REST
+state. Thus missed invalidations do not lose membership state. Every delivery
+rechecks the account and application identity. Streams rotate after 45 seconds;
+the client reconnects with backoff and refreshes state. This fits the
+[Hosting 60-second request limit](https://firebase.google.com/docs/hosting/functions).
+Event IDs are invalidation identifiers, not a durable telemetry history cursor.
+Telemetry SSE and overlap backfill belong to Phase 4; log catch-up belongs to
+Phase 8. The manual Refresh action also works when live transport is unavailable.
+
+## Authorization and consistency
+
+Group creation, approved creator membership and Head Coach assignment commit in
+one transaction. Review actions compare `expected_revision`; rejected/withdrawn
+requests can be resubmitted but do not automatically become approved. Transfer
+and removal transactions read the same group and target membership so concurrent
+operations cannot remove the current Head Coach. Membership decisions and sharing
+cleanup write server-side audit logs without credentials or tokens.
+
+Removal/leave immediately revokes that membership's access. A recoverable
+`cleanup_jobs` trigger clears default sharing and per-session access in bounded
+transactions, advancing affected revisions. Approval after rejoining is blocked
+until cleanup finishes, preventing old sharing from reappearing. Failed worker
+delivery retries from its committed cursor. Future sharing writers must also
+validate current membership transactionally. Other approved common groups can
+continue to grant access.
+
+The [Firestore indexes](firestore.indexes.json) support the implemented membership
+lists, common-group checks and cleanup queries. Emulator tests do not establish
+production index readiness, billing, deployed IAM or physical-device behavior.
+
+## Trusted admin provisioning
+
+Use an existing verified, enabled Firebase Auth account, either without an
+application profile or with a coach profile. Surfer accounts cannot be promoted
+in place because that would conflict with their session/membership role.
+
+With the interactive emulators running, from `cloud/`:
+
+```sh
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run provision-admin -- --project demo-aerovision --uid AUTH_UID --name "Administrator"
+```
+
+The script preserves an existing application UUID and revokes refresh tokens;
+sign in again afterward. Production execution requires trusted Application Default
+Credentials and an explicit `--confirm-project PROJECT` matching `--project`.
+Cloud Functions uses its managed service identity. Keep service credential files
+outside Git and client applications; the client only receives public Firebase
+configuration and its own sign-in tokens.
+
+## Proposed collections and controller boundary
+
+This collection mapping remains an application proposal until the controller
+teammate confirms it. Firestore has no relational foreign keys; backend writes
+must enforce references and transactional invariants.
 
 | Document path | Contents |
 | --- | --- |
+| `auth_identities/{firebase_uid}` | Server-controlled stable application UUID mapping |
 | `users/{user_id}` | User profile |
 | `groups/{group_id}` | Name and Head Coach UUID |
-| `relations/{group_id}_{user_id}` | One membership per group/user pair |
-| `sessions/{session_id}` | Session metadata and sharing revision |
-| `sessions/{session_id}/atlas_samples/{sample_id}` | Atlas sample |
+| `relations/{group_id}_{user_id}` | One membership per group/user pair and its revision |
+| `invitations/{token_hash}` | Group, issuing Head Coach and expiry |
+| `membership_cleanup/{group_id}_{user_id}` | Current sharing-cleanup job and status |
+| `cleanup_jobs/{job_id}` | Recoverable cleanup cursor |
+| `sessions/{session_id}` | One surfer's session metadata and sharing revision |
+| `sessions/{session_id}/atlas_samples/{sample_id}` | Atlas sample, using `heading_deg` |
 | `sessions/{session_id}/heart_rate_samples/{sample_id}` | Heart-rate sample |
 | `sessions/{session_id}/motion_samples/{sample_id}` | Motion sample |
 | `sessions/{session_id}/group_access/{group_id}` | Peer-sharing entry |
 | `users/{user_id}/default_share_groups/{group_id}` | New-session sharing default |
-| `user_settings/{user_id}` | Settings and settings revision |
-| `users/{user_id}/layouts/{context}` | Layout and layout revision |
+| `user_settings/{user_id}` | Settings and revision |
+| `users/{user_id}/layouts/{context}` | Layout and revision |
 | `system_logs/{log_id}` | Global log, including logs without a session |
 
-Firestore timestamps store UTC instants; the JSON adapter uses the shared
-timestamp contract. Preserve sample/log IDs on retries. Duplicate IDs require
-content comparison, not a blind overwrite. The field `received_at` remains Pi
-reception time; `last_received_at` is nondecreasing server upload-acceptance time.
+**Real uploads remain disconnected.** No session/sample/log upload routes are
+implemented. The colleague owns the Pi implementation and its ingestion
+integration. The agreed requirements for that future boundary are:
 
-## Authorization and consistency boundary
+- Preserve stable session, sample and log IDs on retries. Accept identical
+  content once and reject conflicting content under an existing ID.
+- Connectivity loss does not end a session. Allow buffered uploads after
+  `ended_at` is set. Store UTC instants using native Firestore timestamps.
+- `received_at` is Pi reception time. `uploaded_at` and nondecreasing
+  `last_received_at` use server acceptance time; identical retries do not reset
+  original log upload times.
+- Initialize sharing once, transactionally with session creation. A retry must
+  never overwrite owner edits. No public session-creation route is introduced.
+- Confirm heading reference, heel/trim signs, motion event timing, clock tolerance
+  and crash recovery with the controller teammate before connection.
+- Use the shared `LogLevel` enum. Agree component names, retaining `OTHER` as the
+  fallback and preserving unfamiliar original values in context. Application
+  audit logs currently use `OTHER` and identify their original component there.
 
-The proposed client boundary is Firebase Authentication plus an authenticated
-backend API. Direct client Firestore access stays denied. The backend must verify
-tokens and enforce current membership on every private read and live delivery.
-Administrative database access does not supply application authorization.
+## Verification
 
-Firestore has no relational foreign keys: the backend must validate references,
-account/membership roles and state transitions. Group creation, creator membership
-and Head Coach assignment must commit together. Head Coach transfer, sharing
-revision checks and membership removal cleanup require serialized operations.
-Large sharing updates need bounded batches or a recoverable job that never
-reports incomplete work as success. A saved layout cannot grant data access.
+Build the client as above, then from `cloud/` run `npm test`. Tests start and stop
+their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
+8180, Functions 5101, Hosting 5150). They reset only that test project's data,
+never the interactive review accounts. The generated test config reuses the real
+rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-Firestore transactions can retry; keep external side effects outside transaction
-callbacks. See [Firebase transaction guidance](https://firebase.google.com/docs/firestore/manage-data/transactions).
-Server SDK access bypasses Firestore Security Rules, so backend authorization must
-be implemented explicitly; see [Firebase access guidance](https://firebase.google.com/docs/firestore/security/rules-conditions).
+The 19 emulator tests cover registration restrictions, authentication, verified
+consent, invitation scope/expiry, pending-member isolation, multi-group access,
+stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
+trusted admin provisioning, pagination/privacy, SSE via Hosting with access
+revocation, direct Firestore denial and disconnected uploads. Flutter checks and
+their coverage are documented in the [client guide](../flutter_app/README.md).
 
-## Before Phase 1 and real uploads
-
-- Review this mapping and choose the backend runtime/hosting and API transport.
-- Confirm Firebase project/emulator setup, email verification and trusted admin
-  provisioning. Keep service credentials outside Git and client applications.
-- Agree with the controller teammate on UUID ownership, session start/end and
-  interrupted uploads, UTC clock tolerance, retry conflicts and one-time sharing
-  initialization that cannot overwrite owner edits.
-- Confirm Atlas direction signs and heading reference, motion event timing, and
-  producer/component/level registries for logs.
-
-The collection mapping is proposed, not a claim that the teammate has agreed to
-it. Indexes, security rules, emulator checks and persistence adapters belong to
-the implementation phases that introduce their queries and writes.
+Runtime dependency audit reports zero vulnerabilities. The development-only
+Firebase CLI has upstream dependency advisories; its high-severity `tar` issue is
+patched with a CLI-scoped Node 22-compatible override. Thirteen moderate
+development-only advisories remain. Remaining advisories and
+CLI upgrade compatibility must be reviewed before production tooling is approved;
+do not apply the audit tool's forced downgrade to an older Firebase CLI blindly.

@@ -1,0 +1,708 @@
+// Synthetic emulator evidence only. Never run against a live project.
+const { test, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { initializeApp, deleteApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { getFirestore, Timestamp } = require("firebase-admin/firestore");
+const { provisionAdmin } = require("../lib/provision-admin");
+const { validate } = require("../lib/validation");
+
+const project = "demo-aerovision-test";
+assert.equal(
+  process.env.GCLOUD_PROJECT,
+  project,
+  "Only the isolated test project can be reset",
+);
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8180");
+assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9199");
+const app = initializeApp({ projectId: project }, "authorization-tests");
+const auth = getAuth(app);
+const db = getFirestore(app);
+const base = `http://127.0.0.1:5101/${project}/europe-west1/api/api/v1`;
+const authBase = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1`;
+
+async function api(account, method, path, body, status = 200) {
+  const response = await fetch(base + path, {
+    method,
+    headers: {
+      ...(account ? { Authorization: `Bearer ${account.token}` } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const result = await response.json();
+  assert.equal(
+    response.status,
+    status,
+    `${method} ${path}: ${JSON.stringify(result)}`,
+  );
+  if (status >= 400) validate("ApiError", result);
+  return result;
+}
+async function account(role = "surfer", verified = true) {
+  const email = `synthetic-${randomUUID()}@example.test`;
+  const response = await fetch(`${authBase}/accounts:signUp?key=emulator-key`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email,
+      password: "Synthetic-test-password-123!",
+      returnSecureToken: true,
+    }),
+  });
+  assert.equal(response.status, 200);
+  const saved = await response.json();
+  await auth.updateUser(saved.localId, { emailVerified: verified });
+  const result = { uid: saved.localId, token: saved.idToken, email };
+  const user = await api(result, "POST", "/registration", {
+    display_name: `Synthetic ${role}`,
+    user_type: role,
+  });
+  validate("User", user);
+  return { ...result, user };
+}
+const group = (coach, name = "Synthetic training group") =>
+  api(coach, "POST", "/groups", { group_name: name });
+async function request(coach, member, groupId) {
+  const invitation = await api(coach, "POST", `/groups/${groupId}/invite`, {});
+  return api(member, "POST", `/groups/${groupId}/requests`, {
+    invitation_token: invitation.invitation_token,
+    consent: true,
+  });
+}
+async function approve(coach, member, groupId) {
+  const pending = await request(coach, member, groupId);
+  return api(
+    coach,
+    "PATCH",
+    `/groups/${groupId}/members/${member.user.user_id}`,
+    { action: "approve", expected_revision: pending.revision },
+  );
+}
+async function seedSession(owner, ended = false) {
+  const id = randomUUID();
+  await db.doc(`sessions/${id}`).set({
+    session_id: id,
+    user_id: owner.user.user_id,
+    started_at: Timestamp.now(),
+    ended_at: ended ? Timestamp.now() : null,
+    last_received_at: null,
+    display_name: "Synthetic authorization fixture",
+    sharing_revision: 0,
+  });
+  return id;
+}
+async function eventually(check) {
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail("Emulator operation did not finish within 20 seconds");
+}
+async function event(reader, expected) {
+  let text = "";
+  const deadline = setTimeout(() => reader.cancel(), 10_000);
+  try {
+    while (!text.includes(`event: ${expected}\n`)) {
+      const result = await reader.read();
+      assert.equal(
+        result.done,
+        false,
+        `Stream ended before ${expected}: ${text}`,
+      );
+      text += new TextDecoder().decode(result.value);
+    }
+    return text;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+beforeEach(async () => {
+  await fetch(
+    `http://${process.env.FIRESTORE_EMULATOR_HOST}/emulator/v1/projects/${project}/databases/(default)/documents`,
+    { method: "DELETE" },
+  );
+  await fetch(
+    `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/emulator/v1/projects/${project}/accounts`,
+    { method: "DELETE" },
+  );
+});
+after(async () => {
+  await deleteApp(app);
+});
+
+test("Hosting serves the web client and rewrites authenticated REST requests", async () => {
+  const home = await fetch("http://127.0.0.1:5150/");
+  assert.equal(home.status, 200);
+  assert.match(await home.text(), /flutter_bootstrap/);
+  const me = await fetch("http://127.0.0.1:5150/api/v1/me");
+  assert.equal(me.status, 401);
+});
+
+test("registration is idempotent, rejects admin/self-assigned UUIDs and locks profile role", async () => {
+  const user = await account();
+  for (const extra of [
+    { user_type: "admin" },
+    { user_id: randomUUID() },
+    { head_coach: true },
+  ]) {
+    await api(
+      user,
+      "POST",
+      "/registration",
+      { display_name: "Synthetic", user_type: "coach", ...extra },
+      422,
+    );
+  }
+  const retries = await Promise.all(
+    Array.from({ length: 3 }, () =>
+      api(user, "POST", "/registration", {
+        display_name: "Retry",
+        user_type: "coach",
+      }),
+    ),
+  );
+  assert.ok(
+    retries.every(
+      (profile) =>
+        profile.user_id === user.user.user_id && profile.user_type === "surfer",
+    ),
+  );
+  await api(user, "PATCH", "/me", { display_name: "Synthetic updated" });
+  await api(
+    user,
+    "PATCH",
+    "/me",
+    { display_name: "Elevated", user_type: "admin" },
+    422,
+  );
+  await api(
+    user,
+    "PATCH",
+    "/me",
+    { display_name: "Changed", email: "other@example.test" },
+    422,
+  );
+  assert.equal((await api(user, "GET", "/me")).user.user_type, "surfer");
+});
+
+test("missing, invalid and disabled credentials cannot read application data", async () => {
+  await api(null, "GET", "/me", undefined, 401);
+  await api({ token: "invalid" }, "GET", "/groups", undefined, 401);
+  const user = await account();
+  await auth.updateUser(user.uid, { disabled: true });
+  await api(user, "GET", "/me", undefined, 401);
+});
+
+test("group creation atomically assigns an approved Head Coach; surfers cannot create groups", async () => {
+  const coach = await account("coach");
+  const created = await group(coach);
+  const membership = await db
+    .doc(`relations/${created.group_id}_${coach.user.user_id}`)
+    .get();
+  validate(
+    "Membership",
+    JSON.parse(
+      JSON.stringify({
+        ...membership.data(),
+        requested_at: membership.get("requested_at").toDate().toISOString(),
+        reviewed_at: membership.get("reviewed_at").toDate().toISOString(),
+      }),
+    ),
+  );
+  assert.equal(membership.get("membership_status"), "approved");
+  assert.equal(created.head_coach_user_id, coach.user.user_id);
+  const surfer = await account();
+  await api(surfer, "POST", "/groups", { group_name: "Forbidden" }, 403);
+});
+
+test("email verification and explicit consent precede membership requests", async () => {
+  const coach = await account("coach");
+  const unverified = await account("surfer", false);
+  const created = await group(coach);
+  const invitation = await api(
+    coach,
+    "POST",
+    `/groups/${created.group_id}/invite`,
+    {},
+  );
+  const body = { invitation_token: invitation.invitation_token, consent: true };
+  await api(
+    unverified,
+    "POST",
+    `/groups/${created.group_id}/requests`,
+    body,
+    403,
+  );
+  await auth.updateUser(unverified.uid, { emailVerified: true });
+  await api(
+    unverified,
+    "POST",
+    `/groups/${created.group_id}/requests`,
+    { ...body, consent: false },
+    422,
+  );
+  const pending = await api(
+    unverified,
+    "POST",
+    `/groups/${created.group_id}/requests`,
+    body,
+  );
+  assert.equal(pending.membership_status, "pending");
+  const again = await api(
+    unverified,
+    "POST",
+    `/groups/${created.group_id}/requests`,
+    body,
+  );
+  assert.equal(again.revision, pending.revision);
+});
+
+test("invitation previews expose limited data, expire and are scoped to their group", async () => {
+  const coach = await account("coach");
+  const outsider = await account();
+  const created = await group(coach);
+  const invitation = await api(
+    coach,
+    "POST",
+    `/groups/${created.group_id}/invite`,
+    {},
+  );
+  const body = { invitation_token: invitation.invitation_token };
+  const preview = await api(outsider, "POST", "/groups/join-preview", body);
+  assert.deepEqual(Object.keys(preview).sort(), [
+    "group_id",
+    "group_name",
+    "head_coach_name",
+  ]);
+  const invitations = await db.collection("invitations").get();
+  assert.ok(
+    !JSON.stringify(invitations.docs.map((item) => item.data())).includes(
+      invitation.invitation_token,
+    ),
+  );
+  const other = await group(coach, "Other group");
+  await api(
+    outsider,
+    "POST",
+    `/groups/${other.group_id}/requests`,
+    { ...body, consent: true },
+    404,
+  );
+  await invitations.docs[0].ref.update({ expires_at: Timestamp.fromMillis(0) });
+  await api(outsider, "POST", "/groups/join-preview", body, 404);
+});
+
+test("pending users cannot list members or read group session metadata", async () => {
+  const coach = await account("coach");
+  const surfer = await account();
+  const outsider = await account("coach");
+  const created = await group(coach);
+  await approve(coach, surfer, created.group_id);
+  const session = await seedSession(surfer);
+  const pending = await request(coach, outsider, created.group_id);
+  await api(
+    outsider,
+    "GET",
+    `/groups/${created.group_id}/members`,
+    undefined,
+    404,
+  );
+  await api(outsider, "GET", `/sessions/${session}`, undefined, 404);
+  await api(
+    coach,
+    "PATCH",
+    `/groups/${created.group_id}/members/${outsider.user.user_id}`,
+    { action: "approve", expected_revision: pending.revision },
+  );
+  await api(outsider, "GET", `/sessions/${session}`);
+});
+
+test("ordinary coaches and unassigned admins cannot manage membership", async () => {
+  const head = await account("coach");
+  const other = await account("coach");
+  const surfer = await account();
+  const created = await group(head);
+  await approve(head, other, created.group_id);
+  const pending = await request(head, surfer, created.group_id);
+  await api(
+    other,
+    "GET",
+    `/groups/${created.group_id}/requests`,
+    undefined,
+    404,
+  );
+  await api(
+    other,
+    "PATCH",
+    `/groups/${created.group_id}/members/${surfer.user.user_id}`,
+    { action: "approve", expected_revision: pending.revision },
+    404,
+  );
+  await provisionAdmin(project, other.uid, "Synthetic admin");
+  await api(other, "POST", `/groups/${created.group_id}/invite`, {}, 404);
+});
+
+test("stale reviews cannot approve a rejected and resubmitted request", async () => {
+  const coach = await account("coach");
+  const surfer = await account();
+  const created = await group(coach);
+  const first = await request(coach, surfer, created.group_id);
+  await api(
+    coach,
+    "PATCH",
+    `/groups/${created.group_id}/members/${surfer.user.user_id}`,
+    { action: "reject", expected_revision: first.revision },
+  );
+  const next = await request(coach, surfer, created.group_id);
+  await api(
+    coach,
+    "PATCH",
+    `/groups/${created.group_id}/members/${surfer.user.user_id}`,
+    { action: "approve", expected_revision: first.revision },
+    409,
+  );
+  await api(
+    coach,
+    "PATCH",
+    `/groups/${created.group_id}/members/${surfer.user.user_id}`,
+    { action: "approve", expected_revision: next.revision },
+  );
+});
+
+test("Head Coach must transfer to another approved coach before leaving", async () => {
+  const head = await account("coach");
+  const next = await account("coach");
+  const surfer = await account();
+  const created = await group(head);
+  await approve(head, next, created.group_id);
+  await approve(head, surfer, created.group_id);
+  await api(
+    head,
+    "POST",
+    `/groups/${created.group_id}/leave`,
+    { expected_revision: 1 },
+    409,
+  );
+  await api(
+    head,
+    "POST",
+    `/groups/${created.group_id}/head-coach-transfer`,
+    { new_head_coach_user_id: surfer.user.user_id },
+    422,
+  );
+  await api(head, "POST", `/groups/${created.group_id}/head-coach-transfer`, {
+    new_head_coach_user_id: next.user.user_id,
+  });
+  await api(head, "POST", `/groups/${created.group_id}/invite`, {}, 404);
+  await api(next, "POST", `/groups/${created.group_id}/invite`, {});
+  await api(head, "POST", `/groups/${created.group_id}/leave`, {
+    expected_revision: 1,
+  });
+  await eventually(
+    async () =>
+      (
+        await db
+          .doc(`membership_cleanup/${created.group_id}_${head.user.user_id}`)
+          .get()
+      ).get("status") === "done",
+  );
+});
+
+test("concurrent transfer and removal preserve an approved Head Coach", async () => {
+  const head = await account("coach");
+  const target = await account("coach");
+  const created = await group(head);
+  const member = await approve(head, target, created.group_id);
+  const responses = await Promise.all([
+    fetch(`${base}/groups/${created.group_id}/head-coach-transfer`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${head.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ new_head_coach_user_id: target.user.user_id }),
+    }),
+    fetch(`${base}/groups/${created.group_id}/members/${target.user.user_id}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${head.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        action: "remove",
+        expected_revision: member.revision,
+      }),
+    }),
+  ]);
+  assert.equal(
+    responses.filter((response) => response.status === 200).length,
+    1,
+  );
+  const saved = await db.doc(`groups/${created.group_id}`).get();
+  const current = await db
+    .doc(`relations/${created.group_id}_${saved.get("head_coach_user_id")}`)
+    .get();
+  assert.equal(current.get("membership_status"), "approved");
+  assert.equal(current.get("user_type"), "coach");
+  const lock = db.doc(
+    `membership_cleanup/${created.group_id}_${target.user.user_id}`,
+  );
+  if ((await lock.get()).exists)
+    await eventually(async () => (await lock.get()).get("status") === "done");
+});
+
+test("multiple groups grant access independently and removal revokes only its own grant", async () => {
+  const head = await account("coach");
+  const viewer = await account("coach");
+  const surfer = await account();
+  const first = await group(head);
+  const second = await group(head, "Second synthetic group");
+  const viewerFirst = await approve(head, viewer, first.group_id);
+  const viewerSecond = await approve(head, viewer, second.group_id);
+  await approve(head, surfer, first.group_id);
+  await approve(head, surfer, second.group_id);
+  const session = await seedSession(surfer);
+  await api(
+    head,
+    "PATCH",
+    `/groups/${first.group_id}/members/${viewer.user.user_id}`,
+    { action: "remove", expected_revision: viewerFirst.revision },
+  );
+  await api(viewer, "GET", `/sessions/${session}`);
+  await api(
+    head,
+    "PATCH",
+    `/groups/${second.group_id}/members/${viewer.user.user_id}`,
+    { action: "remove", expected_revision: viewerSecond.revision },
+  );
+  await api(viewer, "GET", `/sessions/${session}`, undefined, 404);
+  assert.deepEqual((await api(viewer, "GET", "/groups")).items, []);
+  for (const g of [first, second])
+    await eventually(
+      async () =>
+        (
+          await db
+            .doc(`membership_cleanup/${g.group_id}_${viewer.user.user_id}`)
+            .get()
+        ).get("status") === "done",
+    );
+});
+
+test("leaving clears old sharing in bounded jobs, including open sessions, without deleting sessions", async () => {
+  const head = await account("coach");
+  const surfer = await account();
+  const created = await group(head);
+  const member = await approve(head, surfer, created.group_id);
+  const sessions = await Promise.all(
+    Array.from({ length: 28 }, () => seedSession(surfer)),
+  );
+  await Promise.all(
+    sessions.map((id) =>
+      db
+        .doc(`sessions/${id}/group_access/${created.group_id}`)
+        .set({ group_id: created.group_id }),
+    ),
+  );
+  await db
+    .doc(
+      `users/${surfer.user.user_id}/default_share_groups/${created.group_id}`,
+    )
+    .set({ group_id: created.group_id });
+  await db.doc(`user_settings/${surfer.user.user_id}`).set({ revision: 2 });
+  await api(surfer, "POST", `/groups/${created.group_id}/leave`, {
+    expected_revision: member.revision,
+  });
+  await eventually(
+    async () =>
+      (
+        await db
+          .doc(`membership_cleanup/${created.group_id}_${surfer.user.user_id}`)
+          .get()
+      ).get("status") === "done",
+  );
+  for (const id of sessions) {
+    assert.equal(
+      (await db.doc(`sessions/${id}/group_access/${created.group_id}`).get())
+        .exists,
+      false,
+    );
+    assert.equal(
+      (await db.doc(`sessions/${id}`).get()).get("sharing_revision"),
+      1,
+    );
+  }
+  assert.equal(
+    (
+      await db
+        .doc(
+          `users/${surfer.user.user_id}/default_share_groups/${created.group_id}`,
+        )
+        .get()
+    ).exists,
+    false,
+  );
+  assert.equal(
+    (await db.doc(`user_settings/${surfer.user.user_id}`).get()).get(
+      "revision",
+    ),
+    3,
+  );
+  await approve(head, surfer, created.group_id);
+  assert.equal(
+    (
+      await db
+        .doc(`sessions/${sessions[0]}/group_access/${created.group_id}`)
+        .get()
+    ).exists,
+    false,
+  );
+});
+
+test("admin provisioning keeps a stable UUID and does not bypass session privacy", async () => {
+  const admin = await account("coach");
+  const first = await provisionAdmin(
+    project,
+    admin.uid,
+    "Synthetic administrator",
+  );
+  const second = await provisionAdmin(
+    project,
+    admin.uid,
+    "Synthetic administrator",
+  );
+  assert.equal(first.user_id, admin.user.user_id);
+  assert.equal(first.user_id, second.user_id);
+  assert.equal((await api(admin, "GET", "/me")).user.user_type, "admin");
+  const surfer = await account();
+  await api(
+    admin,
+    "GET",
+    `/sessions/${await seedSession(surfer)}`,
+    undefined,
+    404,
+  );
+  await assert.rejects(provisionAdmin(project, surfer.uid, "Unsafe promotion"));
+});
+
+test("surfers can read only their own ended metadata, with no live access", async () => {
+  const owner = await account();
+  const peer = await account();
+  await api(
+    owner,
+    "GET",
+    `/sessions/${await seedSession(owner)}`,
+    undefined,
+    404,
+  );
+  const ended = await seedSession(owner, true);
+  await api(owner, "GET", `/sessions/${ended}`);
+  await api(peer, "GET", `/sessions/${ended}`, undefined, 404);
+});
+
+test("pagination returns each membership once and lists never expose emails", async () => {
+  const head = await account("coach");
+  const first = await group(head);
+  await group(head, "Second");
+  const one = await api(head, "GET", "/groups?limit=1");
+  const two = await api(
+    head,
+    "GET",
+    `/groups?limit=1&cursor=${one.next_cursor}`,
+  );
+  assert.notEqual(one.items[0].group.group_id, two.items[0].group.group_id);
+  assert.equal(two.next_cursor, null);
+  const members = await api(head, "GET", `/groups/${first.group_id}/members`);
+  assert.ok(!JSON.stringify(members).includes(head.email));
+  await api(head, "GET", "/groups?limit=101", undefined, 422);
+  await api(head, "GET", "/groups?cursor=invalid", undefined, 422);
+});
+
+test("SSE authenticates headers, requests reconciliation on reconnect and rechecks access before delivery", async () => {
+  const user = await account("coach");
+  await api(null, "GET", `/groups/events?token=${user.token}`, undefined, 401);
+  const response = await fetch("http://127.0.0.1:5150/api/v1/groups/events", {
+    headers: {
+      Authorization: `Bearer ${user.token}`,
+      "Last-Event-ID": "missed-cursor",
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /text\/event-stream/);
+  const reader = response.body.getReader();
+  await event(reader, "sync_required");
+  await auth.updateUser(user.uid, { disabled: true });
+  await event(reader, "access_revoked");
+  await reader.cancel();
+});
+
+test("Firestore rules deny direct reads, queries and writes for anonymous users and forged admins", async () => {
+  const user = await account();
+  await auth.setCustomUserClaims(user.uid, { admin: true, user_type: "admin" });
+  const signIn = await fetch(
+    `${authBase}/accounts:signInWithPassword?key=emulator-key`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: user.email,
+        password: "Synthetic-test-password-123!",
+        returnSecureToken: true,
+      }),
+    },
+  );
+  const signed = await signIn.json();
+  assert.ok(signed.idToken);
+  const firestore = `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/projects/${project}/databases/(default)/documents`;
+  for (const token of [null, signed.idToken]) {
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    for (const path of [
+      "users/private",
+      "groups/private",
+      "auth_identities/private",
+      "relations/private",
+      "sessions/private",
+      "sessions/private/atlas_samples/private",
+      "system_logs/private",
+      "cleanup_jobs/private",
+    ]) {
+      assert.equal(
+        (await fetch(`${firestore}/${path}`, { headers })).status,
+        403,
+      );
+      assert.equal(
+        (
+          await fetch(`${firestore}/${path}`, {
+            method: "PATCH",
+            headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fields: { user_type: { stringValue: "admin" } },
+            }),
+          })
+        ).status,
+        403,
+      );
+    }
+    assert.equal(
+      (
+        await fetch(`${firestore}:runQuery`, {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            structuredQuery: { from: [{ collectionId: "users" }] },
+          }),
+        })
+      ).status,
+      403,
+    );
+  }
+});
+
+test("real upload routes are disconnected", async () => {
+  const user = await account("coach");
+  for (const path of ["/sessions", "/ingest", "/uploads", "/logs"])
+    await api(user, "POST", path, {}, 404);
+});

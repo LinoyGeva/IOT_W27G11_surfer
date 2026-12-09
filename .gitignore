@@ -38,3 +38,11 @@ __pycache__/
 *.py[cod]
 
 glasses_sdk.key
+
+# Firebase / Node local state and generated functions
+node_modules/
+/cloud/lib/
+.firebase/
+*-debug.log
+/cloud/firebase-export-*/
+/.firebase-test.generated.json

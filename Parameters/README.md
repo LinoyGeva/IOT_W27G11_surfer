@@ -48,3 +48,23 @@ Other configuration remains pending:
 | Motion | Calibration, sampling rate and analysis window |
 
 For each parameter, record its name, purpose, value/default, units, source location and whether a change requires restart or rebuild. Secrets are documented separately through the component templates.
+
+## Dashboard
+
+Pass public settings using Flutter `--dart-define`; changes require a web rebuild.
+The [client entry point](../flutter_app/lib/main.dart) configures Firebase Auth;
+the [API client](../flutter_app/lib/api.dart) selects the REST/SSE endpoint.
+
+| Parameter | Default | Purpose |
+| --- | --- | --- |
+| `USE_FIREBASE_EMULATORS` | `true` | Auth connects to `127.0.0.1:9099`; no production credentials are needed. |
+| `API_BASE_URL` | `/api/v1` | Same-origin backend through Hosting. Override for local hot reload only as documented in the client guide. |
+| `FIREBASE_PROJECT_ID` | `demo-aerovision` | Public Firebase project identifier. |
+| `FIREBASE_API_KEY` | Empty | Public Firebase web key for a future production build; emulator uses a demo value. |
+| `FIREBASE_APP_ID` | Empty | Public web app identifier for a future production build; emulator uses a demo value. |
+| `FIREBASE_SENDER_ID` | `1234567890` | Public Firebase sender identifier; replace for a future production build. |
+
+A production build must explicitly disable emulators and supply real public
+Firebase configuration. These values are not service-account credentials.
+Emulator ports and Hosting rewrites live in [firebase.json](../firebase.json);
+admin credentials stay outside Git and client bundles.

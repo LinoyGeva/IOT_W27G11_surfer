@@ -8,7 +8,7 @@
     "heart_rate": {"stream": "heart_rate", "field": "bpm", "label": "Heart rate", "storage_unit": "bpm", "display_units": ["bpm"]},
     "heel": {"stream": "atlas", "field": "heel_raw_deg", "label": "Heel", "storage_unit": "deg", "display_units": ["deg"]},
     "trim": {"stream": "atlas", "field": "trim_raw_deg", "label": "Trim", "storage_unit": "deg", "display_units": ["deg"]},
-    "heading": {"stream": "atlas", "field": "heading_candidate_deg", "label": "Heading", "storage_unit": "deg", "display_units": ["deg"]},
+    "heading": {"stream": "atlas", "field": "heading_deg", "label": "Heading", "storage_unit": "deg", "display_units": ["deg"]},
     "cog": {"stream": "atlas", "field": "cog_deg", "label": "COG", "storage_unit": "deg", "display_units": ["deg"]},
     "acc_x": {"stream": "motion", "field": "acc.x", "label": "Acceleration X", "storage_unit": "m/s²", "display_units": ["m/s²"]},
     "acc_y": {"stream": "motion", "field": "acc.y", "label": "Acceleration Y", "storage_unit": "m/s²", "display_units": ["m/s²"]},
