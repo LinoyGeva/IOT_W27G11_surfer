@@ -35,10 +35,12 @@ class InputDialog extends StatefulWidget {
     this.initial = '',
     this.maxLength = 100,
     this.description,
+    this.allowEmpty = false,
   });
   final String title, label, initial;
   final String? description;
   final int maxLength;
+  final bool allowEmpty;
   final Future<void> Function(String) save;
   @override
   State<InputDialog> createState() => _InputDialogState();
@@ -55,7 +57,7 @@ class _InputDialogState extends State<InputDialog> {
   }
 
   Future<void> save() async {
-    if (text.text.trim().isEmpty) {
+    if (!widget.allowEmpty && text.text.trim().isEmpty) {
       setState(() => error = 'Enter a value.');
       return;
     }

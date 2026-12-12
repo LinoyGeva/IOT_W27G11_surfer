@@ -342,10 +342,7 @@ void main() {
       await navigate(tester, 'History');
       await click(tester, find.widgetWithText(FilledButton, 'Confirm'));
       expect(store.theme, 'light');
-      expect(
-        find.text('Session browsing is not available yet.'),
-        findsOneWidget,
-      );
+      expect(find.text('Session history'), findsOneWidget);
     },
   );
   testWidgets(

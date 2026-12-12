@@ -2,7 +2,7 @@
 
 The dashboard JSON models live in
 [dashboard.schema.json](dashboard.schema.json) and a shared
-[metric registry](metrics.json). Account, group and Settings API inputs validate against
+[metric registry](metrics.json). Account, group, Settings and session-browsing API inputs validate against
 this schema. Telemetry models remain proposed until the controller teammate
 confirms them; there is no connected Pi ingestion. Use a schema
 fragment such as `dashboard.schema.json#/$defs/AtlasSample` to validate a model.
@@ -56,5 +56,10 @@ uv run --no-project --python python3 --with-requirements contracts/requirements-
 Checks cover schema validity, identity/profile input restrictions, full timestamps,
 zero versus missing values, optional motion vectors, nanosecond precision and
 metric references. They do not establish Firebase authorization, hardware behavior
-or agreement with the controller teammate. Endpoint models for later phases will
+or agreement with the controller teammate. Session browsing uses `SessionFilters`, `SessionRename` and `SessionMetadata`.
+Metadata wraps the unchanged `Session` record with its public owner, current
+matching group badges, capability hints and server-derived upload health. These
+hints never replace backend checks. Session list cursors are filter-bound and may
+continue after an empty page; filtering must not terminate pagination early.
+Endpoint models for later phases will
 be added with their implementation rather than treated as already complete.

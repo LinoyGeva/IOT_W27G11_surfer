@@ -69,6 +69,129 @@
         "revision": {"type": "integer", "minimum": 1}
       }
     },
+    "SessionRename": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display_name"
+      ],
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DisplayName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SessionFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "live",
+            "history"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "authorized",
+            "own",
+            "shared"
+          ]
+        },
+        "group_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "surfer_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "from": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "to": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "recent": {
+          "const": "true"
+        }
+      }
+    },
+    "GroupBadge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_id",
+        "group_name"
+      ],
+      "properties": {
+        "group_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "group_name": {
+          "type": "string"
+        }
+      }
+    },
+    "SessionMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "owner",
+        "matching_groups",
+        "capabilities",
+        "upload_health"
+      ],
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/Session"
+        },
+        "owner": {
+          "$ref": "#/$defs/User"
+        },
+        "matching_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupBadge"
+          }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "can_rename",
+            "can_view_live",
+            "can_view_history"
+          ],
+          "properties": {
+            "can_rename": {
+              "type": "boolean"
+            },
+            "can_view_live": {
+              "type": "boolean"
+            },
+            "can_view_history": {
+              "type": "boolean"
+            }
+          }
+        },
+        "upload_health": {
+          "enum": [
+            "never",
+            "recent",
+            "delayed",
+            "stale",
+            "timing_issue"
+          ]
+        }
+      }
+    },
     "Session": {
       "type": "object",
       "additionalProperties": false,

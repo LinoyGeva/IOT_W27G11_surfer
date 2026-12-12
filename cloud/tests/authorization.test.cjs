@@ -328,6 +328,14 @@ test("pending users cannot list members or read group session metadata", async (
     404,
   );
   await api(outsider, "GET", `/sessions/${session}`, undefined, 404);
+  assert.deepEqual(
+    (await api(outsider, "GET", "/surfers?mode=live")).items,
+    [],
+  );
+  assert.deepEqual(
+    (await api(outsider, "GET", "/sessions?mode=live")).items,
+    [],
+  );
   await api(
     coach,
     "PATCH",
@@ -603,6 +611,8 @@ test("admin provisioning keeps a stable UUID and does not bypass session privacy
     undefined,
     404,
   );
+  assert.deepEqual((await api(admin, "GET", "/surfers?mode=live")).items, []);
+  assert.deepEqual((await api(admin, "GET", "/sessions?mode=live")).items, []);
   await assert.rejects(provisionAdmin(project, surfer.uid, "Unsafe promotion"));
 });
 
@@ -988,4 +998,315 @@ test("real upload routes are disconnected", async () => {
   const user = await account("coach");
   for (const path of ["/sessions", "/ingest", "/uploads", "/logs"])
     await api(user, "POST", path, {}, 404);
+});
+
+async function sessionPages(user, query) {
+  const items = [];
+  let cursor;
+  do {
+    const page = await api(
+      user,
+      "GET",
+      `/sessions?${query}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    );
+    for (const item of page.items) validate("SessionMetadata", item);
+    items.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return items;
+}
+
+test("session browsing deduplicates common groups and keeps live/history separate", async () => {
+  const head = await account("coach");
+  const surfer = await account();
+  const outsider = await account();
+  const first = await group(head, "Synthetic north");
+  const second = await group(head, "Synthetic south");
+  await approve(head, surfer, first.group_id);
+  await approve(head, surfer, second.group_id);
+  const open = await seedSession(surfer);
+  const ended = await seedSession(surfer, true);
+  await seedSession(outsider, true);
+  const people = await api(
+    head,
+    "GET",
+    "/surfers?mode=history&scope=authorized",
+  );
+  assert.equal(people.items.length, 1);
+  assert.equal(people.items[0].matching_groups.length, 2);
+  assert.ok(!JSON.stringify(people).includes(surfer.email));
+  for (const g of [null, first.group_id, second.group_id]) {
+    const found = await sessionPages(
+      head,
+      `mode=history&scope=authorized&limit=1${g ? `&group_id=${g}` : ""}`,
+    );
+    assert.deepEqual(
+      found.map((v) => v.session.session_id),
+      [ended],
+    );
+    assert.equal(found[0].matching_groups.length, 2);
+    assert.equal(found[0].capabilities.can_rename, false);
+  }
+  assert.deepEqual(
+    (await sessionPages(head, "mode=live&scope=authorized")).map(
+      (v) => v.session.session_id,
+    ),
+    [open],
+  );
+  await api(
+    head,
+    "GET",
+    `/sessions?mode=history&group_id=${randomUUID()}`,
+    undefined,
+    404,
+  );
+  await api(
+    head,
+    "GET",
+    `/sessions?mode=history&surfer_id=${outsider.user.user_id}`,
+    undefined,
+    404,
+  );
+});
+
+test("surfer shared history requires an ended session, explicit grant and two approved memberships", async () => {
+  const head = await account("coach");
+  const owner = await account();
+  const peer = await account();
+  const created = await group(head);
+  await approve(head, owner, created.group_id);
+  const peerMember = await approve(head, peer, created.group_id);
+  const privateId = await seedSession(owner, true);
+  const ended = await seedSession(owner, true);
+  const open = await seedSession(owner);
+  for (const id of [ended, open])
+    await db
+      .doc(`sessions/${id}/group_access/${created.group_id}`)
+      .set({ group_id: created.group_id });
+  const query = "mode=history&scope=shared&limit=1";
+  assert.deepEqual(
+    (await sessionPages(peer, query)).map((v) => v.session.session_id),
+    [ended],
+  );
+  await api(peer, "GET", `/sessions/${privateId}`, undefined, 404);
+  await api(peer, "GET", `/sessions/${open}`, undefined, 404);
+  await api(peer, "GET", "/sessions?mode=live&scope=shared", undefined, 403);
+  await api(
+    peer,
+    "GET",
+    "/sessions?scope=own&surfer_id=" + owner.user.user_id,
+    undefined,
+    404,
+  );
+  await db.doc(`sessions/${ended}/group_access/${created.group_id}`).delete();
+  await api(peer, "GET", `/sessions/${ended}`, undefined, 404);
+  assert.deepEqual(await sessionPages(peer, query), []);
+  await db
+    .doc(`sessions/${ended}/group_access/${created.group_id}`)
+    .set({ group_id: created.group_id });
+  await api(
+    head,
+    "PATCH",
+    `/groups/${created.group_id}/members/${peer.user.user_id}`,
+    { action: "remove", expected_revision: peerMember.revision },
+  );
+  await api(peer, "GET", `/sessions/${ended}`, undefined, 404);
+  assert.deepEqual(await sessionPages(peer, query), []);
+  await eventually(
+    async () =>
+      (
+        await db
+          .doc(`membership_cleanup/${created.group_id}_${peer.user.user_id}`)
+          .get()
+      ).get("status") === "done",
+  );
+});
+
+test("own ended sessions survive leaving every group; only the owner may rename or clear names", async () => {
+  const head = await account("coach");
+  const owner = await account();
+  const peer = await account();
+  const created = await group(head);
+  const membership = await approve(head, owner, created.group_id);
+  await approve(head, peer, created.group_id);
+  const id = await seedSession(owner, true);
+  const original = (await db.doc(`sessions/${id}`).get()).data();
+  await db
+    .doc(`sessions/${id}/group_access/${created.group_id}`)
+    .set({ group_id: created.group_id });
+  for (const user of [head, peer])
+    await api(
+      user,
+      "PATCH",
+      `/sessions/${id}`,
+      { display_name: "Cannot edit" },
+      404,
+    );
+  for (const fields of [
+    { display_name: " " },
+    { display_name: "x".repeat(81) },
+    { display_name: "Name", user_id: peer.user.user_id },
+    { ended_at: null },
+  ])
+    await api(owner, "PATCH", `/sessions/${id}`, fields, 422);
+  await api(owner, "PATCH", `/sessions/${id}`, {
+    display_name: "Synthetic renamed training",
+  });
+  assert.equal(
+    (await api(owner, "GET", `/sessions/${id}`)).session.display_name,
+    "Synthetic renamed training",
+  );
+  await api(owner, "PATCH", `/sessions/${id}`, { display_name: null });
+  const saved = (await db.doc(`sessions/${id}`).get()).data();
+  assert.deepEqual({ ...saved, display_name: original.display_name }, original);
+  await api(owner, "POST", `/groups/${created.group_id}/leave`, {
+    expected_revision: membership.revision,
+  });
+  assert.deepEqual(
+    (await sessionPages(owner, "mode=history&scope=own")).map(
+      (v) => v.session.session_id,
+    ),
+    [id],
+  );
+  await api(head, "GET", `/sessions/${id}`, undefined, 404);
+  await api(peer, "GET", `/sessions/${id}`, undefined, 404);
+  await eventually(
+    async () =>
+      (
+        await db
+          .doc(`membership_cleanup/${created.group_id}_${owner.user.user_id}`)
+          .get()
+      ).get("status") === "done",
+  );
+});
+
+test("session pagination uses start time plus ID, inclusive UTC bounds and filter-bound cursors", async () => {
+  const head = await account("coach");
+  const owner = await account();
+  const created = await group(head);
+  await approve(head, owner, created.group_id);
+  const ids = [];
+  for (let i = 0; i < 4; i++) {
+    const id = await seedSession(owner, true);
+    await db.doc(`sessions/${id}`).update({
+      started_at: Timestamp.fromDate(new Date("2026-12-11T22:00:00Z")),
+      ended_at: Timestamp.fromDate(new Date("2026-12-12T00:00:00Z")),
+    });
+    ids.push(id);
+  }
+  const bounds =
+    "mode=history&scope=authorized&limit=1&from=2026-12-12T00%3A00%3A00%2B02%3A00&to=2026-12-11T22%3A00%3A00Z";
+  const views = await sessionPages(head, bounds);
+  assert.deepEqual(
+    views.map((v) => v.session.session_id),
+    ids.sort().reverse(),
+  );
+  const first = await api(head, "GET", `/sessions?${bounds}`);
+  await api(
+    head,
+    "GET",
+    `/sessions?mode=live&cursor=${first.next_cursor}`,
+    undefined,
+    422,
+  );
+  for (const q of [
+    "from=2026-12-12",
+    "from=2026-12-13T00:00:00Z&to=2026-12-12T00:00:00Z",
+    "limit=101",
+    "cursor=invalid",
+    "mode=history&recent=true",
+    "user_id=" + owner.user.user_id,
+  ])
+    await api(head, "GET", "/sessions?" + q, undefined, 422);
+  assert.deepEqual(
+    await sessionPages(head, "mode=history&from=2026-12-12T00:00:00Z"),
+    [],
+  );
+});
+
+test("open session upload health never changes its recording lifecycle", async () => {
+  const head = await account("coach");
+  const owner = await account();
+  const created = await group(head);
+  await approve(head, owner, created.group_id);
+  const id = await seedSession(owner);
+  const path = `/sessions/${id}`;
+  assert.equal((await api(head, "GET", path)).upload_health, "never");
+  await db
+    .doc(`sessions/${id}`)
+    .update({ last_received_at: Timestamp.fromMillis(Date.now() - 60000) });
+  assert.equal((await api(head, "GET", path)).upload_health, "stale");
+  assert.equal((await sessionPages(head, "mode=live")).length, 1);
+  assert.deepEqual(await sessionPages(head, "mode=live&recent=true"), []);
+  await db.doc(`sessions/${id}`).update({ last_received_at: Timestamp.now() });
+  assert.equal((await sessionPages(head, "mode=live&recent=true")).length, 1);
+  await db
+    .doc(`sessions/${id}`)
+    .update({ last_received_at: Timestamp.fromMillis(Date.now() + 60000) });
+  assert.equal((await api(head, "GET", path)).upload_health, "timing_issue");
+  assert.deepEqual(await sessionPages(head, "mode=live&recent=true"), []);
+  assert.equal((await db.doc(`sessions/${id}`).get()).get("ended_at"), null);
+});
+
+test("session pages merge more than thirty authorized owners without duplicates or omissions", async () => {
+  const head = await account("coach");
+  const created = await group(head);
+  const sessionIds = [];
+  const batch = db.batch();
+  for (let i = 0; i < 31; i++) {
+    const userId = randomUUID();
+    const id = randomUUID();
+    sessionIds.push(id);
+    batch.create(db.doc(`users/${userId}`), {
+      user_id: userId,
+      display_name: `Synthetic owner ${i}`,
+      user_type: "surfer",
+    });
+    batch.create(db.doc(`relations/${created.group_id}_${userId}`), {
+      user_id: userId,
+      group_id: created.group_id,
+      user_type: "surfer",
+      membership_status: "approved",
+    });
+    batch.create(db.doc(`sessions/${id}`), {
+      session_id: id,
+      user_id: userId,
+      display_name: null,
+      started_at: Timestamp.fromMillis(1000),
+      ended_at: Timestamp.fromMillis(2000),
+      last_received_at: null,
+      sharing_revision: 0,
+    });
+  }
+  await batch.commit();
+  const found = await sessionPages(head, "mode=history&limit=7");
+  assert.deepEqual(
+    found.map((v) => v.session.session_id),
+    sessionIds.sort().reverse(),
+  );
+});
+
+test("session cursors preserve sub-millisecond Firestore timestamps", async () => {
+  const head = await account("coach");
+  const owner = await account();
+  const created = await group(head);
+  await approve(head, owner, created.group_id);
+  const ids = [];
+  for (const nanos of [1000, 2000, 3000]) {
+    const id = await seedSession(owner, true);
+    ids.push(id);
+    await db
+      .doc(`sessions/${id}`)
+      .update({ started_at: new Timestamp(1000, nanos) });
+    assert.equal(
+      (await db.doc(`sessions/${id}`).get()).get("started_at").nanoseconds,
+      nanos,
+    );
+  }
+  assert.deepEqual(
+    (await sessionPages(head, "mode=history&limit=1")).map(
+      (v) => v.session.session_id,
+    ),
+    ids.reverse(),
+  );
 });

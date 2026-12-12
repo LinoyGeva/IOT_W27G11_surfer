@@ -5,6 +5,7 @@ import { ApiError, Identity, jsonValue } from "./models";
 import * as groups from "./groups";
 import { validate, uuid, page } from "./validation";
 import * as settings from "./settings";
+import * as sessions from "./sessions";
 
 type Handler = (
   req: Request,
@@ -224,8 +225,25 @@ export function createApp() {
       ),
     "HeadCoachTransfer",
   );
+  route("get", "/surfers", async (req, identity) =>
+    sessions.listSurfers(identity, req.query),
+  );
+  route("get", "/sessions", async (req, identity) =>
+    sessions.listSessions(identity, req.query),
+  );
   route("get", "/sessions/:id", async (req, identity) =>
-    groups.sessionMetadata(identity, uuid(req.params.id)),
+    sessions.getSession(identity, uuid(req.params.id)),
+  );
+  route(
+    "patch",
+    "/sessions/:id",
+    async (req, identity) =>
+      sessions.renameSession(
+        identity,
+        uuid(req.params.id),
+        req.body.display_name,
+      ),
+    "SessionRename",
   );
 
   // Phase 1 sends invalidations, never an unauthorised cached payload. Every

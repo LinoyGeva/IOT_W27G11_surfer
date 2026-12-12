@@ -1,6 +1,6 @@
 # Cloud service
 
-The backend implements accounts, groups and Settings using **Firebase Authentication**, **Cloud
+The backend implements accounts, groups, Settings and session browsing using **Firebase Authentication**, **Cloud
 Firestore**, **Firebase Hosting**, and a **TypeScript/Node.js 22 backend on Cloud
 Functions Gen 2**. Application data passes through authenticated REST operations;
 direct client Firestore access is denied by [rules](firestore.rules), including
@@ -99,7 +99,9 @@ client can recover an interrupted registration.
 | `PATCH /groups/{id}` | Head Coach renames the group |
 | `POST /groups/{id}/head-coach-transfer` | Atomically assign another approved coach |
 | `GET /groups/events` | Authorized SSE invalidations, with reconnect/reconciliation |
-| `GET /sessions/{id}` | Metadata only, to establish the session authorization boundary |
+| `GET /surfers`, `GET /sessions` | Authorized, group-aware surfer/session lists |
+| `GET /sessions/{id}` | Authorized session metadata, owner, matching groups and capability hints |
+| `PATCH /sessions/{id}` | Owner-only optional session name; null restores the default title |
 | `GET /settings`, `PATCH /settings` | Own preferences; revision-checked display changes |
 | `GET /sharing-defaults`, `PUT /sharing-defaults` | Surfer-only approved-group defaults; same settings revision |
 | `GET /layouts`, `GET /layouts/{context}` | Own permitted layout contexts and documents |
@@ -112,7 +114,8 @@ The client follows every page. Inputs are validated against the canonical
 Functions bundle during build. Identity always comes from the verified token.
 Administrative SDK access does not replace application authorization. Admins
 still need approved common coach membership to read a surfer's session metadata.
-Surfers can read their own ended metadata; peer sharing is introduced in Phase 7.
+Surfers can read their own ended metadata and currently shared ended sessions.
+Sharing writes remain Phase 7.
 
 Group SSE uses header authentication, never URL tokens. Each initial connection
 and five-second pulse asks the client to reconcile authoritative paginated REST
@@ -144,6 +147,64 @@ continue to grant access.
 The [Firestore indexes](firestore.indexes.json) support the implemented membership
 lists, common-group checks and cleanup queries. Emulator tests do not establish
 production index readiness, billing, deployed IAM or physical-device behavior.
+
+## Session browsing
+
+Live lists contain open recordings; History contains ended sessions. Use
+`mode=live|history`, with `scope=authorized` for coach/admin accounts or
+`scope=own|shared` for surfer history. Optional `group_id`, `surfer_id`, `from`
+and `to` narrow access; date bounds are inclusive and filter session **start**
+time. Use full RFC 3339 timestamps with offsets. `recent=true` applies to Live
+and checks recent server-accepted uploads, independently of sensor freshness.
+No connectivity state closes a recording.
+
+Lists deduplicate identities across approved groups. Session pages sort by
+`started_at` descending then `session_id` descending, preserving Firestore time
+precision in cursors. They bound scanned candidates, so an empty page may still
+have `next_cursor`; follow it to continue. Cursors are tied to the viewer and
+filters, never grant access, and must be discarded when filters change. Every
+page/read recomputes membership and sharing permissions transactionally.
+The sessions index is maintained in [firestore.indexes.json](firestore.indexes.json).
+
+Metadata uses the shared `SessionMetadata` response: `session`, `owner`,
+`matching_groups`, `capabilities` and `upload_health`. Own history survives leaving
+all groups. Peer history requires an explicit group-access entry and both surfers'
+current approved memberships. Admins retain the coach membership boundary.
+Names accept 1–80 trimmed characters or null; only the owner can change them.
+Renaming does not change session measurements, timestamps or sharing revision.
+
+The client retains up to four selected surfers, one session per surfer, across
+filters. Membership SSE invalidations trigger fresh lists and direct checks of
+selected/detail sessions, including selections outside the current filter.
+Another valid group grant preserves the selection; revoked access clears it.
+Session details and copied URLs use the same authorized metadata endpoint.
+Telemetry viewing and playback are the next implementation phases.
+
+### Synthetic review data
+
+With the interactive emulators running, from `cloud/`:
+
+```sh
+GCLOUD_PROJECT=demo-aerovision FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8280 npm run seed:demo
+```
+
+The script refuses any other project/hosts. It creates two synthetic groups,
+three surfers, a coach, open/ended session metadata and explicit peer grants.
+It creates no measurements. Re-running preserves existing records, names and
+sharing edits; these fixtures are local and disappear when the emulators stop.
+
+Review at **http://127.0.0.1:5050/?screen=history**:
+
+| Account | Review purpose |
+| --- | --- |
+| `coach@example.test` | Group/surfer filters and deduplicated cross-group sessions |
+| `noa@example.test` | Own/private history and owner-only naming |
+| `amir@example.test` | Own history and explicitly shared North sessions |
+| `dana@example.test` | Own history and South-group isolation |
+
+All use the **local-only** password `Synthetic-review-123!`. These are disposable
+synthetic accounts, not production credentials. Live session selection is also
+available to the coach; no real sensor feed is connected.
 
 ## Settings persistence
 
@@ -239,13 +300,16 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 24 emulator tests cover registration restrictions, authentication, verified
+The 31 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
 revocation, direct Firestore denial, settings persistence across sign-ins and
 independent clients for all roles, concurrent-save conflicts, input/role validation,
-sharing-default concurrency, private layout resets and disconnected uploads. Admin
+sharing-default concurrency, private layout resets and disconnected uploads.
+Session checks cover common-group deduplication, shared-history grants/revocation,
+owner-only naming, own-history retention, inclusive date bounds, upload health,
+more than thirty owners and sub-millisecond pagination. Admin
 tests sign in again after provisioning to respect refresh-token revocation. Flutter checks and
 their coverage are documented in the [client guide](../flutter_app/README.md).
 

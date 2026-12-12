@@ -73,7 +73,7 @@ class DashboardApi {
     do {
       final page = await request(
         'GET',
-        '$path${cursor == null ? '' : '?cursor=${Uri.encodeQueryComponent(cursor)}'}',
+        '$path${cursor == null ? '' : '${path.contains('?') ? '&' : '?'}cursor=${Uri.encodeQueryComponent(cursor)}'}',
       );
       result.addAll((page['items'] as List).cast<Json>());
       cursor = page['next_cursor'] as String?;

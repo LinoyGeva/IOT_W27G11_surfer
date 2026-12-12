@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { Timestamp, Transaction, Query } from "firebase-admin/firestore";
+import { Timestamp, Transaction } from "firebase-admin/firestore";
 import { db } from "./firebase";
 import { actor, audit, requireVerified } from "./accounts";
 import {
@@ -360,48 +360,5 @@ export async function transfer(
       target_id: targetId,
     });
     return { ...group, head_coach_user_id: targetId };
-  });
-}
-
-export async function sessionMetadata(identity: Identity, sessionId: string) {
-  return db.runTransaction(async (tx) => {
-    const current = await actor(identity, tx);
-    const session = (await tx.get(db.doc(`sessions/${sessionId}`))).data();
-    if (!session) throw notFound();
-    const owner = await tx.get(db.doc(`users/${session.user_id}`));
-    if (owner.get("user_type") !== "surfer") throw notFound();
-    if (current.user.user_type === "surfer") {
-      // Peer sharing and telemetry endpoints are introduced in their own phases.
-      if (
-        session.user_id !== current.user.user_id ||
-        !(session.ended_at instanceof Timestamp)
-      )
-        throw notFound();
-    } else {
-      const memberships = (userId: string): Query =>
-        db
-          .collection("relations")
-          .where("user_id", "==", userId)
-          .where("membership_status", "==", "approved")
-          .orderBy("group_id");
-      const [viewer, owner] = await Promise.all([
-        tx.get(memberships(current.user.user_id)),
-        tx.get(memberships(session.user_id)),
-      ]);
-      const groups = new Set(
-        viewer.docs
-          .filter((doc) => doc.get("user_type") === "coach")
-          .map((doc) => doc.get("group_id")),
-      );
-      if (
-        !owner.docs.some(
-          (doc) =>
-            doc.get("user_type") === "surfer" &&
-            groups.has(doc.get("group_id")),
-        )
-      )
-        throw notFound();
-    }
-    return session;
   });
 }

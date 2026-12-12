@@ -7,6 +7,7 @@ import 'api.dart';
 import 'groups.dart';
 import 'preferences.dart';
 import 'settings.dart';
+import 'sessions.dart';
 
 enum Destination {
   live,
@@ -60,6 +61,7 @@ class _DashboardShellState extends State<DashboardShell> {
     traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
   );
   Destination selected = Destination.groups;
+  final visited = <Destination>{Destination.groups};
   bool canManage = false;
   StreamSubscription<void>? updates;
   String get role => widget.me['user']['user_type'] as String;
@@ -74,6 +76,10 @@ class _DashboardShellState extends State<DashboardShell> {
   @override
   void initState() {
     super.initState();
+    final screen = Uri.base.queryParameters['screen'];
+    if (screen == 'history') selected = Destination.history;
+    if (screen == 'live' && role != 'surfer') selected = Destination.live;
+    visited.add(selected);
     unawaited(loadMemberships());
     updates = widget.api.changes.listen(
       (_) => unawaited(loadMemberships()),
@@ -113,7 +119,10 @@ class _DashboardShellState extends State<DashboardShell> {
     if (destination == null) {
       await widget.signOut();
     } else {
-      setState(() => selected = destination);
+      setState(() {
+        selected = destination;
+        visited.add(destination);
+      });
     }
   }
 
@@ -212,6 +221,22 @@ class _DashboardShellState extends State<DashboardShell> {
     ),
   );
   Widget page(Destination destination) {
+    if ((destination == Destination.live ||
+            destination == Destination.history) &&
+        visited.contains(destination) &&
+        allowed.contains(destination)) {
+      final mode = destination == Destination.live ? 'live' : 'history';
+      return SessionsPage(
+        key: ValueKey(destination),
+        api: widget.api,
+        role: role,
+        mode: mode,
+        preferences: widget.preferences,
+        initialSession: Uri.base.queryParameters['screen'] == mode
+            ? Uri.base.queryParameters['session']
+            : null,
+      );
+    }
     if (destination == Destination.settings) {
       return SettingsPage(
         key: settingsKey,
