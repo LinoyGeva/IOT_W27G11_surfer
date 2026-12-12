@@ -27,7 +27,8 @@ Settings edits compare `expected_revision`; sharing defaults use
 are admin-only and sharing defaults are surfer-only. Settings never grant data
 access or overwrite explicit widget configurations. Layout reset advances its
 own revision instead of deleting it and reusing an old version number. Default
-layout documents are empty until telemetry/log widgets are introduced.
+layout documents remain empty until the Phase 5 editor; Phase 4 uses a fixed live
+view rather than persisting a new layout shape prematurely.
 
 The metric registry owns display keys, labels, source fields, units and precision
 limits. Speed conversions use m/s × 3.6 for km/h and m/s × 3600 / 1852 for knots.
@@ -40,8 +41,9 @@ Nullable sample fields are present with `null` when missing. Zero remains a valu
 Motion vectors may independently be null; a non-null vector has all three axes.
 Nanosecond source timestamps cross JSON as decimal strings, independently of UTC.
 Firestore timestamp conversion belongs to the persistence adapter; JSON uses full
-timestamps with offsets, normalized to UTC for storage. No website simulator or
-telemetry generation is included. All test fixtures are synthetic; live, replay
+timestamps with offsets, normalized to UTC for storage. The website generates no measurements; a separate, guarded emulator-only
+[fixture producer](../cloud/README.md#synthetic-telemetry-review) supplies synthetic
+review samples. All test fixtures are synthetic; live, replay
 and synthetic input provenance must remain distinguishable in producer code and
 evidence without adding an unagreed field to the Pi payload.
 
@@ -61,5 +63,13 @@ Metadata wraps the unchanged `Session` record with its public owner, current
 matching group badges, capability hints and server-derived upload health. These
 hints never replace backend checks. Session list cursors are filter-bound and may
 continue after an empty page; filtering must not terminate pagination early.
+Live queries use `LiveQuery`, `LiveSessionIds`, `SamplesQuery`, `SampleCursor`
+and `SeriesQuery`; latest values follow `LatestSnapshot`, `LatestMetric` and
+`StreamStatus`. Times retain native stored precision. Raw pages order by full
+received time plus sample UUID. Series retain first/last/min/max sample references
+and gap markers; their declared units are storage units. Numeric cards use the
+independent latest original stream samples, never aggregated chart values.
+Every read and live invalidation enforces current authorization, including all
+sessions in a multi-surfer request.
 Endpoint models for later phases will
 be added with their implementation rather than treated as already complete.

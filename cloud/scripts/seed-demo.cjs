@@ -27,6 +27,7 @@ async function seed() {
     [2, "surfer", "Synthetic Noa", "noa"],
     [3, "surfer", "Synthetic Amir", "amir"],
     [4, "surfer", "Synthetic Dana", "dana"],
+    [5, "surfer", "Synthetic Eli", "eli"],
   ];
   for (const [n, role, name, slug] of profiles) {
     const uid = `synthetic-review-${slug}`;
@@ -50,7 +51,7 @@ async function seed() {
     });
   }
   for (const [g, name, members] of [
-    [11, "Synthetic — North training", [1, 2, 3]],
+    [11, "Synthetic — North training", [1, 2, 3, 5]],
     [12, "Synthetic — South training", [1, 2, 4]],
   ]) {
     await create(`groups/${id(g)}`, {
@@ -77,6 +78,8 @@ async function seed() {
     [24, 4, "Synthetic — Dana morning training", -85200000, -81600000, [12]],
     [25, 2, "Synthetic — Noa open recording", -3600000, null, []],
     [26, 3, "Synthetic — Amir offline recording", -1800000, null, []],
+    [27, 4, "Synthetic — Dana open recording", -1800000, null, []],
+    [28, 5, "Synthetic — Eli open recording", -1800000, null, []],
   ];
   for (const [n, owner, name, start, end, sharing] of fixtures) {
     const path = `sessions/${id(n)}`;
@@ -98,7 +101,7 @@ async function seed() {
   }
   console.log("Synthetic review fixtures ready at http://127.0.0.1:5050");
   console.log(
-    "Accounts: coach@example.test, noa@example.test, amir@example.test, dana@example.test",
+    "Accounts: coach@example.test, noa@example.test, amir@example.test, dana@example.test, eli@example.test",
   );
   console.log(`Local-only password: ${password}`);
   console.log(

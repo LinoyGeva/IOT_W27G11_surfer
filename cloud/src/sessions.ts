@@ -341,37 +341,43 @@ export async function listSessions(
   });
 }
 
+export async function readSession(
+  identity: Identity,
+  id: string,
+  tx: Transaction,
+) {
+  const ctx = await context(identity, tx);
+  const session = (await tx.get(db.doc(`sessions/${id}`))).data() as
+    Session | undefined;
+  if (!session) throw notFound();
+  const isSurfer = ctx.current.user.user_type === "surfer";
+  if (isSurfer && session.ended_at === null) throw notFound();
+  const profile = await tx.get(db.doc(`users/${session.user_id}`));
+  if (profile.get("user_type") !== "surfer") throw notFound();
+  const memberships = await tx.get(
+    db
+      .collection("relations")
+      .where("user_id", "==", session.user_id)
+      .where("membership_status", "==", "approved")
+      .orderBy("group_id"),
+  );
+  const owner: Owner = {
+    user: profile.data() as User,
+    groupIds: memberships.docs
+      .filter(
+        (row) =>
+          row.get("user_type") === "surfer" &&
+          ctx.groups.has(row.get("group_id")),
+      )
+      .map((row) => row.get("group_id") as string),
+  };
+  const result = await metadata(ctx, tx, session, owner);
+  if (!result) throw notFound();
+  return result;
+}
+
 export async function getSession(identity: Identity, id: string) {
-  return db.runTransaction(async (tx) => {
-    const ctx = await context(identity, tx);
-    const session = (await tx.get(db.doc(`sessions/${id}`))).data() as
-      Session | undefined;
-    if (!session) throw notFound();
-    const isSurfer = ctx.current.user.user_type === "surfer";
-    if (isSurfer && session.ended_at === null) throw notFound();
-    const profile = await tx.get(db.doc(`users/${session.user_id}`));
-    if (profile.get("user_type") !== "surfer") throw notFound();
-    const memberships = await tx.get(
-      db
-        .collection("relations")
-        .where("user_id", "==", session.user_id)
-        .where("membership_status", "==", "approved")
-        .orderBy("group_id"),
-    );
-    const owner: Owner = {
-      user: profile.data() as User,
-      groupIds: memberships.docs
-        .filter(
-          (row) =>
-            row.get("user_type") === "surfer" &&
-            ctx.groups.has(row.get("group_id")),
-        )
-        .map((row) => row.get("group_id") as string),
-    };
-    const result = await metadata(ctx, tx, session, owner);
-    if (!result) throw notFound();
-    return result;
-  });
+  return db.runTransaction((tx) => readSession(identity, id, tx));
 }
 
 export async function renameSession(

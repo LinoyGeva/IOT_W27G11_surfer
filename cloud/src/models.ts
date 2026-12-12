@@ -52,7 +52,14 @@ export const notFound = () =>
   new ApiError(404, "NOT_FOUND", "This resource is unavailable.");
 
 export function jsonValue(value: unknown): unknown {
-  if (value instanceof Timestamp) return value.toDate().toISOString();
+  if (value instanceof Timestamp) {
+    const iso = value.toDate().toISOString();
+    if (value.nanoseconds % 1000000 === 0) return iso;
+    return iso.replace(
+      /\.\d{3}Z$/,
+      `.${String(value.nanoseconds).padStart(9, "0").replace(/0+$/, "")}Z`,
+    );
+  }
   if (Array.isArray(value)) return value.map(jsonValue);
   if (value && typeof value === "object") {
     return Object.fromEntries(

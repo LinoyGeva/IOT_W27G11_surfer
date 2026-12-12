@@ -6,6 +6,8 @@ import * as groups from "./groups";
 import { validate, uuid, page } from "./validation";
 import * as settings from "./settings";
 import * as sessions from "./sessions";
+import * as telemetry from "./telemetry";
+import { liveEvents } from "./telemetry-events";
 
 type Handler = (
   req: Request,
@@ -234,6 +236,19 @@ export function createApp() {
   route("get", "/sessions/:id", async (req, identity) =>
     sessions.getSession(identity, uuid(req.params.id)),
   );
+  route("get", "/sessions/:id/latest", async (req, identity) =>
+    telemetry.latest(identity, uuid(req.params.id)),
+  );
+  route("get", "/sessions/:id/samples", async (req, identity) =>
+    telemetry.rawSamples(identity, uuid(req.params.id), req.query),
+  );
+  route("get", "/sessions/:id/series", async (req, identity) =>
+    telemetry.series(identity, uuid(req.params.id), req.query),
+  );
+  route("get", "/live/snapshot", async (req, identity) =>
+    telemetry.snapshot(identity, telemetry.selection(req.query)),
+  );
+  route("get", "/live/events", liveEvents);
   route(
     "patch",
     "/sessions/:id",

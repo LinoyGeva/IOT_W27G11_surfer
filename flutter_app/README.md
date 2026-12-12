@@ -45,9 +45,34 @@ editable only by their owner and may be cleared to restore the default title.
 
 Copy session link produces `?screen=live|history&session=<uuid>`. Opening it after
 sign-in performs an authorized read; unavailable sessions disclose no details.
-Private telemetry is not stored in browser storage. The session picker is ready
-for the next telemetry/playback phases; it does not generate measurements.
+Private telemetry is not stored in browser storage. The session picker feeds live viewing; historical playback remains Phase 6.
+It does not generate measurements.
 See [synthetic review accounts](../cloud/README.md#synthetic-review-data).
+
+Phase 4 adds **Open view** to Live selection. Its fixed initial layout shows
+speed, heart rate, heel and trim cards, recent charts, a recorded-values table,
+per-stream status and raw motion axes. Each reading has its own stream timestamp;
+missing newest fields do not carry old values forward. Zero remains numeric.
+Status distinguishes never received, fresh, delayed, stale and timing issues.
+Speed follows the user's saved/previewed unit; precision follows metric preferences.
+
+A view supports four surfers, stable colors, focus, Compare/Split and full screen.
+Narrow screens show the focused surfer without shrinking multi-surfer charts.
+Chart windows are 1/5/15 minutes, initially the saved default (five minutes for a
+new account); changes save with the Settings revision. Failed/conflicting saves
+leave the temporary choice active and report that it was not persisted. The
+layout editor remains unavailable until Phase 5.
+
+Freeze copies the displayed window while transport, uploads and authorization
+checks continue. Back to live fetches a new snapshot and the whole visible chart
+window before switching. A session end offers Open history while other selected
+surfers continue. Reconnect and polling perform the same full-window recovery,
+including late samples; the latest cards never come from chart bucket means.
+Current/frozen buffers are bounded and cleared on revocation or closing/hiding the
+view. No private telemetry is persisted in browser storage. Chart failures stay
+local to the affected surfer's chart, and sync state stays separate from transport.
+Use the [synthetic telemetry producer](../cloud/README.md#synthetic-telemetry-review)
+for review; real Pi ingestion remains disconnected.
 
 ## Run and verify
 
@@ -79,17 +104,23 @@ The backend permits these localhost development origins only in the emulator.
 The verified review path is the release build through Firebase Hosting; the
 hot-reload command has not been exercised in this phase.
 
-Thirty-one synthetic client tests verify account and Settings rendering at 390, 834
+Forty-seven synthetic client tests verify account and Settings rendering at 390, 834
 and 1440 px, public roles, consent, role navigation, focus trapping/return, menu
 close controls, theme/unit cancellation, failed writes, conflict reload/review,
 unsaved-change prompts and layout reset confirmation. Session checks cover
 selection limits/deduplication, cross-group retention/revocation, stale responses,
 empty-page recovery, direct links, owner naming, failed-write drafts and the three
-viewport widths. Server security is
+viewport widths. Live checks add independent freshness/unit conversion, frozen
+values and resume recovery, permission changes, isolated chart errors, stale
+responses, bounded four-surfer refreshes, ended sessions, temporary-window save
+conflicts, SSE/polling recovery and subscription cleanup. Transport tests exercise
+header authentication, fragmented SSE parsing, reconnection and access revocation.
+Server security is
 exercised separately by the backend emulator suite. Browser rendering of sign-in
 and the connected Groups/email-verification state was observed locally in Phase 1.
 The native refresh/close warning has not been manually verified in Phase 2.
-Phase 3 passed widget checks and a release web build; native Chrome automation
-timed out, so browser-level session interaction remains a manual review step.
+Phase 4 passed client checks and a release web build. Native Chrome automation
+previously timed out, so browser-level live interaction and native full-screen
+behavior remain manual review steps.
 This is not evidence of production deployment, hardware integration or sustained
 telemetry performance.

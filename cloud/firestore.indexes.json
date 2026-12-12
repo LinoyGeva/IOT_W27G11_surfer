@@ -34,6 +34,54 @@
         { "fieldPath": "started_at", "order": "DESCENDING" },
         { "fieldPath": "session_id", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "atlas_samples",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "received_at", "order": "ASCENDING" },
+        { "fieldPath": "sample_id", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "atlas_samples",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "received_at", "order": "DESCENDING" },
+        { "fieldPath": "sample_id", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "heart_rate_samples",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "received_at", "order": "ASCENDING" },
+        { "fieldPath": "sample_id", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "heart_rate_samples",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "received_at", "order": "DESCENDING" },
+        { "fieldPath": "sample_id", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "motion_samples",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "received_at", "order": "ASCENDING" },
+        { "fieldPath": "sample_id", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "motion_samples",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "received_at", "order": "DESCENDING" },
+        { "fieldPath": "sample_id", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

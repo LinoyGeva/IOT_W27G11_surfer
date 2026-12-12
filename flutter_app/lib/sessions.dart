@@ -8,6 +8,7 @@ import 'format_time.dart';
 import 'preferences.dart';
 import 'session_browser.dart';
 import 'ui.dart';
+import 'live_view.dart';
 
 class SessionsPage extends StatefulWidget {
   const SessionsPage({
@@ -17,11 +18,15 @@ class SessionsPage extends StatefulWidget {
     required this.mode,
     required this.preferences,
     this.initialSession,
+    this.active = true,
+    this.openHistory,
   });
   final DashboardApi api;
   final String role, mode;
   final PreferencesStore preferences;
   final String? initialSession;
+  final bool active;
+  final ValueChanged<String>? openHistory;
   @override
   State<SessionsPage> createState() => _SessionsPageState();
 }
@@ -33,15 +38,28 @@ class _SessionsPageState extends State<SessionsPage> {
     mode: widget.mode,
   );
   StreamSubscription<void>? updates;
+  List<String>? viewing;
   String get timezone => widget.preferences.saved['timezone'] as String;
   @override
   void initState() {
     super.initState();
     unawaited(browser.refresh(directId: widget.initialSession));
-    updates = widget.api.changes.listen(
-      (_) => unawaited(browser.refresh(background: true)),
-      onError: (_) {},
-    );
+    updates = widget.api.changes.listen((_) {
+      if (viewing == null && widget.active) {
+        unawaited(browser.refresh(background: true));
+      }
+    }, onError: (_) {});
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionsPage old) {
+    super.didUpdateWidget(old);
+    if (old.initialSession != widget.initialSession &&
+        widget.initialSession != null) {
+      unawaited(browser.refresh(directId: widget.initialSession));
+    } else if (!old.active && widget.active && viewing == null) {
+      unawaited(browser.refresh());
+    }
   }
 
   @override
@@ -240,192 +258,229 @@ class _SessionsPageState extends State<SessionsPage> {
   );
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: browser,
-    builder: (_, _) => ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 16,
-          runSpacing: 8,
-          children: [
-            Text(
-              widget.mode == 'live' ? 'Live sessions' : 'Session history',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            OutlinedButton.icon(
-              onPressed: browser.loading ? null : browser.refresh,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Refresh sessions'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          widget.mode == 'live'
-              ? 'Open recordings stay open when connectivity is lost. Upload activity is separate from sensor freshness.'
-              : 'Browse ended sessions. Session times use your saved timezone.',
-        ),
-        const SizedBox(height: 16),
-        if (widget.role == 'surfer') ...[
+  Widget build(BuildContext context) {
+    if (viewing != null) {
+      return LiveView(
+        api: widget.api,
+        ids: viewing!,
+        preferences: widget.preferences,
+        active: widget.active,
+        selectionChanged: (ids) {
+          browser.selected.removeWhere((id, _) => !ids.contains(id));
+          browser.sessions = [];
+          browser.detail = null;
+        },
+        changeSelection: () {
+          setState(() => viewing = null);
+          unawaited(browser.refresh());
+        },
+        openHistory: widget.openHistory ?? (_) {},
+      );
+    }
+    return ListenableBuilder(
+      listenable: browser,
+      builder: (_, _) => ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
           Wrap(
-            spacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 16,
+            runSpacing: 8,
             children: [
-              for (final entry in {
-                'own': 'My sessions',
-                'shared': 'Shared with me',
-              }.entries)
-                ChoiceChip(
-                  label: Text(entry.value),
-                  selected: browser.scope == entry.key,
+              Text(
+                widget.mode == 'live' ? 'Live sessions' : 'Session history',
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              OutlinedButton.icon(
+                onPressed: browser.loading ? null : browser.refresh,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Refresh sessions'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            widget.mode == 'live'
+                ? 'Open recordings stay open when connectivity is lost. Upload activity is separate from sensor freshness.'
+                : 'Browse ended sessions. Session times use your saved timezone.',
+          ),
+          const SizedBox(height: 16),
+          if (widget.role == 'surfer') ...[
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final entry in {
+                  'own': 'My sessions',
+                  'shared': 'Shared with me',
+                }.entries)
+                  ChoiceChip(
+                    label: Text(entry.value),
+                    selected: browser.scope == entry.key,
+                    onSelected: browser.loading
+                        ? null
+                        : (_) {
+                            browser.scope = entry.key;
+                            browser.groupId = null;
+                            browser.surferId = null;
+                            unawaited(browser.refresh());
+                          },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (widget.role != 'surfer' || browser.scope == 'shared')
+                filter(
+                  'Group',
+                  browser.groupId,
+                  [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('All my groups'),
+                    ),
+                    for (final g in browser.groups)
+                      DropdownMenuItem(
+                        value: g['group_id'] as String,
+                        child: Text(g['group_name'] as String),
+                      ),
+                  ],
+                  (value) {
+                    browser.groupId = value == '' ? null : value;
+                    browser.surferId = null;
+                    unawaited(browser.refresh());
+                  },
+                ),
+              if (widget.role != 'surfer' || browser.scope == 'shared')
+                filter(
+                  'Surfer',
+                  browser.surferId,
+                  [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('All authorized surfers'),
+                    ),
+                    for (final s in browser.surfers)
+                      DropdownMenuItem(
+                        value: s['user']['user_id'] as String,
+                        child: Text(s['user']['display_name'] as String),
+                      ),
+                  ],
+                  (value) {
+                    browser.surferId = value == '' ? null : value;
+                    unawaited(browser.refresh());
+                  },
+                ),
+              OutlinedButton.icon(
+                onPressed: browser.loading ? null : dates,
+                icon: const Icon(Icons.date_range),
+                label: Text(
+                  browser.from == null
+                      ? 'Start dates (UTC)'
+                      : '${browser.from!.substring(0, 10)} – ${browser.to!.substring(0, 10)}',
+                ),
+              ),
+              if (browser.from != null)
+                TextButton(
+                  onPressed: browser.loading
+                      ? null
+                      : () {
+                          browser.from = null;
+                          browser.to = null;
+                          unawaited(browser.refresh());
+                        },
+                  child: const Text('Clear dates'),
+                ),
+              if (widget.mode == 'live')
+                FilterChip(
+                  label: const Text('Receiving recent uploads'),
+                  selected: browser.recent,
                   onSelected: browser.loading
                       ? null
-                      : (_) {
-                          browser.scope = entry.key;
-                          browser.groupId = null;
-                          browser.surferId = null;
+                      : (value) {
+                          browser.recent = value;
                           unawaited(browser.refresh());
                         },
                 ),
             ],
           ),
           const SizedBox(height: 16),
-        ],
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (widget.role != 'surfer' || browser.scope == 'shared')
-              filter(
-                'Group',
-                browser.groupId,
-                [
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('All my groups'),
-                  ),
-                  for (final g in browser.groups)
-                    DropdownMenuItem(
-                      value: g['group_id'] as String,
-                      child: Text(g['group_name'] as String),
-                    ),
-                ],
-                (value) {
-                  browser.groupId = value == '' ? null : value;
-                  browser.surferId = null;
-                  unawaited(browser.refresh());
-                },
-              ),
-            if (widget.role != 'surfer' || browser.scope == 'shared')
-              filter(
-                'Surfer',
-                browser.surferId,
-                [
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('All authorized surfers'),
-                  ),
-                  for (final s in browser.surfers)
-                    DropdownMenuItem(
-                      value: s['user']['user_id'] as String,
-                      child: Text(s['user']['display_name'] as String),
-                    ),
-                ],
-                (value) {
-                  browser.surferId = value == '' ? null : value;
-                  unawaited(browser.refresh());
-                },
-              ),
-            OutlinedButton.icon(
-              onPressed: browser.loading ? null : dates,
-              icon: const Icon(Icons.date_range),
-              label: Text(
-                browser.from == null
-                    ? 'Start dates (UTC)'
-                    : '${browser.from!.substring(0, 10)} – ${browser.to!.substring(0, 10)}',
-              ),
-            ),
-            if (browser.from != null)
-              TextButton(
-                onPressed: browser.loading
-                    ? null
-                    : () {
-                        browser.from = null;
-                        browser.to = null;
-                        unawaited(browser.refresh());
-                      },
-                child: const Text('Clear dates'),
-              ),
-            if (widget.mode == 'live')
-              FilterChip(
-                label: const Text('Receiving recent uploads'),
-                selected: browser.recent,
-                onSelected: browser.loading
-                    ? null
-                    : (value) {
-                        browser.recent = value;
-                        unawaited(browser.refresh());
-                      },
-              ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Selected ${browser.selected.length}/4',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        if (browser.selected.isEmpty)
-          const Text(
-            'Choose one session per surfer. Selections stay when you change filters.',
+          Text(
+            'Selected ${browser.selected.length}/4',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            for (final view in browser.selected.values)
-              InputChip(
-                label: Text(
-                  '${view['owner']['display_name']} · ${sessionTitle(view)}',
+          if (browser.selected.isEmpty)
+            const Text(
+              'Choose one session per surfer. Selections stay when you change filters.',
+            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final view in browser.selected.values)
+                InputChip(
+                  label: Text(
+                    '${view['owner']['display_name']} · ${sessionTitle(view)}',
+                  ),
+                  onPressed: browser.loading
+                      ? null
+                      : () => browser.inspect(view),
+                  onDeleted: browser.loading
+                      ? null
+                      : () => browser.toggle(view),
                 ),
-                onPressed: browser.loading ? null : () => browser.inspect(view),
-                onDeleted: browser.loading ? null : () => browser.toggle(view),
+            ],
+          ),
+          if (widget.mode == 'live')
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: browser.selected.isEmpty || browser.loading
+                    ? null
+                    : () => setState(
+                        () => viewing = browser.selected.keys.toList(),
+                      ),
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Open view'),
               ),
-          ],
-        ),
-        if (browser.notice != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Semantics(liveRegion: true, child: Text(browser.notice!)),
-          ),
-        if (browser.error != null)
-          ErrorNotice(browser.error!, retry: browser.refresh),
-        if (browser.loading)
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: LinearProgressIndicator(),
-          ),
-        if (browser.detail != null) details(browser.detail!),
-        if (!browser.loading &&
-            browser.error == null &&
-            browser.sessions.isEmpty)
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              browser.cursor == null ? 'No sessions match these filters.' : 'No matches in this page. Continue to check older sessions.',
             ),
-          ),
-        for (final view in browser.sessions) card(view),
-        if (browser.cursor != null && !browser.loading)
-          Center(
-            child: OutlinedButton(
-              onPressed: browser.paging ? null : browser.more,
-              child: Text(browser.paging ? 'Loading…' : 'Load more sessions'),
+          if (browser.notice != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Semantics(liveRegion: true, child: Text(browser.notice!)),
             ),
-          ),
-      ],
-    ),
-  );
+          if (browser.error != null)
+            ErrorNotice(browser.error!, retry: browser.refresh),
+          if (browser.loading)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: LinearProgressIndicator(),
+            ),
+          if (browser.detail != null) details(browser.detail!),
+          if (!browser.loading &&
+              browser.error == null &&
+              browser.sessions.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                browser.cursor == null ? 'No sessions match these filters.' : 'No matches in this page. Continue to check older sessions.',
+              ),
+            ),
+          for (final view in browser.sessions) card(view),
+          if (browser.cursor != null && !browser.loading)
+            Center(
+              child: OutlinedButton(
+                onPressed: browser.paging ? null : browser.more,
+                child: Text(browser.paging ? 'Loading…' : 'Load more sessions'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

@@ -63,6 +63,7 @@ class _DashboardShellState extends State<DashboardShell> {
   Destination selected = Destination.groups;
   final visited = <Destination>{Destination.groups};
   bool canManage = false;
+  String? historySession;
   StreamSubscription<void>? updates;
   String get role => widget.me['user']['user_type'] as String;
   List<Destination> get allowed => [
@@ -232,7 +233,16 @@ class _DashboardShellState extends State<DashboardShell> {
         role: role,
         mode: mode,
         preferences: widget.preferences,
-        initialSession: Uri.base.queryParameters['screen'] == mode
+        active: selected == destination,
+        openHistory: (id) => setState(() {
+          historySession = id;
+          selected = Destination.history;
+          visited.add(Destination.history);
+        }),
+        initialSession:
+            destination == Destination.history && historySession != null
+            ? historySession
+            : Uri.base.queryParameters['screen'] == mode
             ? Uri.base.queryParameters['session']
             : null,
       );

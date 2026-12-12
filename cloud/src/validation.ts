@@ -1,6 +1,7 @@
 import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import { ApiError } from "./models";
+import { Timestamp } from "firebase-admin/firestore";
 
 const ajv = new Ajv2020({ allErrors: false });
 addFormats(ajv);
@@ -21,6 +22,24 @@ export function validate(name: string, value: unknown): void {
 export function uuid(value: string): string {
   validate("Uuid", value);
   return value;
+}
+
+export function timestamp(value: string): Timestamp {
+  validate("Timestamp", value);
+  try {
+    const fraction = value.match(/\.(\d+)/)?.[1] ?? "";
+    if (fraction.length > 9) throw new Error();
+    return new Timestamp(
+      Math.floor(Date.parse(value) / 1000),
+      Number(fraction.padEnd(9, "0")),
+    );
+  } catch {
+    throw new ApiError(
+      422,
+      "INVALID_TIME",
+      "Choose a supported UTC instant with at most nine fractional digits.",
+    );
+  }
 }
 
 export function page(query: Record<string, unknown>): {

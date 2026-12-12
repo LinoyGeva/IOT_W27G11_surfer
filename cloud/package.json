@@ -10,6 +10,7 @@
     "build": "tsc && node scripts/copy-contracts.cjs",
     "build:firebase": "node scripts/build-firebase.cjs",
     "seed:demo": "node scripts/seed-demo.cjs",
+    "seed:live": "node scripts/seed-live.cjs",
     "emulators": "npm run build && firebase emulators:start --project demo-aerovision --config ../firebase.json --only auth,firestore,functions,hosting",
     "test": "npm run build && node scripts/test-emulators.cjs",
     "provision-admin": "node lib/provision-admin.js"

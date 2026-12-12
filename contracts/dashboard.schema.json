@@ -69,6 +69,94 @@
         "revision": {"type": "integer", "minimum": 1}
       }
     },
+    "LiveSessionIds": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"$ref": "#/$defs/Uuid"}},
+    "LiveQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_ids"],
+      "properties": {"session_ids": {"type": "string", "minLength": 36, "maxLength": 147}}
+    },
+    "SamplesQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stream", "from", "to"],
+      "properties": {
+        "stream": {"enum": ["atlas", "heart_rate", "motion"]},
+        "from": {"$ref": "#/$defs/Timestamp"},
+        "to": {"$ref": "#/$defs/Timestamp"},
+        "limit": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 4},
+        "cursor": {"type": "string", "maxLength": 1024}
+      }
+    },
+    "SeriesQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "from", "to"],
+      "properties": {
+        "metric": {"type": "string", "maxLength": 40},
+        "from": {"$ref": "#/$defs/Timestamp"},
+        "to": {"$ref": "#/$defs/Timestamp"},
+        "max_points": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 4}
+      }
+    },
+    "SampleCursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filter", "after"],
+      "properties": {
+        "filter": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "after": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [{"type": "integer"}, {"type": "integer", "minimum": 0, "maximum": 999999999}, {"$ref": "#/$defs/Uuid"}],
+          "items": false
+        }
+      }
+    },
+    "LatestMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "observed_at", "sample_id", "availability"],
+      "properties": {
+        "value": {"type": ["number", "null"]},
+        "unit": {"type": "string"},
+        "observed_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "sample_id": {"anyOf": [{"$ref": "#/$defs/Uuid"}, {"type": "null"}]},
+        "availability": {"enum": ["available", "missing", "invalid", "timing_issue"]}
+      }
+    },
+    "StreamStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "observed_at", "age_ms", "freshness"],
+      "properties": {
+        "sample_id": {"anyOf": [{"$ref": "#/$defs/Uuid"}, {"type": "null"}]},
+        "observed_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "age_ms": {"type": ["number", "null"]},
+        "freshness": {"enum": ["never", "fresh", "delayed", "stale", "timing_issue"]},
+        "source_timestamp_ns": {"type": ["string", "null"]},
+        "source_clock": {"type": ["string", "null"]}
+      }
+    },
+    "LatestSnapshot": {
+      "type": "object",
+      "required": ["as_of", "streams", "metrics"],
+      "properties": {
+        "as_of": {"$ref": "#/$defs/Timestamp"},
+        "streams": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["atlas", "heart_rate", "motion"],
+          "properties": {
+            "atlas": {"$ref": "#/$defs/StreamStatus"},
+            "heart_rate": {"$ref": "#/$defs/StreamStatus"},
+            "motion": {"$ref": "#/$defs/StreamStatus"}
+          }
+        },
+        "metrics": {"type": "object", "additionalProperties": {"$ref": "#/$defs/LatestMetric"}}
+      }
+    },
     "SessionRename": {
       "type": "object",
       "additionalProperties": false,

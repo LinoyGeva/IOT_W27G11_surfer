@@ -1310,3 +1310,346 @@ test("session cursors preserve sub-millisecond Firestore timestamps", async () =
     ids.reverse(),
   );
 });
+
+async function telemetryFixture() {
+  const coach = await account("coach"),
+    owner = await account();
+  const created = await group(coach);
+  await approve(coach, owner, created.group_id);
+  return { coach, owner, created, id: await seedSession(owner) };
+}
+async function sample(session, stream, at, fields = {}, id = randomUUID()) {
+  const base = {
+    sample_id: id,
+    session_id: session,
+    received_at: Timestamp.fromMillis(at),
+  };
+  const data =
+    stream === "atlas"
+      ? {
+          trim_raw_deg: null,
+          heel_raw_deg: null,
+          sog_mps: null,
+          latitude: null,
+          longitude: null,
+          heading_deg: null,
+          cog_deg: null,
+        }
+      : stream === "heart_rate"
+        ? {
+            bpm: 80,
+            contact_detected: null,
+            energy_expended_kj: null,
+            rr_intervals_ms: [],
+          }
+        : {
+            acc: null,
+            gyro: null,
+            mag: null,
+            source_timestamp_ns: null,
+            source_clock: null,
+          };
+  await db
+    .doc(`sessions/${session}/${stream}_samples/${id}`)
+    .set({ ...base, ...data, ...fields });
+  return id;
+}
+const rawRange = (stream, from, to, extra = "") =>
+  `stream=${stream}&from=${new Date(from).toISOString()}&to=${new Date(to).toISOString()}${extra}`;
+
+test("latest telemetry keeps independent stream times, zero, newest nulls, invalid numbers and future issues", async () => {
+  const { coach, id } = await telemetryFixture();
+  const now = Date.now();
+  await sample(id, "atlas", now - 1000, {
+    sog_mps: 0,
+    heel_raw_deg: 190,
+    heading_deg: 20,
+  });
+  await sample(id, "heart_rate", now - 60000, { bpm: 90 });
+  let latest = await api(coach, "GET", `/sessions/${id}/latest`);
+  validate("LatestSnapshot", latest);
+  assert.equal(latest.metrics.speed.value, 0);
+  assert.equal(latest.metrics.heel.value, 190);
+  assert.equal(latest.streams.heart_rate.freshness, "stale");
+  assert.equal(latest.streams.motion.freshness, "never");
+  assert.equal(latest.metrics.acc_x.sample_id, null);
+  assert.notEqual(
+    latest.metrics.heart_rate.observed_at,
+    latest.metrics.speed.observed_at,
+  );
+  const newest = await sample(id, "atlas", now, {
+    sog_mps: null,
+    heel_raw_deg: NaN,
+    heading_deg: 0,
+  });
+  await sample(id, "atlas", now - 500, { sog_mps: 19 }); // buffered older upload
+  latest = await api(coach, "GET", `/sessions/${id}/latest`);
+  assert.equal(latest.metrics.speed.sample_id, newest);
+  assert.equal(latest.metrics.speed.value, null);
+  assert.equal(latest.metrics.speed.availability, "missing");
+  assert.equal(latest.metrics.heel.availability, "invalid");
+  assert.equal(latest.metrics.heading.value, 0);
+  await sample(id, "motion", now, {
+    acc: { x: 0, y: 1, z: 2 },
+    gyro: null,
+    source_timestamp_ns: "9007199254740993",
+    source_clock: "synthetic-monotonic",
+  });
+  latest = await api(coach, "GET", `/sessions/${id}/latest`);
+  assert.equal(latest.metrics.acc_x.value, 0);
+  assert.equal(latest.metrics.gyro_x.availability, "missing");
+  assert.equal(latest.streams.motion.source_timestamp_ns, "9007199254740993");
+  await sample(id, "atlas", now + 60000, { sog_mps: 5 });
+  latest = await api(coach, "GET", `/sessions/${id}/latest`);
+  validate("LatestSnapshot", latest);
+  assert.equal(latest.metrics.speed.availability, "timing_issue");
+  assert.equal(latest.metrics.speed.value, null);
+  assert.equal(latest.streams.atlas.freshness, "timing_issue");
+});
+
+test("raw samples paginate by time and ID with inclusive bounds and retry deduplication", async () => {
+  const { coach, id } = await telemetryFixture();
+  const now = Date.now(),
+    ids = [];
+  for (let i = 0; i < 4; i++)
+    ids.push(await sample(id, "atlas", now, { sog_mps: i }));
+  await sample(id, "atlas", now, { sog_mps: 0 }, ids[0]); // same stable ID, one document
+  await sample(id, "atlas", now - 1, { sog_mps: 99 });
+  let cursor,
+    found = [];
+  do {
+    const page = await api(
+      coach,
+      "GET",
+      `/sessions/${id}/samples?${rawRange("atlas", now, now, "&limit=1")}${cursor ? "&cursor=" + cursor : ""}`,
+    );
+    page.items.forEach((item) => validate("AtlasSample", item));
+    found.push(...page.items.map((item) => item.sample_id));
+    cursor = page.next_cursor;
+  } while (cursor);
+  assert.deepEqual(found, ids.sort());
+  const page = await api(
+    coach,
+    "GET",
+    `/sessions/${id}/samples?${rawRange("atlas", now, now, "&limit=1")}`,
+  );
+  await api(
+    coach,
+    "GET",
+    `/sessions/${id}/samples?${rawRange("heart_rate", now, now, "&cursor=" + page.next_cursor)}`,
+    undefined,
+    422,
+  );
+  for (const q of [
+    "stream=atlas&from=2026-12-12&to=2026-12-12",
+    "stream=unknown&from=x&to=x",
+    rawRange("atlas", now, now, "&limit=2001"),
+    rawRange("atlas", now + 1, now),
+  ])
+    await api(coach, "GET", `/sessions/${id}/samples?${q}`, undefined, 422);
+  const precise = await sample(id, "atlas", now, { sog_mps: 7 });
+  const seconds = Math.floor(now / 1000);
+  await db
+    .doc(`sessions/${id}/atlas_samples/${precise}`)
+    .update({ received_at: new Timestamp(seconds, 1000) });
+  const instant = new Date(seconds * 1000)
+    .toISOString()
+    .replace(".000Z", ".000001Z");
+  const exact = await api(
+    coach,
+    "GET",
+    `/sessions/${id}/samples?stream=atlas&from=${instant}&to=${instant}`,
+  );
+  assert.equal(exact.items.length, 1);
+  assert.equal(exact.items[0].received_at, instant);
+  const exactChart = await api(
+    coach,
+    "GET",
+    `/sessions/${id}/series?metric=speed&from=${instant}&to=${instant}`,
+  );
+  assert.equal(exactChart.buckets.length, 1);
+  assert.equal(exactChart.buckets[0].min.value, 7);
+});
+
+test("series preserve extrema and missing/gap markers, recover late samples and remain bounded", async () => {
+  const { coach, id } = await telemetryFixture();
+  const start = Date.now() - 60000;
+  await sample(id, "atlas", start, { sog_mps: 0 });
+  await sample(id, "atlas", start + 100, { sog_mps: 100 });
+  await sample(id, "atlas", start + 200, { sog_mps: null });
+  await sample(id, "atlas", start + 300, { sog_mps: 2 });
+  await sample(id, "atlas", start + 50000, { sog_mps: 3 });
+  const path = `/sessions/${id}/series?metric=speed&from=${new Date(start).toISOString()}&to=${new Date(start + 60000).toISOString()}&max_points=24`;
+  let series = await api(coach, "GET", path);
+  assert.equal(series.aggregation, "min_max_first_last");
+  assert.equal(series.unit, "mps");
+  assert.equal(series.buckets.length, 6);
+  assert.equal(series.buckets[0].min.value, 0);
+  assert.equal(series.buckets[0].max.value, 100);
+  assert.equal(series.buckets[0].has_gap, true);
+  assert.ok(series.buckets.some((b) => b.count === 0));
+  await sample(id, "atlas", start + 1000, { sog_mps: 120 }); // uploaded late in event time
+  series = await api(coach, "GET", path);
+  assert.equal(series.buckets[0].max.value, 120);
+  assert.equal(series.scanned_samples, 6);
+  await api(
+    coach,
+    "GET",
+    path.replace("metric=speed", "metric=not-a-metric"),
+    undefined,
+    422,
+  );
+  await api(
+    coach,
+    "GET",
+    path.replace("max_points=24", "max_points=1201"),
+    undefined,
+    422,
+  );
+  const single = await api(
+    coach,
+    "GET",
+    `/sessions/${id}/series?metric=speed&from=${new Date(start).toISOString()}&to=${new Date(start).toISOString()}`,
+  );
+  assert.equal(single.buckets.length, 1);
+  assert.equal(single.buckets[0].min.value, 0);
+});
+
+test("telemetry authorization rejects private multi-session requests atomically and all surfer live access", async () => {
+  const { coach, owner, id } = await telemetryFixture();
+  const outsider = await account(),
+    privateId = await seedSession(outsider);
+  await sample(id, "atlas", Date.now(), { sog_mps: 10 });
+  for (const user of [owner, outsider]) {
+    await api(user, "GET", `/live/snapshot?session_ids=${id}`, undefined, 403);
+    await api(user, "GET", `/live/events?session_ids=${id}`, undefined, 403);
+    await api(user, "GET", `/sessions/${id}/latest`, undefined, 403);
+  }
+  await api(
+    coach,
+    "GET",
+    `/live/snapshot?session_ids=${id},${privateId}`,
+    undefined,
+    404,
+  );
+  await api(
+    coach,
+    "GET",
+    `/live/events?session_ids=${id},${privateId}`,
+    undefined,
+    404,
+  );
+  await api(
+    coach,
+    "GET",
+    `/live/snapshot?session_ids=${id},${id}`,
+    undefined,
+    422,
+  );
+  const second = await seedSession(owner);
+  const four = [id];
+  for (let i = 0; i < 3; i++) {
+    const surfer = await account();
+    await approve(
+      coach,
+      surfer,
+      (await api(coach, "GET", "/groups")).items[0].group.group_id,
+    );
+    four.push(await seedSession(surfer));
+  }
+  const all = await api(
+    coach,
+    "GET",
+    `/live/snapshot?session_ids=${four.join(",")}`,
+  );
+  assert.equal(all.items.length, 4);
+  for (const item of all.items) validate("LatestSnapshot", item.latest);
+  await api(
+    coach,
+    "GET",
+    `/live/snapshot?session_ids=${[...four, second].join(",")}`,
+    undefined,
+    422,
+  );
+  await api(
+    coach,
+    "GET",
+    `/live/snapshot?session_ids=${id},${second}`,
+    undefined,
+    422,
+  );
+  const range = rawRange("atlas", Date.now() - 60000, Date.now());
+  await api(owner, "GET", `/sessions/${id}/samples?${range}`, undefined, 404);
+  await db.doc(`sessions/${id}`).update({ ended_at: Timestamp.now() });
+  assert.equal(
+    (await api(owner, "GET", `/sessions/${id}/samples?${range}`)).items.length,
+    1,
+  );
+  await api(coach, "GET", `/sessions/${id}/latest`, undefined, 409);
+  const snapshot = await api(coach, "GET", `/live/snapshot?session_ids=${id}`);
+  assert.equal(snapshot.items[0].latest, null);
+  await api(
+    outsider,
+    "GET",
+    `/sessions/${id}/samples?${range}`,
+    undefined,
+    404,
+  );
+});
+
+test("live SSE reauthorizes deliveries and reconnect snapshots backfill missed/late data", async () => {
+  const { coach, owner, created, id } = await telemetryFixture();
+  const response = await fetch(
+    `http://127.0.0.1:5150/api/v1/live/events?session_ids=${id}`,
+    {
+      headers: {
+        Authorization: `Bearer ${coach.token}`,
+        "Last-Event-ID": "missed-notification",
+      },
+    },
+  );
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  const message = await event(reader, "sync_required");
+  assert.ok(!message.includes("sog_mps"));
+  await reader.cancel();
+  const now = Date.now();
+  const newer = await sample(id, "atlas", now, { sog_mps: 4 });
+  await sample(id, "atlas", now - 10000, { sog_mps: 20 });
+  const snapshot = await api(coach, "GET", `/live/snapshot?session_ids=${id}`);
+  assert.equal(snapshot.items[0].latest.metrics.speed.sample_id, newer);
+  const raw = await api(
+    coach,
+    "GET",
+    `/sessions/${id}/samples?${rawRange("atlas", now - 15000, now)}`,
+  );
+  assert.equal(raw.items.length, 2);
+  const reconnect = await fetch(`${base}/live/events?session_ids=${id}`, {
+    headers: { Authorization: `Bearer ${coach.token}` },
+  });
+  const live = reconnect.body.getReader();
+  await event(live, "sync_required");
+  await db.doc(`sessions/${id}`).update({ ended_at: Timestamp.now() });
+  await event(live, "session_ended");
+  const membership = await db
+    .doc(`relations/${created.group_id}_${owner.user.user_id}`)
+    .get();
+  await api(
+    coach,
+    "PATCH",
+    `/groups/${created.group_id}/members/${owner.user.user_id}`,
+    { action: "remove", expected_revision: membership.get("revision") },
+  );
+  const revoked = await event(live, "access_revoked");
+  assert.ok(!revoked.includes("sample_id"));
+  await live.cancel();
+  await api(coach, "GET", `/live/snapshot?session_ids=${id}`, undefined, 404);
+  await eventually(
+    async () =>
+      (
+        await db
+          .doc(`membership_cleanup/${created.group_id}_${owner.user.user_id}`)
+          .get()
+      ).get("status") === "done",
+  );
+});

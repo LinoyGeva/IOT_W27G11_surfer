@@ -1,6 +1,6 @@
 # Cloud service
 
-The backend implements accounts, groups, Settings and session browsing using **Firebase Authentication**, **Cloud
+The backend implements accounts, groups, Settings, session browsing and live telemetry using **Firebase Authentication**, **Cloud
 Firestore**, **Firebase Hosting**, and a **TypeScript/Node.js 22 backend on Cloud
 Functions Gen 2**. Application data passes through authenticated REST operations;
 direct client Firestore access is denied by [rules](firestore.rules), including
@@ -102,12 +102,18 @@ client can recover an interrupted registration.
 | `GET /surfers`, `GET /sessions` | Authorized, group-aware surfer/session lists |
 | `GET /sessions/{id}` | Authorized session metadata, owner, matching groups and capability hints |
 | `PATCH /sessions/{id}` | Owner-only optional session name; null restores the default title |
+| `GET /sessions/{id}/latest` | Authorized coach/admin snapshot for one open session |
+| `GET /sessions/{id}/samples` | Authorized raw stream pages with inclusive UTC bounds |
+| `GET /sessions/{id}/series` | Bounded metric envelopes with extrema and gap markers |
+| `GET /live/snapshot` | All-or-nothing authorization for up to four surfers |
+| `GET /live/events` | Header-authenticated, permission-checked live invalidations |
 | `GET /settings`, `PATCH /settings` | Own preferences; revision-checked display changes |
 | `GET /sharing-defaults`, `PUT /sharing-defaults` | Surfer-only approved-group defaults; same settings revision |
 | `GET /layouts`, `GET /layouts/{context}` | Own permitted layout contexts and documents |
 | `POST /layouts/{context}/reset` | Revision-checked reset to defaults; revision is never reused |
 
-Lists return `items` and `next_cursor`; default page size is 50, maximum 100.
+Browser lists return `items` and `next_cursor`; default page size is 50, maximum
+100. Raw telemetry has its own page limits, described below.
 Own group lists include approved memberships and pending requests only.
 The client follows every page. Inputs are validated against the canonical
 [shared schema](../contracts/dashboard.schema.json), copied into the deployable
@@ -124,8 +130,7 @@ rechecks the account and application identity. Streams rotate after 45 seconds;
 the client reconnects with backoff and refreshes state. This fits the
 [Hosting 60-second request limit](https://firebase.google.com/docs/hosting/functions).
 Event IDs are invalidation identifiers, not a durable telemetry history cursor.
-Telemetry SSE and overlap backfill belong to Phase 4; log catch-up belongs to
-Phase 8. The manual Refresh action also works when live transport is unavailable.
+Telemetry recovery is described below; log catch-up belongs to Phase 8. The manual Refresh action also works when live transport is unavailable.
 
 ## Authorization and consistency
 
@@ -178,7 +183,7 @@ filters. Membership SSE invalidations trigger fresh lists and direct checks of
 selected/detail sessions, including selections outside the current filter.
 Another valid group grant preserves the selection; revoked access clears it.
 Session details and copied URLs use the same authorized metadata endpoint.
-Telemetry viewing and playback are the next implementation phases.
+Live viewing is implemented below; historical playback remains Phase 6.
 
 ### Synthetic review data
 
@@ -189,7 +194,7 @@ GCLOUD_PROJECT=demo-aerovision FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIREST
 ```
 
 The script refuses any other project/hosts. It creates two synthetic groups,
-three surfers, a coach, open/ended session metadata and explicit peer grants.
+four surfers, a coach, open/ended session metadata and explicit peer grants.
 It creates no measurements. Re-running preserves existing records, names and
 sharing edits; these fixtures are local and disappear when the emulators stop.
 
@@ -201,10 +206,84 @@ Review at **http://127.0.0.1:5050/?screen=history**:
 | `noa@example.test` | Own/private history and owner-only naming |
 | `amir@example.test` | Own history and explicitly shared North sessions |
 | `dana@example.test` | Own history and South-group isolation |
+| `eli@example.test` | Fourth surfer for multi-surfer Live review |
 
 All use the **local-only** password `Synthetic-review-123!`. These are disposable
 synthetic accounts, not production credentials. Live session selection is also
 available to the coach; no real sensor feed is connected.
+
+## Live telemetry
+
+`GET /live/snapshot?session_ids=UUID,UUID` authorizes the entire selection before
+reading measurements. It accepts 1–4 unique sessions with one surfer per session;
+coach/admin membership rules apply. Surfers cannot use live snapshots or events.
+Each item contains session metadata and independent latest-stream values; an
+ended session has `latest: null`, allowing other selected surfers to continue.
+The single-session `latest` endpoint instead returns `409 SESSION_ENDED`.
+
+Every stream uses the latest `(received_at, sample_id)` record, never a search for
+a previous non-null field. A new null is missing; zero stays numeric. Invalid
+numbers become unavailable and future-dated observations show a timing issue.
+Freshness is independent of recording state, upload health and app connectivity.
+Server-supplied per-stream defaults are fresh through 5 seconds, delayed through
+15 seconds, stale thereafter, with a 5-second future tolerance. These still need
+calibration against the confirmed controller sampling rates.
+
+Raw samples require `stream=atlas|heart_rate|motion`, `from`, `to` and optionally
+`limit`/`cursor`. Bounds are inclusive, range length is at most 24 hours, default
+page size is 500 and maximum 2000. Cursors bind session, stream and exact bounds;
+they resume after the full native timestamp and sample UUID. Stored timestamp
+precision is retained in JSON. Coaches/admins can read authorized open/ended data;
+surfers can read only authorized ended data. Every page checks permission again.
+
+Series require `metric`, `from`, `to` and optionally `max_points` (24–1200,
+default 1200). At most 300 buckets retain first/last and min/max sample references,
+explicit null markers, and source-gap markers. Values remain in storage units.
+Empty buckets break chart lines; buckets containing gaps show extrema without
+connecting through missing data. The client converts speed and labels heel/trim
+charts as raw degrees; metric cards wrap angles for display. No interpolation,
+analytical summaries, map or pose reconstruction is included. Series scan in
+1000-record pages with a 20,000-record cap per request. A denser range returns
+`422 RANGE_TOO_DENSE`; the affected chart offers retry/a shorter window while
+latest metrics and other charts remain available. Actual controller workloads
+and production latency/cost remain unmeasured.
+
+Live SSE rechecks the Auth account and **every selected session** before its
+initial and two-second invalidations, including while the client is frozen.
+It emits `sync_required`, `session_ended` or `access_revoked`, with no cached
+measurement payload. Streams rotate after 45 seconds. The shared header-auth
+client reconnects with bounded backoff, detects silent streams, cancels on close
+and never places tokens in URLs. Group events use the same client transport.
+
+Initial load, reconnect and subsequent invalidations replace the complete visible
+chart window after a fresh snapshot; five-second polling also recovers state if
+SSE is unavailable. Re-reading the bounded window captures late uploads without
+letting them replace a newer latest record. Charts do not append duplicate fetches.
+A partial/private multi-session request fails without a partial measurement result.
+Revocation clears both current and frozen caches, then retains only sessions that
+still pass direct authorization checks. Leaving the screen closes its subscription,
+cancels timers and generation-tags outstanding requests.
+
+### Synthetic telemetry review
+
+After `seed:demo`, from `cloud/`, with the same local emulator environment:
+
+```sh
+GCLOUD_PROJECT=demo-aerovision FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8280 npm run seed:live -- --seconds 900
+```
+
+This explicit producer refuses other projects/hosts and non-synthetic/ended
+fixtures. It seeds five minutes of synthetic readings, then produces one batch
+per second for the requested duration (0–3600 seconds). Omit `--seconds` to seed
+only. It uses stable sample UUIDs, includes zero/missing board readings and
+independent missing motion vectors, and leaves Amir's heart-rate stream absent.
+It is a local fixture producer, not the Pi ingestion implementation or a website
+simulator. Stopping it leaves recordings open while stream ages become stale.
+
+Open **http://127.0.0.1:5050/?screen=live**, sign in as the synthetic coach, select
+up to four surfers and choose **Open view**. Review Compare/Split, focus, units,
+Freeze/Back to live, the saved chart window and independent stream status. Nothing
+in this workflow connects real uploads or deploys to the Firebase project.
 
 ## Settings persistence
 
@@ -300,7 +379,7 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 31 emulator tests cover registration restrictions, authentication, verified
+The 36 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
@@ -309,7 +388,11 @@ independent clients for all roles, concurrent-save conflicts, input/role validat
 sharing-default concurrency, private layout resets and disconnected uploads.
 Session checks cover common-group deduplication, shared-history grants/revocation,
 owner-only naming, own-history retention, inclusive date bounds, upload health,
-more than thirty owners and sub-millisecond pagination. Admin
+more than thirty owners and sub-millisecond pagination. Telemetry checks verify
+independent latest values, null/zero/invalid/future readings, exact raw time bounds,
+retry-ID deduplication, min/max/null envelopes, late uploads, four-surfer limits,
+all-or-nothing authorization, ended sessions, and SSE reconnect/revocation through
+Hosting. These are synthetic read-path checks, not controller-ingestion evidence. Admin
 tests sign in again after provisioning to respect refresh-token revocation. Flutter checks and
 their coverage are documented in the [client guide](../flutter_app/README.md).
 
