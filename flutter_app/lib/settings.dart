@@ -1,3 +1,5 @@
+import 'layout_preview.dart';
+
 import 'dart:async';
 
 import 'package:collection/collection.dart';
@@ -378,6 +380,22 @@ class SettingsPageState extends State<SettingsPage> {
     });
     widget.profileSaved(result);
   });
+  Future<void> editLayout(Json layout) async {
+    if (!await confirmLeave() || !mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => LayoutPreviewPage(
+          api: widget.store.api,
+          preferences: widget.store,
+          screenContext: layout['context'] as String,
+          editing: true,
+        ),
+      ),
+    );
+    if (mounted) await loadExtras(preserveDraft: true);
+  }
+
   Future<void> resetLayout(Json layout) async {
     if (!await confirm(
       context,
@@ -705,17 +723,25 @@ class SettingsPageState extends State<SettingsPage> {
                             ? 'Default layout'
                             : 'Saved layout',
                       ),
-                      trailing: layout['revision'] == 0
-                          ? null
-                          : TextButton(
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: busy ? null : () => editLayout(layout),
+                            child: const Text('Edit'),
+                          ),
+                          if (layout['revision'] != 0)
+                            TextButton(
                               onPressed: busy
                                   ? null
                                   : () => resetLayout(layout),
                               child: const Text('Reset'),
                             ),
+                        ],
+                      ),
                     ),
                   const Text(
-                    'Edit layouts from the relevant telemetry or log screen when that view is available.',
+                    'Layouts are private to your account. Edit here or from the relevant screen.',
                   ),
                 ]),
               ],

@@ -4,6 +4,7 @@ import { actor, audit } from "./accounts";
 import { db } from "./firebase";
 import { Identity, Role, requireCondition } from "./models";
 import { relationRef } from "./groups";
+import { defaultLayout, layoutOptions, validateLayout } from "./layouts";
 
 const registry = require("./contracts/metrics.json");
 const preferences = require("./contracts/preferences.json");
@@ -267,44 +268,74 @@ export async function getLayout(identity: Identity, context: string) {
   return db.runTransaction(async (tx) => {
     const current = await actor(identity, tx);
     requireContext(context, current.user.user_type);
-    const doc = await tx.get(
+    const [doc, config] = await tx.getAll(
       db.doc(`users/${current.user.user_id}/layouts/${context}`),
+      db.doc(`user_settings/${current.user.user_id}`),
     );
-    return doc.exists
-      ? doc.data()
-      : {
-          screen_context: context,
-          document: clone(preferences.default_layout),
-          revision: 0,
-          updated_at: null,
-        };
+    const defaults = defaultLayout(
+      context,
+      config.get("data_preferences") ?? {},
+    );
+    return {
+      ...(doc.exists
+        ? doc.data()
+        : {
+            screen_context: context,
+            document: defaults,
+            revision: 0,
+            updated_at: null,
+          }),
+      defaults,
+      catalog: layoutOptions(context),
+    };
   });
 }
-export async function resetLayout(
+export async function saveLayout(
   identity: Identity,
   context: string,
-  expected: number,
+  input: Json,
+  reset = false,
 ) {
   return db.runTransaction(async (tx) => {
     const current = await actor(identity, tx);
     requireContext(context, current.user.user_type);
     const ref = db.doc(`users/${current.user.user_id}/layouts/${context}`);
-    const existing = await tx.get(ref);
+    const [existing, config] = await tx.getAll(
+      ref,
+      db.doc(`user_settings/${current.user.user_id}`),
+    );
+    const document = reset
+      ? defaultLayout(context, config.get("data_preferences") ?? {})
+      : input.document;
+    validateLayout(context, document);
     requireCondition(
-      (existing.get("revision") ?? 0) === expected,
+      (existing.get("revision") ?? 0) === input.expected_revision,
       409,
       "LAYOUT_CONFLICT",
-      "This layout changed. Reload it before resetting.",
+      "This layout changed elsewhere. Your draft has been preserved.",
     );
     const next = {
       layout_id: existing.get("layout_id") ?? randomUUID(),
       user_id: current.user.user_id,
       screen_context: context,
-      document: clone(preferences.default_layout),
-      revision: expected + 1,
+      document,
+      revision: input.expected_revision + 1,
       updated_at: Timestamp.now(),
     };
     tx.set(ref, next);
-    return next;
+    audit(tx, current.user.user_id, reset ? "LAYOUT_RESET" : "LAYOUT_SAVED", {
+      screen_context: context,
+      revision: next.revision,
+    });
+    return {
+      ...next,
+      defaults: defaultLayout(context, config.get("data_preferences") ?? {}),
+      catalog: layoutOptions(context),
+    };
   });
 }
+export const resetLayout = (
+  identity: Identity,
+  context: string,
+  expected: number,
+) => saveLayout(identity, context, { expected_revision: expected }, true);

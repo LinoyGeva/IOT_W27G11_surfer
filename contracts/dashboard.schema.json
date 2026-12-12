@@ -413,6 +413,202 @@
         "expected_settings_revision": {"type": "integer", "minimum": 0}
       }
     },
+    "LayoutWidget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "metric_card"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "metric", "source", "precision", "unit"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "metric": {"type": "string", "minLength": 1, "maxLength": 40},
+                "source": {"enum": ["focus", "slot_1", "slot_2", "slot_3", "slot_4"]},
+                "precision": {"type": "integer", "minimum": 0, "maximum": 3},
+                "unit": {"type": ["string", "null"], "maxLength": 20}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "time_chart"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "metric", "source", "window_minutes", "legend", "unit"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "metric": {"type": "string", "minLength": 1, "maxLength": 40},
+                "source": {"enum": ["selection", "focus", "slot_1", "slot_2", "slot_3", "slot_4"]},
+                "window_minutes": {"enum": [1, 5, 15]},
+                "legend": {"type": "boolean"},
+                "unit": {"type": ["string", "null"], "maxLength": 20}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "values_table"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "metrics", "source"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "metrics": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 15,
+                  "uniqueItems": true,
+                  "items": {"type": "string", "minLength": 1, "maxLength": 40}
+                },
+                "source": {"enum": ["selection", "focus", "slot_1", "slot_2", "slot_3", "slot_4"]}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "data_status"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "source"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}, "source": {"enum": ["focus", "slot_1", "slot_2", "slot_3", "slot_4"]}}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "motion_values"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "source"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}, "source": {"enum": ["focus", "slot_1", "slot_2", "slot_3", "slot_4"]}}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "map_placeholder"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "log_table"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "visible_columns", "level_filters", "sort_field", "sort_direction", "wrap_messages"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "visible_columns": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "maxLength": 40}},
+                "level_filters": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "uniqueItems": true,
+                  "items": {"enum": ["DEBUG", "INFO", "WARN", "ERROR", "UNKNOWN"]}
+                },
+                "sort_field": {"type": "string", "maxLength": 40},
+                "sort_direction": {"enum": ["asc", "desc"]},
+                "wrap_messages": {"type": "boolean"}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "log_details"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}}
+            }
+          }
+        }
+      ]
+    },
+    "LayoutCell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["widget_id", "x", "y", "w", "h"],
+      "properties": {
+        "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+        "x": {"type": "integer", "minimum": 0, "maximum": 11},
+        "y": {"type": "integer", "minimum": 0, "maximum": 199},
+        "w": {"type": "integer", "minimum": 1, "maximum": 12},
+        "h": {"type": "integer", "minimum": 1, "maximum": 20}
+      }
+    },
+    "LayoutDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "widgets", "arrangements"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "widgets": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutWidget"}},
+        "arrangements": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "wide": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutCell"}},
+            "medium": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutCell"}},
+            "narrow": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutCell"}}
+          }
+        }
+      }
+    },
+    "LayoutWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected_revision", "document"],
+      "properties": {"expected_revision": {"type": "integer", "minimum": 0}, "document": {"$ref": "#/$defs/LayoutDocument"}}
+    },
     "LayoutReset": {
       "type": "object", "additionalProperties": false, "required": ["expected_revision"],
       "properties": {"expected_revision": {"type": "integer", "minimum": 0}}

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore, Timestamp } = require("firebase-admin/firestore");
+const { provisionAdmin } = require("../lib/provision-admin");
 
 assert.equal(process.env.GCLOUD_PROJECT, "demo-aerovision");
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9099");
@@ -28,6 +29,7 @@ async function seed() {
     [3, "surfer", "Synthetic Amir", "amir"],
     [4, "surfer", "Synthetic Dana", "dana"],
     [5, "surfer", "Synthetic Eli", "eli"],
+    [6, "coach", "Synthetic Admin", "admin"],
   ];
   for (const [n, role, name, slug] of profiles) {
     const uid = `synthetic-review-${slug}`;
@@ -50,26 +52,38 @@ async function seed() {
       user_type: role,
     });
   }
+  if ((await db.doc(`users/${id(6)}`).get()).get("user_type") !== "admin") {
+    await provisionAdmin(
+      "demo-aerovision",
+      "synthetic-review-admin",
+      "Synthetic Admin",
+    );
+  }
   for (const [g, name, members] of [
-    [11, "Synthetic — North training", [1, 2, 3, 5]],
-    [12, "Synthetic — South training", [1, 2, 4]],
+    [11, "Synthetic — North training", [1, 2, 3, 5, 6]],
+    [12, "Synthetic — South training", [1, 2, 4, 6]],
   ]) {
     await create(`groups/${id(g)}`, {
       group_id: id(g),
       group_name: name,
       head_coach_user_id: id(1),
     });
-    for (const n of members)
+    for (const n of members) {
       await create(`relations/${id(g)}_${id(n)}`, {
         user_id: id(n),
         group_id: id(g),
-        user_type: n === 1 ? "coach" : "surfer",
+        user_type: n === 1 || n === 6 ? "coach" : "surfer",
         membership_status: "approved",
         requested_at: time(-86400000),
         reviewed_at: time(-86400000),
         reviewed_by: id(1),
         revision: 1,
       });
+      if (n === 6)
+        await db
+          .doc(`relations/${id(g)}_${id(n)}`)
+          .set({ user_type: "coach" }, { merge: true });
+    }
   }
   const fixtures = [
     [21, 2, "Synthetic — Noa morning training", -86400000, -82800000, [11]],
@@ -101,7 +115,7 @@ async function seed() {
   }
   console.log("Synthetic review fixtures ready at http://127.0.0.1:5050");
   console.log(
-    "Accounts: coach@example.test, noa@example.test, amir@example.test, dana@example.test, eli@example.test",
+    "Accounts: coach@example.test, noa@example.test, amir@example.test, dana@example.test, eli@example.test, admin@example.test",
   );
   console.log(`Local-only password: ${password}`);
   console.log(

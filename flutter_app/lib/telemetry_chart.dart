@@ -15,11 +15,13 @@ class TelemetryChart extends StatelessWidget {
     required this.speedUnit,
     required this.unit,
     required this.names,
+    this.legend = true,
   });
   final Map<String, Json> series;
   final Map<String, Color> colors;
   final Map<String, String> names;
   final String metric, speedUnit, unit;
+  final bool legend;
   @override
   Widget build(BuildContext context) {
     final count = series.values.fold<int>(
@@ -54,21 +56,22 @@ class TelemetryChart extends StatelessWidget {
               ),
             ),
           ),
-        Wrap(
-          spacing: 16,
-          runSpacing: 4,
-          children: [
-            for (final id in series.keys)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.circle, size: 10, color: colors[id]),
-                  const SizedBox(width: 6),
-                  Flexible(child: Text(names[id] ?? id)),
-                ],
-              ),
-          ],
-        ),
+        if (legend)
+          Wrap(
+            spacing: 16,
+            runSpacing: 4,
+            children: [
+              for (final id in series.keys)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.circle, size: 10, color: colors[id]),
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(names[id] ?? id)),
+                  ],
+                ),
+            ],
+          ),
       ],
     );
   }

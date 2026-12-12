@@ -110,6 +110,13 @@ export function createApp() {
     settings.getLayout(identity, req.params.context),
   );
   route(
+    "put",
+    "/layouts/:context",
+    async (req, identity) =>
+      settings.saveLayout(identity, req.params.context, req.body),
+    "LayoutWrite",
+  );
+  route(
     "post",
     "/layouts/:context/reset",
     async (req, identity) =>

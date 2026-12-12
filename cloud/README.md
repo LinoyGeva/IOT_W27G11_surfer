@@ -1,6 +1,6 @@
 # Cloud service
 
-The backend implements accounts, groups, Settings, session browsing and live telemetry using **Firebase Authentication**, **Cloud
+The backend implements accounts, groups, Settings, session browsing, live telemetry and private layouts using **Firebase Authentication**, **Cloud
 Firestore**, **Firebase Hosting**, and a **TypeScript/Node.js 22 backend on Cloud
 Functions Gen 2**. Application data passes through authenticated REST operations;
 direct client Firestore access is denied by [rules](firestore.rules), including
@@ -109,7 +109,8 @@ client can recover an interrupted registration.
 | `GET /live/events` | Header-authenticated, permission-checked live invalidations |
 | `GET /settings`, `PATCH /settings` | Own preferences; revision-checked display changes |
 | `GET /sharing-defaults`, `PUT /sharing-defaults` | Surfer-only approved-group defaults; same settings revision |
-| `GET /layouts`, `GET /layouts/{context}` | Own permitted layout contexts and documents |
+| `GET /layouts`, `GET /layouts/{context}` | Own permitted contexts, saved documents, defaults and widget catalog |
+| `PUT /layouts/{context}` | Whole-document, revision-checked private layout save |
 | `POST /layouts/{context}/reset` | Revision-checked reset to defaults; revision is never reused |
 
 Browser lists return `items` and `next_cursor`; default page size is 50, maximum
@@ -194,7 +195,8 @@ GCLOUD_PROJECT=demo-aerovision FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIREST
 ```
 
 The script refuses any other project/hosts. It creates two synthetic groups,
-four surfers, a coach, open/ended session metadata and explicit peer grants.
+four surfers, a coach, a trusted-script-provisioned administrator, open/ended
+session metadata and explicit peer grants.
 It creates no measurements. Re-running preserves existing records, names and
 sharing edits; these fixtures are local and disappear when the emulators stop.
 
@@ -207,6 +209,7 @@ Review at **http://127.0.0.1:5050/?screen=history**:
 | `amir@example.test` | Own history and explicitly shared North sessions |
 | `dana@example.test` | Own history and South-group isolation |
 | `eli@example.test` | Fourth surfer for multi-surfer Live review |
+| `admin@example.test` | Admin log layouts and the same group-scoped live surfers |
 
 All use the **local-only** password `Synthetic-review-123!`. These are disposable
 synthetic accounts, not production credentials. Live session selection is also
@@ -302,11 +305,49 @@ concurrent writers cannot restore removed access. Existing sessions are untouche
 by these preference writes. New-session initialization, per-session sharing and
 bulk apply are not connected yet.
 
-Layout contexts are role-scoped on every read/reset. Missing layouts return
-revision 0 and empty defaults; resetting writes the next revision, retaining a
-stable layout UUID. Editing/saving custom widgets is Phase 5. The current query
-patterns reuse the existing indexes; global deny-all Firestore rules also cover
-settings, layouts and default-sharing subcollections.
+## Layout editor
+
+The shared [layout catalog](../contracts/layouts.json) owns widget types, minimum
+sizes, default templates and grid limits. Layout documents use `schema_version=1`,
+`widgets` (stable `widget_id`, `type`, typed `settings`) and `arrangements` keyed
+by wide/medium/narrow. Grid cells contain `widget_id`, `x`, `y`, `w`, `h`. At most
+20 widgets and 12,000 UTF-8 bytes are accepted; each grid has at most 200 rows and
+widgets may be at most 20 rows high. Columns are 12 at widths ≥1200 px, 8 at
+768–1199 px, and 4 below 768 px. The client uses 64 px rows with 12 px gaps.
+Missing arrangements derive deterministically from wide visual order; saving a
+change to one breakpoint preserves the others.
+
+Every read, save and reset checks the account's role and derives ownership from
+its mapped application UUID. Telemetry and admin-log widget catalogs are scoped
+to their contexts. Metric keys, supported unit overrides, precision, source slots,
+settings fields, bounds, complete placement lists and non-overlap are validated
+before commit. Arbitrary endpoints/executable settings and session UUID bindings
+are rejected. Source bindings are `focus`, `selection` (chart/table only) or
+`slot_1` through `slot_4`. No layout operation grants permission to measurements.
+
+Missing layouts return revision 0 and user-preference-based defaults without a
+write. Explicit saved empty layouts stay empty. `PUT` compares `expected_revision`
+transactionally and advances it on success; reset retains the layout UUID and
+also advances the revision. Saved widget settings are not replaced by later
+preference changes. New widgets copy defaults at creation; a null unit override
+continues to use the user's default speed unit. Account switching and reopening
+read the account's own saved layout. Firestore rules and existing indexes already
+cover these document paths; no new index or direct client access is introduced.
+
+The client edits an isolated draft, snaps drag placement and pushes collisions
+downward, offers keyboard/touch Move up/down and Resize controls, supports
+Configure/Duplicate/Remove and five-second Undo, and confirms Reset/unsaved exits.
+Invalid placement preserves the last valid grid. Save failures preserve the draft;
+a 409 offers explicit Reload saved layout or Review and retry against the reviewed
+revision. Cancel restores the saved document. Layout writes create server audit
+records. Settings can open any permitted layout for editing, including History
+and admin log previews before those data features are implemented.
+
+Live charts use each widget's metric/window/source settings, deduplicating equal
+requests within a refresh. Source slots retain their original view assignments;
+unavailable slots show “Select a surfer” and never redirect to another surfer.
+Widget unit overrides are labeled. The Map block remains empty and loads no tiles.
+Historical playback remains Phase 6 and log queries remain Phase 8.
 
 ## Trusted admin provisioning
 
@@ -379,7 +420,7 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 36 emulator tests cover registration restrictions, authentication, verified
+The 41 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
@@ -392,7 +433,10 @@ more than thirty owners and sub-millisecond pagination. Telemetry checks verify
 independent latest values, null/zero/invalid/future readings, exact raw time bounds,
 retry-ID deduplication, min/max/null envelopes, late uploads, four-surfer limits,
 all-or-nothing authorization, ended sessions, and SSE reconnect/revocation through
-Hosting. These are synthetic read-path checks, not controller-ingestion evidence. Admin
+Hosting. Layout checks add all-role persistence/re-login, account isolation,
+context restrictions, invalid sources/units/geometry, conflicting saves, empty
+layouts, default-vs-explicit preferences and persistence of every telemetry widget,
+including the empty Map. These are synthetic checks, not controller-ingestion evidence. Admin
 tests sign in again after provisioning to respect refresh-token revocation. Flutter checks and
 their coverage are documented in the [client guide](../flutter_app/README.md).
 

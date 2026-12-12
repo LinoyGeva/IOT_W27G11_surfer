@@ -8,6 +8,9 @@ import 'groups.dart';
 import 'preferences.dart';
 import 'settings.dart';
 import 'sessions.dart';
+import 'layout_guard.dart';
+import 'layout_surface.dart';
+import 'layout_preview.dart';
 
 enum Destination {
   live,
@@ -54,6 +57,7 @@ class DashboardShell extends StatefulWidget {
 
 class _DashboardShellState extends State<DashboardShell> {
   final scaffold = GlobalKey<ScaffoldState>();
+  final layoutGuard = LayoutGuard();
   final settingsKey = GlobalKey<SettingsPageState>();
   final trigger = FocusNode(debugLabel: 'Navigation menu');
   final drawerScope = FocusScopeNode(
@@ -111,6 +115,7 @@ class _DashboardShellState extends State<DashboardShell> {
   Future<void> navigate(Destination? destination) async {
     scaffold.currentState?.closeDrawer();
     if (destination != null && !allowed.contains(destination)) return;
+    if (destination != selected && !await layoutGuard.confirmLeave()) return;
     if (selected == Destination.settings &&
         destination != selected &&
         !await settingsKey.currentState!.confirmLeave()) {
@@ -136,87 +141,91 @@ class _DashboardShellState extends State<DashboardShell> {
   }
 
   @override
-  Widget build(BuildContext context) => Shortcuts(
-    shortcuts: {
-      const SingleActivator(LogicalKeyboardKey.escape): const CloseMenuIntent(),
-    },
-    child: Actions(
-      actions: {
-        CloseMenuIntent: CallbackAction<CloseMenuIntent>(
-          onInvoke: (_) {
-            if (scaffold.currentState?.isDrawerOpen == true) {
-              scaffold.currentState!.closeDrawer();
-            }
-            return null;
-          },
-        ),
+  Widget build(BuildContext context) => LayoutGuardScope(
+    guard: layoutGuard,
+    child: Shortcuts(
+      shortcuts: {
+        const SingleActivator(LogicalKeyboardKey.escape):
+            const CloseMenuIntent(),
       },
-      child: Scaffold(
-        key: scaffold,
-        appBar: AppBar(
-          title: Text('AeroVision · ${titles[selected]}'),
-          leading: IconButton(
-            focusNode: trigger,
-            tooltip: 'Open navigation',
-            icon: const Icon(Icons.menu),
-            onPressed: () {
-              if (scaffold.currentState!.isDrawerOpen) {
+      child: Actions(
+        actions: {
+          CloseMenuIntent: CallbackAction<CloseMenuIntent>(
+            onInvoke: (_) {
+              if (scaffold.currentState?.isDrawerOpen == true) {
                 scaffold.currentState!.closeDrawer();
-              } else {
-                scaffold.currentState!.openDrawer();
               }
+              return null;
             },
           ),
-        ),
-        onDrawerChanged: (open) {
-          if (!open) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) trigger.requestFocus();
-            });
-          }
         },
-        drawer: Drawer(
-          child: FocusScope(
-            node: drawerScope,
-            child: SafeArea(
-              child: ListView(
-                children: [
-                  ListTile(
-                    leading: IconButton(
-                      tooltip: 'Toggle navigation',
-                      icon: const Icon(Icons.menu),
-                      onPressed: () => scaffold.currentState!.closeDrawer(),
-                    ),
-                    title: const Text('AeroVision'),
-                    trailing: IconButton(
-                      autofocus: true,
-                      tooltip: 'Close navigation',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => scaffold.currentState!.closeDrawer(),
-                    ),
-                  ),
-                  for (final destination in allowed)
+        child: Scaffold(
+          key: scaffold,
+          appBar: AppBar(
+            title: Text('AeroVision · ${titles[selected]}'),
+            leading: IconButton(
+              focusNode: trigger,
+              tooltip: 'Open navigation',
+              icon: const Icon(Icons.menu),
+              onPressed: () {
+                if (scaffold.currentState!.isDrawerOpen) {
+                  scaffold.currentState!.closeDrawer();
+                } else {
+                  scaffold.currentState!.openDrawer();
+                }
+              },
+            ),
+          ),
+          onDrawerChanged: (open) {
+            if (!open) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) trigger.requestFocus();
+              });
+            }
+          },
+          drawer: Drawer(
+            child: FocusScope(
+              node: drawerScope,
+              child: SafeArea(
+                child: ListView(
+                  children: [
                     ListTile(
-                      title: Text(titles[destination]!),
-                      selected: selected == destination,
-                      onTap: () => navigate(destination),
+                      leading: IconButton(
+                        tooltip: 'Toggle navigation',
+                        icon: const Icon(Icons.menu),
+                        onPressed: () => scaffold.currentState!.closeDrawer(),
+                      ),
+                      title: const Text('AeroVision'),
+                      trailing: IconButton(
+                        autofocus: true,
+                        tooltip: 'Close navigation',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => scaffold.currentState!.closeDrawer(),
+                      ),
                     ),
-                  const Divider(),
-                  ListTile(
-                    title: const Text('Sign out'),
-                    leading: const Icon(Icons.logout),
-                    onTap: () => navigate(null),
-                  ),
-                ],
+                    for (final destination in allowed)
+                      ListTile(
+                        title: Text(titles[destination]!),
+                        selected: selected == destination,
+                        onTap: () => navigate(destination),
+                      ),
+                    const Divider(),
+                    ListTile(
+                      title: const Text('Sign out'),
+                      leading: const Icon(Icons.logout),
+                      onTap: () => navigate(null),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        body: IndexedStack(
-          index: Destination.values.indexOf(selected),
-          children: [
-            for (final destination in Destination.values) page(destination),
-          ],
+          body: IndexedStack(
+            index: Destination.values.indexOf(selected),
+            children: [
+              for (final destination in Destination.values) page(destination),
+            ],
+          ),
         ),
       ),
     ),
@@ -267,35 +276,34 @@ class _DashboardShellState extends State<DashboardShell> {
         managementOnly: destination == Destination.management,
       );
     }
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
+    if ((destination == Destination.liveLogs ||
+            destination == Destination.historicalLogs) &&
+        role == 'admin' &&
+        visited.contains(destination)) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(
-              destination == Destination.liveLogs ||
-                      destination == Destination.historicalLogs
-                  ? Icons.receipt_long_outlined
-                  : Icons.sailing_outlined,
-              size: 48,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              titles[destination]!,
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
+            const Text('Log layout preview · no log data loaded.'),
             const SizedBox(height: 12),
-            Text(
-              destination == Destination.history
-                  ? 'Session browsing is not available yet.'
-                  : destination == Destination.live
-                  ? 'Live telemetry viewing is not available yet.'
-                  : 'Log viewing is not available yet.',
+            LayoutSurface(
+              key: ValueKey(destination),
+              api: widget.api,
+              screenContext: destination == Destination.liveLogs
+                  ? 'admin_logs_live'
+                  : 'admin_logs_history',
+              preferences: widget.preferences,
+              render: (context, definition) => layoutPlaceholder(
+                context,
+                definition,
+                logColumns: widget.preferences.options['log_columns'] as Json?,
+              ),
             ),
           ],
         ),
-      ),
-    );
+      );
+    }
+    return const SizedBox.shrink();
   }
 }

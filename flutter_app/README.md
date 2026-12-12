@@ -31,7 +31,7 @@ surfers receive approved-group sharing defaults. Sharing and display settings
 share a revision counter. Conflicts preserve the draft and offer Reload saved
 version or Review and retry; reviewing sharing never silently approves an older
 display draft. Saved layouts list permitted contexts and support confirmed resets
-with revision checks. The layout editor remains Phase 5; per-session sharing,
+with revision checks. The layout editor is described below; per-session sharing,
 bulk apply and session initialization remain Phase 7.
 
 Phase 3 adds Live/History session browsing: group and surfer filters, inclusive
@@ -49,7 +49,7 @@ Private telemetry is not stored in browser storage. The session picker feeds liv
 It does not generate measurements.
 See [synthetic review accounts](../cloud/README.md#synthetic-review-data).
 
-Phase 4 adds **Open view** to Live selection. Its fixed initial layout shows
+Phase 4 adds **Open view** to Live selection. Its initial layout shows
 speed, heart rate, heel and trim cards, recent charts, a recorded-values table,
 per-stream status and raw motion axes. Each reading has its own stream timestamp;
 missing newest fields do not carry old values forward. Zero remains numeric.
@@ -58,10 +58,9 @@ Speed follows the user's saved/previewed unit; precision follows metric preferen
 
 A view supports four surfers, stable colors, focus, Compare/Split and full screen.
 Narrow screens show the focused surfer without shrinking multi-surfer charts.
-Chart windows are 1/5/15 minutes, initially the saved default (five minutes for a
-new account); changes save with the Settings revision. Failed/conflicting saves
-leave the temporary choice active and report that it was not persisted. The
-layout editor remains unavailable until Phase 5.
+Chart windows are 1/5/15 minutes. New charts copy the saved preference (five
+minutes for a new account); each saved widget then keeps its explicit settings.
+Change a chart metric/window in its Configure dialog and Save layout.
 
 Freeze copies the displayed window while transport, uploads and authorization
 checks continue. Back to live fetches a new snapshot and the whole visible chart
@@ -73,6 +72,37 @@ view. No private telemetry is persisted in browser storage. Chart failures stay
 local to the affected surfer's chart, and sync state stays separate from transport.
 Use the [synthetic telemetry producer](../cloud/README.md#synthetic-telemetry-review)
 for review; real Pi ingestion remains disconnected.
+
+Phase 5 adds one shared **Edit screen** workflow for every permitted context.
+Live renders saved widgets against authorized data; History and admin Logs offer
+clearly labeled layout previews until their data-viewing phases. Settings → Saved
+layouts → Edit can also open any permitted context. Defaults include four cards,
+a chart, values table and data status; admin defaults include log table/details.
+Explicitly saved empty layouts remain empty.
+
+The editor supports searchable Add widget, Configure, Duplicate, Remove with
+five-second Undo, confirmed Reset, Save and Cancel. Drag handles snap to a
+12/8/4-column grid and push collisions downward without overlap. Widget menus also
+provide Move up/down and Resize for keyboard/touch use. Escape cancels an active
+drag. Each breakpoint keeps its own arrangement; missing ones derive from wide
+visual order. Invalid drops leave the previous placement intact.
+
+Metric cards keep explicit precision and optional unit overrides; “Use my default”
+clears the override. Charts keep metric, window, legend and logical source settings.
+Tables keep ordered metrics/columns and source choices. Admin log widgets retain
+column/filter/sort/wrapping configuration without pretending that log data is loaded.
+The Map option adds only an empty “Map — future feature” block. No tiles, tracks,
+board animation or generated measurements are loaded by widgets.
+
+Edits preview locally until Save persists the whole document with its revision.
+Failed saves preserve the draft. Conflicts offer Reload saved layout or an explicit
+Review and retry; Cancel restores saved state. Navigation and browser close/refresh
+warn about unsaved changes. Live selections, sensor state and freeze state are
+separate from layout drafts. New widget defaults do not overwrite existing explicit
+settings. Logical selection slots never persist private session UUIDs and missing
+slots stay unbound. Identical chart queries share one bounded cache entry; a widget
+failure remains local. Returning to Live reloads its saved layout, including resets
+made in Settings.
 
 ## Run and verify
 
@@ -104,7 +134,7 @@ The backend permits these localhost development origins only in the emulator.
 The verified review path is the release build through Firebase Hosting; the
 hot-reload command has not been exercised in this phase.
 
-Forty-seven synthetic client tests verify account and Settings rendering at 390, 834
+Seventy synthetic client tests verify account and Settings rendering at 390, 834
 and 1440 px, public roles, consent, role navigation, focus trapping/return, menu
 close controls, theme/unit cancellation, failed writes, conflict reload/review,
 unsaved-change prompts and layout reset confirmation. Session checks cover
@@ -115,12 +145,17 @@ values and resume recovery, permission changes, isolated chart errors, stale
 responses, bounded four-surfer refreshes, ended sessions, temporary-window save
 conflicts, SSE/polling recovery and subscription cleanup. Transport tests exercise
 header authentication, fragmented SSE parsing, reconnection and access revocation.
+Layout tests cover deterministic geometry/derivation, breakpoint preservation,
+duplicate/configure/remove/undo, defaults, local Cancel, failed/conflicting saves,
+review/reload, actual drag placement, Escape, discard prompts, role-filtered
+catalogs at all three widths, isolated widget errors, stable empty source slots,
+and independent/deduplicated chart windows.
 Server security is
 exercised separately by the backend emulator suite. Browser rendering of sign-in
 and the connected Groups/email-verification state was observed locally in Phase 1.
 The native refresh/close warning has not been manually verified in Phase 2.
-Phase 4 passed client checks and a release web build. Native Chrome automation
-previously timed out, so browser-level live interaction and native full-screen
+Phase 5 passed client checks and a release web build. Native Chrome automation
+previously timed out, so browser-level layout interactions, native close/refresh warnings and full-screen
 behavior remain manual review steps.
 This is not evidence of production deployment, hardware integration or sustained
 telemetry performance.

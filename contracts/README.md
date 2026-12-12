@@ -26,9 +26,9 @@ Settings edits compare `expected_revision`; sharing defaults use
 `expected_settings_revision` against the same document revision. Log preferences
 are admin-only and sharing defaults are surfer-only. Settings never grant data
 access or overwrite explicit widget configurations. Layout reset advances its
-own revision instead of deleting it and reusing an old version number. Default
-layout documents remain empty until the Phase 5 editor; Phase 4 uses a fixed live
-view rather than persisting a new layout shape prematurely.
+own revision instead of deleting it and reusing an old version number. Layout defaults and widget constraints live in the shared
+[layout catalog](layouts.json). Missing documents return default widgets at
+revision 0; explicit saved empty layouts remain empty.
 
 The metric registry owns display keys, labels, source fields, units and precision
 limits. Speed conversions use m/s × 3.6 for km/h and m/s × 3600 / 1852 for knots.
@@ -47,6 +47,14 @@ review samples. All test fixtures are synthetic; live, replay
 and synthetic input provenance must remain distinguishable in producer code and
 evidence without adding an unagreed field to the Pi payload.
 
+Layout writes use `LayoutWrite`/`LayoutDocument`, typed `LayoutWidget` settings
+and `LayoutCell` geometry. Ownership/context authorization, unique widget IDs,
+complete non-overlapping arrangements, registry units/metrics and document size
+are checked server-side in addition to shape validation. Bindings are logical
+focus/selection slots, never private session UUIDs or arbitrary endpoints. Saved
+widget settings are explicit; preferences initialize new widgets. See the
+[editor persistence guide](../cloud/README.md#layout-editor).
+
 ## Verification
 
 From the repository root, using Python 3.9 or later and `uv`:
@@ -57,7 +65,7 @@ uv run --no-project --python python3 --with-requirements contracts/requirements-
 
 Checks cover schema validity, identity/profile input restrictions, full timestamps,
 zero versus missing values, optional motion vectors, nanosecond precision and
-metric references. They do not establish Firebase authorization, hardware behavior
+metric references, plus agreement between the layout catalog and widget schemas. They do not establish Firebase authorization, hardware behavior
 or agreement with the controller teammate. Session browsing uses `SessionFilters`, `SessionRename` and `SessionMetadata`.
 Metadata wraps the unchanged `Session` record with its public owner, current
 matching group badges, capability hints and server-derived upload health. These

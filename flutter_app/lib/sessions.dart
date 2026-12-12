@@ -9,6 +9,7 @@ import 'preferences.dart';
 import 'session_browser.dart';
 import 'ui.dart';
 import 'live_view.dart';
+import 'layout_preview.dart';
 
 class SessionsPage extends StatefulWidget {
   const SessionsPage({
@@ -292,6 +293,24 @@ class _SessionsPageState extends State<SessionsPage> {
                 widget.mode == 'live' ? 'Live sessions' : 'Session history',
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
+              if (widget.mode == 'history')
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => LayoutPreviewPage(
+                        api: widget.api,
+                        preferences: widget.preferences,
+                        screenContext: browser.selected.length > 1
+                            ? 'telemetry_history_multi'
+                            : 'telemetry_history_single',
+                        editing: true,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.dashboard_customize_outlined),
+                  label: const Text('Edit screen'),
+                ),
               OutlinedButton.icon(
                 onPressed: browser.loading ? null : browser.refresh,
                 icon: const Icon(Icons.refresh),

@@ -13,6 +13,5 @@
     "telemetry_history_multi": {"label": "History · multiple surfers", "roles": ["coach", "surfer", "admin"]},
     "admin_logs_live": {"label": "Live logs", "roles": ["admin"]},
     "admin_logs_history": {"label": "Historical logs", "roles": ["admin"]}
-  },
-  "default_layout": {"schema_version": 1, "widgets": [], "arrangements": {"wide": [], "medium": [], "narrow": []}}
+  }
 }

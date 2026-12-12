@@ -32,22 +32,28 @@ double displayValue(
 String displayUnit(
   String metric,
   Json definition,
-  PreferencesStore preferences,
-) => metric == 'speed'
+  PreferencesStore preferences, {
+  String? unit,
+}) => unit != null
+    ? ({'mps': 'm/s', 'kmh': 'km/h', 'knt': 'knt'}[unit] ?? unit)
+    : metric == 'speed'
     ? {'mps': 'm/s', 'kmh': 'km/h', 'knt': 'knt'}[preferences.speedUnit]!
     : definition['storage_unit'] as String;
 String formattedReading(
   Json reading,
   String metric,
-  PreferencesStore preferences,
-) {
+  PreferencesStore preferences, {
+  int? precision,
+  String? unit,
+}) {
   final value = reading['value'];
   if (reading['availability'] != 'available' ||
       value is! num ||
       !value.isFinite) {
     return '—';
   }
-  final precision =
+  final decimals =
+      precision ??
       (preferences.saved['data_preferences']['precision_by_metric'][metric]
                   as int? ??
               1)
@@ -55,8 +61,8 @@ String formattedReading(
   return displayValue(
     value,
     metric,
-    preferences.speedUnit,
-  ).toStringAsFixed(precision);
+    unit ?? preferences.speedUnit,
+  ).toStringAsFixed(decimals);
 }
 
 String availabilityLabel(Json reading) => reading['sample_id'] == null

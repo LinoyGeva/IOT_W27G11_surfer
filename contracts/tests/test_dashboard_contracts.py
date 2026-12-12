@@ -34,6 +34,19 @@ class DashboardContractsTest(unittest.TestCase):
     def test_schema_is_valid(self):
         Draft202012Validator.check_schema(SCHEMA)
 
+    def test_layout_catalog_and_schema_agree(self):
+        catalog = json.loads((CONTRACTS / "layouts.json").read_text())
+        self.assertEqual({key: value["columns"] for key, value in catalog["breakpoints"].items()},
+                         {"wide": 12, "medium": 8, "narrow": 4})
+        self.assertEqual(catalog["max_widgets"], SCHEMA["$defs"]["LayoutDocument"]["properties"]["widgets"]["maxItems"])
+        declared = {item["properties"]["type"]["const"] for item in SCHEMA["$defs"]["LayoutWidget"]["oneOf"]}
+        self.assertEqual(set(catalog["types"]), declared)
+        for key, definition in catalog["types"].items():
+            with self.subTest(widget_type=key):
+                self.assert_valid("LayoutWidget", {"widget_id": "synthetic-widget", "type": key, "settings": definition["settings"]})
+                self.assertLessEqual(definition["min_w"], 4)
+                self.assertLessEqual(definition["min_h"], definition["default_h"])
+
     def test_settings_inputs_reject_ownership_and_unbounded_preferences(self):
         self.assert_valid("SettingsPatch", {"expected_revision": 0, "theme": "dark"})
         self.assert_invalid("SettingsPatch", {"expected_revision": 0})

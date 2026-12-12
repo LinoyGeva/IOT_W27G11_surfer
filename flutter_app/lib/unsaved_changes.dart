@@ -1,1 +1,1 @@
-void setUnsavedChanges(bool dirty) {}
+void setUnsavedChanges(bool dirty, {Object? owner}) {}

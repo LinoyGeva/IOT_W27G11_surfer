@@ -1653,3 +1653,289 @@ test("live SSE reauthorizes deliveries and reconnect snapshots backfill missed/l
       ).get("status") === "done",
   );
 });
+
+test("every role saves private permitted layouts, with catalog defaults and stable revisions", async () => {
+  for (const role of ["coach", "surfer", "admin"]) {
+    const user = await account(role === "admin" ? "coach" : role);
+    if (role === "admin") {
+      await provisionAdmin(project, user.uid, "Synthetic admin");
+      await signInAgain(user);
+    }
+    const context =
+      role === "admin"
+        ? "admin_logs_live"
+        : role === "coach"
+          ? "telemetry_live_multi"
+          : "telemetry_history_single";
+    const original = await api(user, "GET", `/layouts/${context}`);
+    assert.equal(original.revision, 0);
+    assert.equal(original.document.widgets.length, role === "admin" ? 2 : 7);
+    assert.equal(
+      Object.hasOwn(original.catalog.types, "log_table"),
+      role === "admin",
+    );
+    assert.ok(
+      !original.document.widgets.some(
+        (widget) => widget.type === "map_placeholder",
+      ),
+    );
+    validate("LayoutDocument", original.document);
+    const saved = await api(user, "PUT", `/layouts/${context}`, {
+      expected_revision: 0,
+      document: original.document,
+    });
+    assert.equal(saved.revision, 1);
+    const other = await account(role === "admin" ? "coach" : role);
+    const otherContext =
+      role === "admin" ? "telemetry_history_single" : context;
+    assert.equal(
+      (await api(other, "GET", `/layouts/${otherContext}`)).revision,
+      0,
+    );
+    await signInAgain(user);
+    assert.deepEqual(
+      (await api(user, "GET", `/layouts/${context}`)).document,
+      original.document,
+    );
+    const reset = await api(user, "POST", `/layouts/${context}/reset`, {
+      expected_revision: 1,
+    });
+    assert.equal(reset.revision, 2);
+    assert.equal(reset.layout_id, saved.layout_id);
+    await api(
+      user,
+      "PUT",
+      `/layouts/${context}`,
+      { expected_revision: 0, document: original.document },
+      409,
+    );
+    if (role !== "admin")
+      await api(
+        user,
+        "PUT",
+        "/layouts/admin_logs_live",
+        { expected_revision: 0, document: original.document },
+        403,
+      );
+    if (role === "surfer")
+      await api(
+        user,
+        "PUT",
+        "/layouts/telemetry_live_single",
+        { expected_revision: 0, document: original.document },
+        403,
+      );
+  }
+});
+
+test("layout writes reject overlaps, foreign bindings, invalid widgets, units, sizes and excess content atomically", async () => {
+  const coach = await account("coach");
+  const context = "telemetry_live_single",
+    path = `/layouts/${context}`;
+  const original = await api(coach, "GET", path);
+  const clone = () => structuredClone(original.document);
+  const invalid = [];
+  let doc = clone();
+  doc.widgets[0].settings.source = randomUUID();
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[0].settings.source = "https://example.test/api";
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[0].settings.metric = "not-a-metric";
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[1].settings.unit = "kmh";
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[0].settings.precision = 4;
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[0].settings.api_url = "https://example.test";
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[0].settings.title = " ";
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[0].type = "html";
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets[1].widget_id = doc.widgets[0].widget_id;
+  invalid.push(doc);
+  doc = clone();
+  doc.arrangements.wide[1].x = 0;
+  invalid.push(doc);
+  doc = clone();
+  doc.arrangements.medium[0].w = 9;
+  invalid.push(doc);
+  doc = clone();
+  doc.arrangements.narrow[0].h = 1;
+  invalid.push(doc);
+  doc = clone();
+  doc.arrangements.wide[0].y = 200;
+  invalid.push(doc);
+  doc = clone();
+  doc.arrangements.wide.pop();
+  invalid.push(doc);
+  doc = clone();
+  doc.arrangements.wide[0].widget_id = "unknown";
+  invalid.push(doc);
+  doc = clone();
+  doc.widgets = Array.from({ length: 21 }, (_, i) => ({
+    ...doc.widgets[0],
+    widget_id: `test-${i}`,
+  }));
+  invalid.push(doc);
+  const logs = await account("coach");
+  await provisionAdmin(project, logs.uid, "Synthetic logs admin");
+  await signInAgain(logs);
+  const logDoc = (await api(logs, "GET", "/layouts/admin_logs_live")).document;
+  invalid.push(logDoc);
+  for (const document of invalid)
+    await api(coach, "PUT", path, { expected_revision: 0, document }, 422);
+  await api(
+    coach,
+    "PUT",
+    path,
+    { expected_revision: 0, document: clone(), user_id: randomUUID() },
+    422,
+  );
+  assert.equal((await api(coach, "GET", path)).revision, 0);
+  assert.equal(
+    (await db.doc(`users/${coach.user.user_id}/layouts/${context}`).get())
+      .exists,
+    false,
+  );
+});
+
+test("concurrent layout saves cannot silently overwrite drafts; an empty saved layout remains empty", async () => {
+  const user = await account(),
+    context = "telemetry_history_multi",
+    path = `/layouts/${context}`;
+  const initial = await api(user, "GET", path);
+  const responses = await Promise.all(
+    ["Draft A", "Draft B"].map((title) =>
+      fetch(base + path, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          expected_revision: 0,
+          document: {
+            ...initial.document,
+            widgets: initial.document.widgets.map((w, i) =>
+              i === 0 ? { ...w, settings: { ...w.settings, title } } : w,
+            ),
+          },
+        }),
+      }),
+    ),
+  );
+  assert.deepEqual(responses.map((result) => result.status).sort(), [200, 409]);
+  const saved = await api(user, "GET", path);
+  assert.equal(saved.revision, 1);
+  const empty = {
+    schema_version: 1,
+    widgets: [],
+    arrangements: { wide: [], medium: [], narrow: [] },
+  };
+  await api(user, "PUT", path, { expected_revision: 1, document: empty });
+  assert.deepEqual((await api(user, "GET", path)).document, empty);
+});
+
+test("new-layout defaults follow preferences without replacing explicit saved widget settings", async () => {
+  const user = await account("coach");
+  const initial = await api(user, "GET", "/settings");
+  await api(user, "PATCH", "/settings", {
+    expected_revision: 0,
+    data_preferences: {
+      ...initial.settings.data_preferences,
+      recent_window_minutes: 15,
+      default_metrics: ["heart_rate"],
+      precision_by_metric: { speed: 3 },
+    },
+  });
+  const path = "/layouts/telemetry_live_single",
+    layout = await api(user, "GET", path);
+  assert.equal(
+    layout.document.widgets.find((w) => w.type === "time_chart").settings
+      .window_minutes,
+    15,
+  );
+  assert.deepEqual(
+    layout.document.widgets.find((w) => w.type === "values_table").settings
+      .metrics,
+    ["heart_rate"],
+  );
+  assert.equal(layout.document.widgets[0].settings.precision, 3);
+  layout.document.widgets[0].settings.unit = "knt";
+  await api(user, "PUT", path, {
+    expected_revision: 0,
+    document: layout.document,
+  });
+  await api(user, "PATCH", "/settings", {
+    expected_revision: 1,
+    data_preferences: {
+      ...initial.settings.data_preferences,
+      recent_window_minutes: 1,
+    },
+  });
+  const reread = await api(user, "GET", path);
+  assert.equal(reread.document.widgets[0].settings.unit, "knt");
+  assert.equal(
+    reread.document.widgets.find((w) => w.type === "time_chart").settings
+      .window_minutes,
+    15,
+  );
+  assert.equal(
+    reread.defaults.widgets.find((w) => w.type === "time_chart").settings
+      .window_minutes,
+    1,
+  );
+});
+
+test("all permitted telemetry widget types, including the empty Map, survive database persistence", async () => {
+  const user = await account("coach"),
+    path = "/layouts/telemetry_live_single";
+  const initial = await api(user, "GET", path),
+    catalog = initial.catalog;
+  const widgets = Object.entries(catalog.types).map(([type, definition]) => ({
+    widget_id: `synthetic-${type}`,
+    type,
+    settings: structuredClone(definition.settings),
+  }));
+  const arrangements = {};
+  for (const [size, breakpoint] of Object.entries(catalog.breakpoints)) {
+    let y = 0;
+    arrangements[size] = widgets.map((widget) => {
+      const type = catalog.types[widget.type],
+        cell = {
+          widget_id: widget.widget_id,
+          x: 0,
+          y,
+          w: Math.min(type.default_w, breakpoint.columns),
+          h: type.default_h,
+        };
+      y += type.default_h;
+      return cell;
+    });
+  }
+  const document = { schema_version: 1, widgets, arrangements };
+  const saved = await api(user, "PUT", path, {
+    expected_revision: 0,
+    document,
+  });
+  assert.deepEqual((await api(user, "GET", path)).document, document);
+  assert.equal(
+    saved.document.widgets.find((widget) => widget.type === "map_placeholder")
+      .settings.title,
+    "Map",
+  );
+  assert.equal(
+    saved.document.widgets.find((widget) => widget.type === "motion_values")
+      .settings.source,
+    "focus",
+  );
+});

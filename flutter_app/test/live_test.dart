@@ -12,6 +12,8 @@ import 'package:aerovision_dashboard/live_view.dart';
 import 'package:aerovision_dashboard/preferences.dart';
 import 'package:aerovision_dashboard/telemetry_values.dart';
 
+import 'layout_fixture.dart';
+
 class FakeAuth extends Fake implements FirebaseAuth {}
 
 final metrics =
@@ -120,6 +122,7 @@ class LiveApi extends DashboardApi {
   bool offline = false, disabled = false, conflict = false, longNames = false;
   final requests = <String>[], writes = <Json>[], feeds = <FakeFeed>[];
   Completer<Json>? delayed;
+  Json? layoutOverride;
   @override
   EventFeed subscribe(String path) {
     requests.add(path);
@@ -135,6 +138,13 @@ class LiveApi extends DashboardApi {
     if (offline) throw const ApiException('Synthetic offline.');
     if (disabled) {
       throw const ApiException('Synthetic access changed.', status: 401);
+    }
+    if (uri.path.startsWith('/layouts/')) {
+      final response = layoutFixture(uri.pathSegments.last);
+      if (layoutOverride != null) {
+        response['document'] = copyJson(layoutOverride!);
+      }
+      return response;
     }
     if (uri.path == '/settings') {
       writes.add(body!);
@@ -459,17 +469,20 @@ void main() {
     );
   }
   testWidgets(
-    'window preference uses revision checks and preserves a temporary choice on conflict',
+    'live layout loads explicit per-widget windows without changing settings',
     (tester) async {
-      final api = LiveApi()..conflict = true;
+      final api = LiveApi();
       await mount(tester, api);
-      await click(tester, find.byKey(const ValueKey(5)));
-      await tester.pumpAndSettle();
-      await click(tester, find.text('1 minutes').last);
       await tester.pump();
-      expect(api.writes.single['expected_revision'], 0);
-      expect(api.writes.single['data_preferences']['recent_window_minutes'], 1);
-      expect(find.textContaining('Your window is temporary'), findsOneWidget);
+      await tester.pump();
+      expect(find.text('Edit screen'), findsOneWidget);
+      expect(api.writes, isEmpty);
+      expect(
+        api.requests.any(
+          (path) => path.contains('/layouts/telemetry_live_single'),
+        ),
+        true,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );
@@ -486,4 +499,87 @@ void main() {
       expect(api.feeds.single.closed, true);
     },
   );
+  test('multiple widget charts keep independent windows with bounded shared caches', () async {
+    final api = LiveApi();
+    final store = state(api, ids: ['one', 'two']);
+    await store.setCharts([
+      {
+        'metric': 'speed',
+        'minutes': 5,
+        'ids': ['one', 'two'],
+      },
+      {
+        'metric': 'speed',
+        'minutes': 5,
+        'ids': ['one'],
+      },
+      {
+        'metric': 'heart_rate',
+        'minutes': 1,
+        'ids': ['two'],
+      },
+    ]);
+    expect(
+      api.requests.where((request) => request.contains('/series?')),
+      hasLength(3),
+    );
+    expect(store.charts, hasLength(3));
+    expect(
+      store.charts.keys,
+      contains(LiveStore.chartKey('two', 'heart_rate', 1)),
+    );
+    store.freeze();
+    await store.setCharts([
+      {
+        'metric': 'speed',
+        'minutes': 15,
+        'ids': ['two'],
+      },
+    ]);
+    expect(store.displayCharts, hasLength(3));
+    await store.resume();
+    expect(store.displayCharts.keys, [LiveStore.chartKey('two', 'speed', 15)]);
+  });
+  testWidgets(
+    'missing logical slots do not redirect to another selected surfer',
+    (tester) async {
+      final api = LiveApi();
+      api.layoutOverride =
+          layoutFixture('telemetry_live_multi')['document'] as Json;
+      (api.layoutOverride!['widgets'] as List).first['settings']['source'] =
+          'slot_3';
+      await mount(tester, api, ids: ['one', 'two']);
+      await tester.pump();
+      final speed = find.byKey(const ValueKey('cell-speed-card'));
+      expect(
+        find.descendant(of: speed, matching: find.text('Select a surfer')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: speed, matching: find.text('Synthetic two')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets('an invalid widget stays isolated from the rest of the layout', (
+    tester,
+  ) async {
+    final api = LiveApi();
+    api.layoutOverride =
+        layoutFixture('telemetry_live_single')['document'] as Json;
+    (api.layoutOverride!['widgets'] as List).first['settings']['metric'] =
+        'unknown';
+    await mount(tester, api);
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.textContaining('Unable to display this widget'),
+      findsOneWidget,
+    );
+    expect(find.text('Live telemetry'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cell-heart-rate-card')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

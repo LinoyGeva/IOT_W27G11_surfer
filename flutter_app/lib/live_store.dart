@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -18,6 +19,15 @@ class LiveStore extends ChangeNotifier {
   final DateTime Function() now;
   List<String> ids;
   int windowMinutes;
+  List<Json>? chartRequests;
+  static String chartKey(String id, String metric, int minutes) =>
+      '$id:$metric:$minutes';
+  Future<void> setCharts(List<Json> requests) async {
+    if (jsonEncode(requests) == jsonEncode(chartRequests)) return;
+    chartRequests = requests.map(copyJson).toList();
+    await refresh(force: true);
+  }
+
   String metric = 'speed', transport = 'Connecting';
   String? error, notice;
   bool loading = false, current = false, active = false, _disposed = false;
@@ -110,26 +120,45 @@ class LiveStore extends ChangeNotifier {
       if (!_valid(generation)) return;
       final asOf = DateTime.parse(result['as_of'] as String);
       final clockOffset = asOf.difference(now().toUtc());
-      final from = asOf
-          .subtract(Duration(minutes: windowMinutes))
-          .toIso8601String();
-      final to = asOf.toIso8601String();
       final nextCharts = <String, Json>{};
       final failures = <String, String>{};
-      // A chart failure stays local. Authorization failures clear every cached
-      // display before discovering which selections remain accessible.
-      for (final item in (result['items'] as List).cast<Json>()) {
-        final id = item['metadata']['session']['session_id'] as String;
-        if (item['latest'] == null) continue;
-        try {
-          nextCharts[id] = await api.request(
-            'GET',
-            '/sessions/$id/series?${Uri(queryParameters: {'metric': metric, 'from': from, 'to': to}).query}',
-          );
-          if (!_valid(generation)) return;
-        } on ApiException catch (failure) {
-          if ([401, 403, 404].contains(failure.status)) rethrow;
-          failures[id] = failure.message;
+      final available = (result['items'] as List)
+          .cast<Json>()
+          .where((item) => item['latest'] != null)
+          .map((item) => item['metadata']['session']['session_id'] as String)
+          .toSet();
+      final requested =
+          chartRequests ??
+          [
+            {'metric': metric, 'minutes': windowMinutes, 'ids': ids},
+          ];
+      for (final chart in requested) {
+        for (final id in (chart['ids'] as List).cast<String>().where(
+          available.contains,
+        )) {
+          final key = chartRequests == null
+              ? id
+              : chartKey(
+                  id,
+                  chart['metric'] as String,
+                  chart['minutes'] as int,
+                );
+          if (nextCharts.containsKey(key) || failures.containsKey(key)) {
+            continue;
+          }
+          final from = asOf
+              .subtract(Duration(minutes: chart['minutes'] as int))
+              .toIso8601String();
+          try {
+            nextCharts[key] = await api.request(
+              'GET',
+              '/sessions/$id/series?${Uri(queryParameters: {'metric': chart['metric'] as String, 'from': from, 'to': asOf.toIso8601String()}).query}',
+            );
+            if (!_valid(generation)) return;
+          } on ApiException catch (failure) {
+            if ([401, 403, 404].contains(failure.status)) rethrow;
+            failures[key] = failure.message;
+          }
         }
       }
       if (!_valid(generation)) return;

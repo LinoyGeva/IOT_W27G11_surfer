@@ -16,7 +16,15 @@ final _listener = ((JSObject event) {
   unload.returnValue = '';
 }).toJS;
 bool _registered = false;
-void setUnsavedChanges(bool dirty) {
+final _owners = <Object>{};
+const _defaultOwner = 'settings';
+void setUnsavedChanges(bool dirty, {Object? owner}) {
+  if (dirty) {
+    _owners.add(owner ?? _defaultOwner);
+  } else {
+    _owners.remove(owner ?? _defaultOwner);
+  }
+  dirty = _owners.isNotEmpty;
   if (dirty == _registered) return;
   if (dirty) {
     addListener('beforeunload', _listener);
