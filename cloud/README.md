@@ -6,8 +6,9 @@ Functions Gen 2**. Application data passes through authenticated REST operations
 direct client Firestore access is denied by [rules](firestore.rules), including
 for admin accounts. The Flutter client is in [flutter_app](../flutter_app/README.md).
 
-Development uses Firebase Emulators only. No production resources have been
-provisioned or deployed. Production deployment requires Blaze billing and a
+Development defaults to Firebase Emulators. A Web app has been registered for
+the real project through the `aerovision` alias in [.firebaserc](../.firebaserc).
+This repository has not deployed its backend or Hosting site. Deployment requires Blaze billing and a
 separate review; see [Firebase runtime guidance](https://firebase.google.com/docs/functions/manage-functions).
 
 ## Run locally
@@ -40,6 +41,38 @@ display name; the signed-in user can see their own email and account role.
 Local emulator data is in memory and is lost when the interactive emulators stop.
 Rebuilding the client requires refreshing the browser; backend changes require
 `npm run build`. The Functions emulator reloads the compiled backend.
+
+## Real-project build
+
+The public Web SDK configuration has been saved as Flutter defines in
+`local_data/firebase/aerovision.web.json`, which is ignored by Git. It contains
+public client settings, never service-account credentials or CLI login tokens.
+From `cloud/`:
+
+```sh
+npm run build:firebase -- ../local_data/firebase/aerovision.web.json
+```
+
+This verifies the configuration, builds to
+`flutter_app/build/firebase/<project_id>/`, and generates the ignored root file
+`.firebase-deploy.generated.json` from the canonical Firebase configuration.
+That generated configuration serves the real-project bundle. The normal
+`flutter_app/build/web/` emulator preview stays separate. Rebuild after changing
+the source or canonical Firebase configuration; the helper does not deploy.
+
+After deployment review, with Email/Password Authentication enabled, the default
+Firestore database available and Blaze billing configured, deployment uses this
+command from the repository root:
+
+```sh
+firebase deploy --project aerovision --config .firebase-deploy.generated.json --only firestore,functions,hosting
+```
+
+This publishes the app/backend and applies the repository's deny-all direct-client
+rules to the project database. Review the effect on any existing clients with the
+controller teammate first. Real Pi upload routes remain disconnected. A successful
+release build proves compilation, not deployed authentication, IAM or database
+access.
 
 ## REST and live transport
 

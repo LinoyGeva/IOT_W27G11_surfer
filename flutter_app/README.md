@@ -51,6 +51,10 @@ Hosting URL. The default build connects only to the local Auth emulator and the
 same-origin `/api/v1` backend. Public compile-time configuration belongs in the
 [parameter catalog](../Parameters/README.md#dashboard).
 
+For the real Firebase project, use the [separate build command](../cloud/README.md#real-project-build).
+It keeps the emulator preview separate and prepares a deployment configuration;
+it does not deploy or connect Pi uploads.
+
 For development with hot reload, start the emulators and run:
 
 ```sh
