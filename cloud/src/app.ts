@@ -4,6 +4,7 @@ import { actor, identify, register, updateProfile } from "./accounts";
 import { ApiError, Identity, jsonValue } from "./models";
 import * as groups from "./groups";
 import { validate, uuid, page } from "./validation";
+import * as settings from "./settings";
 
 type Handler = (
   req: Request,
@@ -34,7 +35,8 @@ export function createApp() {
           Vary: "Origin",
           "Access-Control-Allow-Headers":
             "Authorization, Content-Type, Last-Event-ID",
-          "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+          "Access-Control-Allow-Methods":
+            "GET, POST, PUT, PATCH, DELETE, OPTIONS",
         });
       }
       if (req.method === "OPTIONS") {
@@ -47,7 +49,7 @@ export function createApp() {
   app.use(express.json({ limit: "16kb" }));
   const router = express.Router();
   const route = (
-    method: "get" | "post" | "patch" | "delete",
+    method: "get" | "post" | "put" | "patch" | "delete",
     path: string,
     handler: Handler,
     input?: string,
@@ -79,6 +81,41 @@ export function createApp() {
     "/me",
     async (req, identity) => updateProfile(identity, req.body.display_name),
     "ProfileUpdate",
+  );
+  route("get", "/settings", async (req, identity) =>
+    settings.getSettings(identity, req.query.timezone ?? "UTC"),
+  );
+  route(
+    "patch",
+    "/settings",
+    async (req, identity) => settings.updateSettings(identity, req.body),
+    "SettingsPatch",
+  );
+  route("get", "/sharing-defaults", async (_req, identity) =>
+    settings.getSharingDefaults(identity),
+  );
+  route(
+    "put",
+    "/sharing-defaults",
+    async (req, identity) => settings.updateSharingDefaults(identity, req.body),
+    "SharingDefaultsWrite",
+  );
+  route("get", "/layouts", async (_req, identity) =>
+    settings.listLayouts(identity),
+  );
+  route("get", "/layouts/:context", async (req, identity) =>
+    settings.getLayout(identity, req.params.context),
+  );
+  route(
+    "post",
+    "/layouts/:context/reset",
+    async (req, identity) =>
+      settings.resetLayout(
+        identity,
+        req.params.context,
+        req.body.expected_revision,
+      ),
+    "LayoutReset",
   );
   route("get", "/groups", async (req, identity) => {
     const p = page(req.query);

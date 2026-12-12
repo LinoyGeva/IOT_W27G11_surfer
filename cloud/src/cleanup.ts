@@ -1,4 +1,5 @@
 import { db } from "./firebase";
+import { Timestamp } from "firebase-admin/firestore";
 
 // Recoverable, bounded transactions: removing membership revokes reads immediately;
 // approval stays blocked until old sharing entries have been cleared.
@@ -36,7 +37,10 @@ export async function clearMembershipSharing(jobId: string): Promise<void> {
       if (defaultShare.exists) {
         tx.delete(defaultRef);
         if (settings.exists)
-          tx.update(settingsRef, { revision: settings.get("revision") + 1 });
+          tx.update(settingsRef, {
+            revision: settings.get("revision") + 1,
+            updated_at: Timestamp.now(),
+          });
       }
       access.forEach((entry, i) => {
         if (entry.exists) {

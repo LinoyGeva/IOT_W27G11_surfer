@@ -164,6 +164,48 @@
       "properties": {"new_head_coach_user_id": {"$ref": "#/$defs/Uuid"}}
     },
     "LogLevel": {"enum": ["DEBUG", "INFO", "WARN", "ERROR", "UNKNOWN"]},
+    "LogPreferences": {
+      "type": "object", "additionalProperties": false,
+      "required": ["visible_columns", "level_filters", "sort_field", "sort_direction", "wrap_messages"],
+      "properties": {
+        "visible_columns": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string"}},
+        "level_filters": {"type": "array", "maxItems": 5, "uniqueItems": true, "items": {"$ref": "#/$defs/LogLevel"}},
+        "sort_field": {"type": "string"}, "sort_direction": {"enum": ["asc", "desc"]}, "wrap_messages": {"type": "boolean"}
+      }
+    },
+    "DataPreferences": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "default_metrics", "precision_by_metric", "recent_window_minutes"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "default_metrics": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "maxLength": 64}},
+        "precision_by_metric": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 3}},
+        "recent_window_minutes": {"enum": [1, 5, 15]},
+        "log_display": {"$ref": "#/$defs/LogPreferences"}
+      }
+    },
+    "SettingsPatch": {
+      "type": "object", "additionalProperties": false, "minProperties": 2,
+      "required": ["expected_revision"],
+      "properties": {
+        "expected_revision": {"type": "integer", "minimum": 0},
+        "theme": {"enum": ["light", "dark"]}, "speed_unit": {"enum": ["mps", "knt", "kmh"]},
+        "timezone": {"type": "string", "minLength": 1, "maxLength": 100},
+        "data_preferences": {"$ref": "#/$defs/DataPreferences"}
+      }
+    },
+    "SharingDefaultsWrite": {
+      "type": "object", "additionalProperties": false,
+      "required": ["group_ids", "expected_settings_revision"],
+      "properties": {
+        "group_ids": {"type": "array", "uniqueItems": true, "maxItems": 100, "items": {"$ref": "#/$defs/Uuid"}},
+        "expected_settings_revision": {"type": "integer", "minimum": 0}
+      }
+    },
+    "LayoutReset": {
+      "type": "object", "additionalProperties": false, "required": ["expected_revision"],
+      "properties": {"expected_revision": {"type": "integer", "minimum": 0}}
+    },
     "ApiError": {
       "type": "object",
       "additionalProperties": false,

@@ -14,8 +14,11 @@ class GroupsPage extends StatefulWidget {
     required this.me,
     required this.refreshProfile,
     required this.signOut,
+    this.embedded = false,
+    this.managementOnly = false,
   });
   final DashboardApi api;
+  final bool embedded, managementOnly;
   final Json me;
   final Future<void> Function() refreshProfile, signOut;
   @override
@@ -40,7 +43,7 @@ class _GroupsPageState extends State<GroupsPage> {
       onError: (_) {},
     );
     final invitation = Uri.base.queryParameters['invite'];
-    if (invitation != null) {
+    if (invitation != null && !widget.managementOnly) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) join(invitation);
       });
@@ -60,7 +63,17 @@ class _GroupsPageState extends State<GroupsPage> {
       final result = await widget.api.list('/groups');
       if (mounted && current == generation) {
         setState(() {
-          groups = result;
+          groups = widget.managementOnly
+              ? result
+                    .where(
+                      (entry) =>
+                          entry['membership']['membership_status'] ==
+                              'approved' &&
+                          entry['group']['head_coach_user_id'] ==
+                              user['user_id'],
+                    )
+                    .toList()
+              : result;
           error = null;
           loading = false;
         });
@@ -130,38 +143,40 @@ class _GroupsPageState extends State<GroupsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('AeroVision'),
-      actions: [
-        IconButton(
-          tooltip: 'Profile',
-          icon: const Icon(Icons.person_outline),
-          onPressed: () => showDialog<void>(
-            context: context,
-            builder: (_) => InputDialog(
-              title: 'Profile',
-              label: 'Display name',
-              initial: user['display_name'] as String,
-              maxLength: 80,
-              description:
-                  '${widget.me['email']}\nAccount role: ${user['user_type']}\nEmail and role are read-only.',
-              save: (name) async {
-                await widget.api.request('PATCH', '/me', {
-                  'display_name': name,
-                });
-                await widget.refreshProfile();
-              },
-            ),
+    appBar: widget.embedded
+        ? null
+        : AppBar(
+            title: const Text('AeroVision'),
+            actions: [
+              IconButton(
+                tooltip: 'Profile',
+                icon: const Icon(Icons.person_outline),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => InputDialog(
+                    title: 'Profile',
+                    label: 'Display name',
+                    initial: user['display_name'] as String,
+                    maxLength: 80,
+                    description:
+                        '${widget.me['email']}\nAccount role: ${user['user_type']}\nEmail and role are read-only.',
+                    save: (name) async {
+                      await widget.api.request('PATCH', '/me', {
+                        'display_name': name,
+                      });
+                      await widget.refreshProfile();
+                    },
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Sign out',
+                onPressed: widget.signOut,
+                icon: const Icon(Icons.logout),
+              ),
+              const SizedBox(width: 8),
+            ],
           ),
-        ),
-        IconButton(
-          tooltip: 'Sign out',
-          onPressed: widget.signOut,
-          icon: const Icon(Icons.logout),
-        ),
-        const SizedBox(width: 8),
-      ],
-    ),
     body: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1040),

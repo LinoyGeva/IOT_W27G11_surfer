@@ -6,7 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'accounts.dart';
-import 'groups.dart';
+import 'preferences.dart';
+import 'shell.dart';
+import 'browser_timezone.dart'
+    if (dart.library.js_interop) 'browser_timezone_web.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -58,6 +61,7 @@ class AeroVision extends StatefulWidget {
 class _AeroVisionState extends State<AeroVision> {
   final navigator = GlobalKey<NavigatorState>();
   late final DashboardApi api = DashboardApi(FirebaseAuth.instance);
+  late final PreferencesStore preferences = PreferencesStore(api);
   StreamSubscription<User?>? authSubscription;
   StreamSubscription<void>? updates;
   Json? me;
@@ -69,6 +73,7 @@ class _AeroVisionState extends State<AeroVision> {
   @override
   void initState() {
     super.initState();
+    preferences.addListener(updateAppearance);
     authSubscription = api.auth.authStateChanges().listen((_) {
       if (!authenticating) unawaited(refresh());
     });
@@ -84,13 +89,19 @@ class _AeroVisionState extends State<AeroVision> {
       error = null;
       loading = true;
     });
+    preferences.clear();
     if (api.auth.currentUser == null) {
       setState(() => loading = false);
       return;
     }
     try {
       final result = await api.request('GET', '/me');
+      final settings = await api.request(
+        'GET',
+        '/settings?timezone=${Uri.encodeQueryComponent(browserTimezone())}',
+      );
       if (!mounted || current != generation) return;
+      preferences.accept(settings);
       setState(() => me = result);
       api.startUpdates();
     } on ApiException catch (failure) {
@@ -148,13 +159,20 @@ class _AeroVisionState extends State<AeroVision> {
       error = null;
       loading = true;
     });
+    preferences.clear();
     await api.auth.signOut();
+  }
+
+  void updateAppearance() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     unawaited(authSubscription?.cancel());
     unawaited(updates?.cancel());
+    preferences.removeListener(updateAppearance);
+    preferences.dispose();
     api.dispose();
     super.dispose();
   }
@@ -171,6 +189,15 @@ class _AeroVisionState extends State<AeroVision> {
         scaffoldBackgroundColor: const Color(0xFFF4F8FA),
         useMaterial3: true,
       ),
+      darkTheme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF58C4D1),
+          brightness: Brightness.dark,
+        ),
+        scaffoldBackgroundColor: const Color(0xFF0C1A23),
+        useMaterial3: true,
+      ),
+      themeMode: preferences.theme == 'dark' ? ThemeMode.dark : ThemeMode.light,
       home: loading
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : user == null
@@ -197,10 +224,13 @@ class _AeroVisionState extends State<AeroVision> {
                 ),
               ),
             )
-          : GroupsPage(
+          : DashboardShell(
               key: ValueKey(user.uid),
               api: api,
               me: me!,
+              preferences: preferences,
+              profileSaved: (profile) =>
+                  setState(() => me = {...me!, 'user': profile}),
               refreshProfile: refresh,
               signOut: signOut,
             ),

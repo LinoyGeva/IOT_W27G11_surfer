@@ -64,6 +64,22 @@ async function account(role = "surfer", verified = true) {
 }
 const group = (coach, name = "Synthetic training group") =>
   api(coach, "POST", "/groups", { group_name: name });
+async function signInAgain(user) {
+  const response = await fetch(
+    `${authBase}/accounts:signInWithPassword?key=emulator-key`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: user.email,
+        password: "Synthetic-test-password-123!",
+        returnSecureToken: true,
+      }),
+    },
+  );
+  assert.equal(response.status, 200);
+  user.token = (await response.json()).idToken;
+}
 async function request(coach, member, groupId) {
   const invitation = await api(coach, "POST", `/groups/${groupId}/invite`, {});
   return api(member, "POST", `/groups/${groupId}/requests`, {
@@ -343,6 +359,7 @@ test("ordinary coaches and unassigned admins cannot manage membership", async ()
     404,
   );
   await provisionAdmin(project, other.uid, "Synthetic admin");
+  await signInAgain(other);
   await api(other, "POST", `/groups/${created.group_id}/invite`, {}, 404);
 });
 
@@ -576,6 +593,7 @@ test("admin provisioning keeps a stable UUID and does not bypass session privacy
   );
   assert.equal(first.user_id, admin.user.user_id);
   assert.equal(first.user_id, second.user_id);
+  await signInAgain(admin);
   assert.equal((await api(admin, "GET", "/me")).user.user_type, "admin");
   const surfer = await account();
   await api(
@@ -668,6 +686,9 @@ test("Firestore rules deny direct reads, queries and writes for anonymous users 
       "sessions/private/atlas_samples/private",
       "system_logs/private",
       "cleanup_jobs/private",
+      "user_settings/private",
+      "users/private/layouts/telemetry_live_single",
+      "users/private/default_share_groups/private",
     ]) {
       assert.equal(
         (await fetch(`${firestore}/${path}`, { headers })).status,
@@ -699,6 +720,268 @@ test("Firestore rules deny direct reads, queries and writes for anonymous users 
       403,
     );
   }
+});
+
+test("settings persist for every role across sign-in and independent clients", async () => {
+  for (const role of ["coach", "surfer", "admin"]) {
+    const user = await account(role === "admin" ? "coach" : role);
+    if (role === "admin") {
+      await provisionAdmin(project, user.uid, "Synthetic admin");
+      await signInAgain(user);
+    }
+    const first = await api(user, "GET", "/settings?timezone=Asia%2FJerusalem");
+    assert.equal(first.settings.speed_unit, "kmh");
+    assert.equal(first.settings.theme, "light");
+    assert.equal(first.settings.timezone, "Asia/Jerusalem");
+    const saved = await api(user, "PATCH", "/settings", {
+      expected_revision: 0,
+      theme: "dark",
+      speed_unit: "knt",
+      timezone: "Europe/London",
+      data_preferences: {
+        ...first.settings.data_preferences,
+        recent_window_minutes: 15,
+      },
+    });
+    assert.equal(saved.settings.revision, 1);
+    const login = await fetch(
+      `${authBase}/accounts:signInWithPassword?key=emulator-key`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: user.email,
+          password: "Synthetic-test-password-123!",
+          returnSecureToken: true,
+        }),
+      },
+    );
+    const token = (await login.json()).idToken;
+    const otherClient = await api(
+      { token },
+      "GET",
+      "/settings?timezone=America%2FNew_York",
+    );
+    assert.deepEqual(otherClient.settings, saved.settings);
+    const stranger = await account();
+    assert.equal(
+      (await api(stranger, "GET", "/settings")).settings.theme,
+      "light",
+    );
+    await api(
+      user,
+      "PATCH",
+      "/settings",
+      { expected_revision: 1, theme: "light", user_id: stranger.user.user_id },
+      422,
+    );
+  }
+});
+
+test("concurrent settings saves return one conflict and never silently overwrite", async () => {
+  const user = await account();
+  await api(user, "GET", "/settings");
+  const responses = await Promise.all(
+    ["dark", "light"].map((theme) =>
+      fetch(`${base}/settings`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ expected_revision: 0, theme }),
+      }),
+    ),
+  );
+  assert.deepEqual(
+    responses.map((response) => response.status).sort(),
+    [200, 409],
+  );
+  const current = await api(user, "GET", "/settings");
+  await api(
+    user,
+    "PATCH",
+    "/settings",
+    { expected_revision: 0, speed_unit: "mps" },
+    409,
+  );
+  assert.deepEqual(
+    (await api(user, "GET", "/settings")).settings,
+    current.settings,
+  );
+});
+
+test("settings reject invalid fields and protect administrator log defaults", async () => {
+  const user = await account("coach");
+  const original = await api(user, "GET", "/settings");
+  const preferences = original.settings.data_preferences;
+  for (const fields of [
+    { speed_unit: "knots" },
+    { timezone: "IST" },
+    { timezone: "Invalid/Zone" },
+    { data_preferences: { ...preferences, default_metrics: ["unknown"] } },
+    { data_preferences: { ...preferences, precision_by_metric: { speed: 4 } } },
+    { data_preferences: { ...preferences, server_limit: 999999 } },
+  ]) {
+    await api(
+      user,
+      "PATCH",
+      "/settings",
+      { expected_revision: 0, ...fields },
+      422,
+    );
+  }
+  const admin = await account("coach");
+  await api(admin, "GET", "/settings");
+  await provisionAdmin(project, admin.uid, "Synthetic admin");
+  await signInAgain(admin);
+  const adminSettings = await api(admin, "GET", "/settings");
+  const log = adminSettings.settings.data_preferences.log_display;
+  assert.ok(log.level_filters.includes("UNKNOWN"));
+  await api(
+    user,
+    "PATCH",
+    "/settings",
+    {
+      expected_revision: 0,
+      data_preferences: { ...preferences, log_display: log },
+    },
+    403,
+  );
+  await api(
+    admin,
+    "PATCH",
+    "/settings",
+    {
+      expected_revision: 0,
+      data_preferences: {
+        ...adminSettings.settings.data_preferences,
+        log_display: { ...log, visible_columns: ["password"] },
+      },
+    },
+    422,
+  );
+  await api(admin, "PATCH", "/settings", {
+    expected_revision: 0,
+    data_preferences: {
+      ...adminSettings.settings.data_preferences,
+      log_display: { ...log, wrap_messages: true, level_filters: ["ERROR"] },
+    },
+  });
+  assert.deepEqual(
+    (await api(user, "GET", "/settings")).settings,
+    original.settings,
+  );
+});
+
+test("sharing defaults are surfer-only, membership-checked and share settings concurrency", async () => {
+  const head = await account("coach");
+  const surfer = await account();
+  const created = await group(head);
+  const membership = await approve(head, surfer, created.group_id);
+  const first = await api(surfer, "GET", "/settings");
+  assert.deepEqual(
+    (await api(surfer, "GET", "/sharing-defaults")).group_ids,
+    [],
+  );
+  await api(head, "GET", "/sharing-defaults", undefined, 403);
+  await api(
+    surfer,
+    "PUT",
+    "/sharing-defaults",
+    {
+      group_ids: [randomUUID()],
+      expected_settings_revision: first.settings.revision,
+    },
+    422,
+  );
+  const shared = await api(surfer, "PUT", "/sharing-defaults", {
+    group_ids: [created.group_id],
+    expected_settings_revision: 0,
+  });
+  assert.equal(shared.settings_revision, 1);
+  await api(
+    surfer,
+    "PATCH",
+    "/settings",
+    { theme: "dark", expected_revision: 0 },
+    409,
+  );
+  await api(surfer, "PATCH", "/settings", {
+    theme: "dark",
+    expected_revision: 1,
+  });
+  await api(
+    surfer,
+    "PUT",
+    "/sharing-defaults",
+    { group_ids: [], expected_settings_revision: 1 },
+    409,
+  );
+  await api(
+    head,
+    "PATCH",
+    `/groups/${created.group_id}/members/${surfer.user.user_id}`,
+    { action: "remove", expected_revision: membership.revision },
+  );
+  assert.deepEqual(
+    (await api(surfer, "GET", "/sharing-defaults")).group_ids,
+    [],
+  );
+  await eventually(
+    async () =>
+      (
+        await db
+          .doc(`membership_cleanup/${created.group_id}_${surfer.user.user_id}`)
+          .get()
+      ).get("status") === "done",
+  );
+  const current = await api(surfer, "GET", "/settings");
+  await api(
+    surfer,
+    "PUT",
+    "/sharing-defaults",
+    {
+      group_ids: [created.group_id],
+      expected_settings_revision: current.settings.revision,
+    },
+    422,
+  );
+});
+
+test("saved layouts are role-scoped, private and reset without revision reuse", async () => {
+  const surfer = await account();
+  const coach = await account("coach");
+  assert.equal((await api(surfer, "GET", "/layouts")).items.length, 2);
+  assert.equal((await api(coach, "GET", "/layouts")).items.length, 4);
+  await api(surfer, "GET", "/layouts/telemetry_live_single", undefined, 403);
+  await api(
+    coach,
+    "POST",
+    "/layouts/admin_logs_live/reset",
+    { expected_revision: 0 },
+    403,
+  );
+  const context = "telemetry_history_single";
+  const original = await api(surfer, "GET", `/layouts/${context}`);
+  assert.equal(original.revision, 0);
+  const saved = await api(surfer, "POST", `/layouts/${context}/reset`, {
+    expected_revision: 0,
+  });
+  assert.equal(saved.revision, 1);
+  await api(
+    surfer,
+    "POST",
+    `/layouts/${context}/reset`,
+    { expected_revision: 0 },
+    409,
+  );
+  assert.equal((await api(coach, "GET", `/layouts/${context}`)).revision, 0);
+  const reset = await api(surfer, "POST", `/layouts/${context}/reset`, {
+    expected_revision: 1,
+  });
+  assert.equal(reset.revision, 2);
+  assert.equal(reset.layout_id, saved.layout_id);
 });
 
 test("real upload routes are disconnected", async () => {

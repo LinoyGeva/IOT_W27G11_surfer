@@ -1,6 +1,6 @@
 # Cloud service
 
-Phase 1 implements accounts and groups using **Firebase Authentication**, **Cloud
+The backend implements accounts, groups and Settings using **Firebase Authentication**, **Cloud
 Firestore**, **Firebase Hosting**, and a **TypeScript/Node.js 22 backend on Cloud
 Functions Gen 2**. Application data passes through authenticated REST operations;
 direct client Firestore access is denied by [rules](firestore.rules), including
@@ -24,8 +24,9 @@ npm run emulators
 ```
 
 Open **http://127.0.0.1:5050**. The Emulator UI is at
-**http://127.0.0.1:4000**; Authentication is on 9099, Firestore on 8080 and
+**http://127.0.0.1:4000**; Authentication is on 9099, Firestore on 8280 and
 Functions on 5001. Hosting uses 5050 to avoid the Mac service on port 5000.
+Firestore uses 8280 (websocket 9350) to leave the earlier emulator on 8080 untouched.
 The default project is `demo-aerovision`; emulators do not need service credentials
 or a Firebase login. Verification and reset emails appear as local emulator
 action links rather than being sent to a real inbox.
@@ -49,7 +50,7 @@ the application profile afterward. Registration retries reuse the UUID and do
 not change a saved role. A missing profile returns `PROFILE_REQUIRED` so the
 client can recover an interrupted registration.
 
-| Route | Phase 1 behavior |
+| Route | Behavior |
 | --- | --- |
 | `POST /registration` | Coach/surfer application profile only |
 | `GET /me`, `PATCH /me` | Own identity/profile; update display name only |
@@ -66,6 +67,10 @@ client can recover an interrupted registration.
 | `POST /groups/{id}/head-coach-transfer` | Atomically assign another approved coach |
 | `GET /groups/events` | Authorized SSE invalidations, with reconnect/reconciliation |
 | `GET /sessions/{id}` | Metadata only, to establish the session authorization boundary |
+| `GET /settings`, `PATCH /settings` | Own preferences; revision-checked display changes |
+| `GET /sharing-defaults`, `PUT /sharing-defaults` | Surfer-only approved-group defaults; same settings revision |
+| `GET /layouts`, `GET /layouts/{context}` | Own permitted layout contexts and documents |
+| `POST /layouts/{context}/reset` | Revision-checked reset to defaults; revision is never reused |
 
 Lists return `items` and `next_cursor`; default page size is 50, maximum 100.
 Own group lists include approved memberships and pending requests only.
@@ -107,6 +112,29 @@ The [Firestore indexes](firestore.indexes.json) support the implemented membersh
 lists, common-group checks and cleanup queries. Emulator tests do not establish
 production index readiness, billing, deployed IAM or physical-device behavior.
 
+## Settings persistence
+
+`GET /settings` creates missing settings once, with an optional `timezone` query
+for the browser's initial timezone. Later reads never replace a saved timezone.
+Defaults and role-specific options come from the shared preference/metric
+catalogs. Saves validate the complete submitted fields, compare the revision
+transactionally and increment it only after a successful write. Unknown metrics,
+out-of-range precision, invalid timezones, arbitrary fields and unauthorized log
+preferences are rejected. No settings/layout write grants telemetry access.
+
+Sharing-default writes validate current approved memberships transactionally,
+replace only the default list and advance `user_settings.revision` and
+`updated_at` together. Membership cleanup uses the same settings document so
+concurrent writers cannot restore removed access. Existing sessions are untouched
+by these preference writes. New-session initialization, per-session sharing and
+bulk apply are not connected yet.
+
+Layout contexts are role-scoped on every read/reset. Missing layouts return
+revision 0 and empty defaults; resetting writes the next revision, retaining a
+stable layout UUID. Editing/saving custom widgets is Phase 5. The current query
+patterns reuse the existing indexes; global deny-all Firestore rules also cover
+settings, layouts and default-sharing subcollections.
+
 ## Trusted admin provisioning
 
 Use an existing verified, enabled Firebase Auth account, either without an
@@ -116,7 +144,7 @@ in place because that would conflict with their session/membership role.
 With the interactive emulators running, from `cloud/`:
 
 ```sh
-FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run provision-admin -- --project demo-aerovision --uid AUTH_UID --name "Administrator"
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8280 npm run provision-admin -- --project demo-aerovision --uid AUTH_UID --name "Administrator"
 ```
 
 The script preserves an existing application UUID and revokes refresh tokens;
@@ -178,11 +206,14 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 19 emulator tests cover registration restrictions, authentication, verified
+The 24 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
-revocation, direct Firestore denial and disconnected uploads. Flutter checks and
+revocation, direct Firestore denial, settings persistence across sign-ins and
+independent clients for all roles, concurrent-save conflicts, input/role validation,
+sharing-default concurrency, private layout resets and disconnected uploads. Admin
+tests sign in again after provisioning to respect refresh-token revocation. Flutter checks and
 their coverage are documented in the [client guide](../flutter_app/README.md).
 
 Runtime dependency audit reports zero vulnerabilities. The development-only

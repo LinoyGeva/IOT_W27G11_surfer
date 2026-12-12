@@ -2,7 +2,7 @@
 
 The dashboard JSON models live in
 [dashboard.schema.json](dashboard.schema.json) and a shared
-[metric registry](metrics.json). Phase 1 validates account/group API inputs against
+[metric registry](metrics.json). Account, group and Settings API inputs validate against
 this schema. Telemetry models remain proposed until the controller teammate
 confirms them; there is no connected Pi ingestion. Use a schema
 fragment such as `dashboard.schema.json#/$defs/AtlasSample` to validate a model.
@@ -18,6 +18,16 @@ Membership responses include `revision`; review, withdrawal and leave operations
 require `expected_revision` so stale dialogs cannot act on a resubmitted request.
 Group names contain 1–100 trimmed characters. Invitations expire after 24 hours
 and are invalidated when the Head Coach changes.
+
+The [preference catalog](preferences.json) owns default metrics/precision, chart
+windows, log display defaults and permitted layout contexts. The backend returns
+role-filtered options to the client so it does not maintain a second catalog.
+Settings edits compare `expected_revision`; sharing defaults use
+`expected_settings_revision` against the same document revision. Log preferences
+are admin-only and sharing defaults are surfer-only. Settings never grant data
+access or overwrite explicit widget configurations. Layout reset advances its
+own revision instead of deleting it and reusing an old version number. Default
+layout documents are empty until telemetry/log widgets are introduced.
 
 The metric registry owns display keys, labels, source fields, units and precision
 limits. Speed conversions use m/s × 3.6 for km/h and m/s × 3600 / 1852 for knots.

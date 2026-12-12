@@ -9,7 +9,8 @@ Garmin HR band, Vakaros Atlas and Maverick HUD, with an explicit optional simula
 Session recording and cloud upload remain unimplemented. Team members:
 pending confirmation.
 
-Dashboard Phase 1 implements accounts, groups and authorization in Flutter web
+Dashboard Phase 2 adds role navigation, light/dark appearance and database-backed
+Settings to the existing accounts, groups and authorization in Flutter web
 and a Firebase backend, verified locally with Firebase Emulators. See the
 [local run instructions](cloud/README.md#run-locally). The telemetry
 [contracts](contracts/README.md) and collection mapping remain proposed until
@@ -66,9 +67,9 @@ Planned quantities for one rider; equipment availability remains to be confirmed
 | Maverick test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JDK 25.0.3 |
 | Vakaros test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36; [test results and manual checks](<Unit Tests/vakaros_atlas/README.md#verification-status>) |
 | Maverick SDK and device firmware | SDK 2.6.2; firmware reported by SDK: 124; handshake, IMU read, visible HUD write and Pi HUD preview verified; [bench limitations](<Unit Tests/maverick/README.md>) |
-| Flutter web client | Flutter 3.50.0, Dart 3.14.0; analyzer, 6 widget tests and release web build passed; [client guide](flutter_app/README.md) |
-| Firebase backend | Node.js 22.24.0, TypeScript 7.0.2, Admin SDK 14.6.0, Functions SDK 7.4.0, CLI 15.38.1, Firestore emulator 1.22.0, JBR 25.0.3; 19 emulator tests passed; [backend guide](cloud/README.md#verification) |
-| Dashboard contract checks | Python 3.9.6, jsonschema 4.25.1; 11 synthetic contract checks passed; [command and limitations](contracts/README.md#verification) |
+| Flutter web client | Flutter 3.50.0, Dart 3.14.0; analyzer, 20 widget tests and release web build passed; [client guide](flutter_app/README.md) |
+| Firebase backend | Node.js 22.24.0, TypeScript 7.0.2, Admin SDK 14.6.0, Functions SDK 7.4.0, CLI 15.38.1, Firestore emulator 1.22.0, JBR 25.0.3; 24 emulator tests passed; [backend guide](cloud/README.md#verification) |
+| Dashboard contract checks | Python 3.9.6, jsonschema 4.25.1; 13 synthetic contract checks passed; [command and limitations](contracts/README.md#verification) |
 
 Record versions after successful builds and device tests.
 

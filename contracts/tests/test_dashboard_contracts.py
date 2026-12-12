@@ -34,6 +34,30 @@ class DashboardContractsTest(unittest.TestCase):
     def test_schema_is_valid(self):
         Draft202012Validator.check_schema(SCHEMA)
 
+    def test_settings_inputs_reject_ownership_and_unbounded_preferences(self):
+        self.assert_valid("SettingsPatch", {"expected_revision": 0, "theme": "dark"})
+        self.assert_invalid("SettingsPatch", {"expected_revision": 0})
+        self.assert_invalid("SettingsPatch", {"expected_revision": 0, "theme": "dark", "user_id": USER_ID})
+        self.assert_invalid("SettingsPatch", {"expected_revision": -1, "speed_unit": "kmh"})
+        self.assert_invalid("SharingDefaultsWrite", {"expected_settings_revision": 0, "group_ids": [GROUP_ID, GROUP_ID]})
+        self.assert_valid("LayoutReset", {"expected_revision": 0})
+
+    def test_preference_catalog_agrees_with_metric_and_role_contracts(self):
+        preferences = json.loads((CONTRACTS / "preferences.json").read_text())
+        data = {"schema_version": 1, "default_metrics": preferences["default_metrics"],
+                "precision_by_metric": preferences["precision_by_metric"],
+                "recent_window_minutes": preferences["recent_window_minutes"],
+                "log_display": preferences["log_defaults"]}
+        self.assert_valid("DataPreferences", data)
+        self.assertTrue(set(data["default_metrics"]).issubset(REGISTRY["metrics"]))
+        self.assertEqual(preferences["recent_windows"], SCHEMA["$defs"]["DataPreferences"]["properties"]["recent_window_minutes"]["enum"])
+        self.assertEqual(set(preferences["speed_units"]), set(REGISTRY["metrics"]["speed"]["display_units"]))
+        for context, configuration in preferences["contexts"].items():
+            if context.startswith("admin_logs_"):
+                self.assertEqual(configuration["roles"], ["admin"])
+            if context.startswith("telemetry_live_"):
+                self.assertNotIn("surfer", configuration["roles"])
+
     def test_registration_never_accepts_admin_or_caller_identity(self):
         profile = {"display_name": "Demo Coach", "user_type": "coach"}
         self.assert_valid("RegistrationProfile", profile)
