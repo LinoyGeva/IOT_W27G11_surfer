@@ -9,7 +9,7 @@ import 'layout_surface.dart';
 import 'live_store.dart';
 import 'preferences.dart';
 import 'telemetry_widgets.dart';
-import 'ui.dart';
+import 'telemetry_status.dart';
 
 class LiveView extends StatefulWidget {
   const LiveView({
@@ -218,16 +218,13 @@ class _LiveViewState extends State<LiveView> {
           ],
         ),
         const SizedBox(height: 12),
-        Text(
-          'Transport: ${store.transport} · ${store.loading
-              ? 'Catching up…'
-              : store.current
-              ? 'Data synchronized'
-              : 'Data not current'}',
+        TelemetryStatus(
+          transport: store.transport,
+          busy: store.loading && store.display == null,
+          notice: store.notice,
+          error: store.error,
+          retry: () => store.refresh(force: true),
         ),
-        if (store.notice != null) Text(store.notice!),
-        if (store.error != null)
-          ErrorNotice(store.error!, retry: () => store.refresh(force: true)),
         if (store.ids.isEmpty)
           const Text(
             'No accessible sessions remain. Change selection to continue.',

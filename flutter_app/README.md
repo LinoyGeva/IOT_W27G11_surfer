@@ -105,11 +105,23 @@ failure remains local. Returning to Live reloads its saved layout, including res
 made in Settings.
 
 Phase 6 adds **Open view** to History for coaches, administrators and surfers.
-It provides one shared playback cursor, Play/Pause, timeline seek, 0.25/0.5/1/2/4x
-rates, ten-second jumps, focused sample steps, Go to time, segment bounds, Loop
-and Reset range. All widgets use the committed cursor together; loading a new
-position shows placeholders instead of values from another time. A new seek can
-supersede a pending request. Charts have a shared cursor marker and preserve gaps.
+History loads the complete selected recordings in batches, then opens **Variable
+graphs** with one full-range plot per registered variable. Scroll vertically among
+plots; tap or drag horizontally on a graph, or use the common timeline, to position
+all values at one UTC time. Play/Pause, 0.25/0.5/1/2/4x rates, ten-second jumps,
+focused sample steps, Go to time, segments, Loop and Reset range all run locally.
+There are no per-tick or seek requests and no loading placeholders while scrubbing.
+Curves preserve gaps and nulls; numbers never interpolate or use future samples.
+
+**Dashboard** keeps the saved single/multi layout editor and logical source slots.
+Its historical charts also use the full range; their configuration explains this
+instead of offering a Live window. Live keeps its configurable 1/5/15-minute windows.
+Background permission/version checks reload samples only when a recording changes.
+Manual Refresh records forces a complete reload. Cached raw samples stay in memory
+and are cleared on revocation, hiding or closing. Status/progress/messages reserve
+their space, preserving plot positions and scroll offset as updates arrive.
+Browser loading limits and late-upload detection are specified in the
+[backend playback guide](../cloud/README.md#historical-playback).
 
 Go to time and segment inputs accept `YYYY-MM-DD HH:mm:ss` in the saved display
 timezone, or an ISO timestamp with explicit `Z`/UTC offset. Invalid calendar dates
@@ -172,10 +184,12 @@ duplicate/configure/remove/undo, defaults, local Cancel, failed/conflicting save
 review/reload, actual drag placement, Escape, discard prompts, role-filtered
 catalogs at all three widths, isolated widget errors, stable empty source slots,
 and independent/deduplicated chart windows. Playback tests cover atomic shared
-cursors, stale seeks, monotonic rates, in-flight pause/rate changes, endpoint
-clamping, segments/loop, overlap changes, bounded chart caching, buffered-data
-refresh, revocation, watcher cleanup, timezone/DST validation, date dialog errors
-and narrow/wide controls.
+cursors, whole-session pagination and adjacent 24-hour chunks, ID deduplication,
+no requests during scrubbing/playback, monotonic rates, endpoint clamping,
+segments/loop, overlap changes, version-based reloads, batch cancellation and
+atomic publication, raw-cache revocation, loading limits, timezone/DST validation,
+date dialog errors, graph tap/drag, full-range configuration and fixed plot/scroll
+geometry during updates at narrow/wide widths.
 Server security is
 exercised separately by the backend emulator suite. Browser rendering of sign-in
 and the connected Groups/email-verification state was observed locally in Phase 1.

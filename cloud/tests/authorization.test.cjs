@@ -2185,3 +2185,56 @@ test("shared surfer history is reauthorized on REST and every live invalidation"
     await reader.cancel();
   }
 });
+
+test("history manifests authorize the complete selection and expose versions without sample values", async () => {
+  const { owner, coach, id } = await endedFixture();
+  await sample(id, "atlas", historyAt, { sog_mps: 4 });
+  const path = `/history/manifest?session_ids=${id}`;
+  const first = await api(owner, "GET", path);
+  validate("HistoryManifest", first);
+  assert.equal(first.items[0].metadata.session.session_id, id);
+  assert.equal(first.items[0].latest, undefined);
+  assert.equal(first.metrics.speed.field, "sog_mps");
+  await api(coach, "GET", path);
+  await db.doc(`sessions/${id}`).update({ last_received_at: Timestamp.now() });
+  const updated = await api(owner, "GET", path);
+  assert.notEqual(updated.items[0].data_version, first.items[0].data_version);
+  assert.equal(
+    (await api(owner, "GET", path)).items[0].data_version,
+    updated.items[0].data_version,
+  );
+  const privateOwner = await account(),
+    privateId = await seedSession(privateOwner, true);
+  await api(
+    coach,
+    "GET",
+    `/history/manifest?session_ids=${id},${privateId}`,
+    undefined,
+    404,
+  );
+  await api(null, "GET", path, undefined, 401);
+});
+test("history manifest and raw batch pages revoke shared access together", async () => {
+  const { coach, owner, created, id } = await endedFixture();
+  const peer = await account();
+  await approve(coach, peer, created.group_id);
+  await db
+    .doc(`sessions/${id}/group_access/${created.group_id}`)
+    .set({ group_id: created.group_id });
+  await api(peer, "GET", `/history/manifest?session_ids=${id}`);
+  await api(
+    peer,
+    "GET",
+    `/sessions/${id}/samples?${rawRange("atlas", historyAt, historyAt + 120000)}`,
+  );
+  await db.doc(`sessions/${id}/group_access/${created.group_id}`).delete();
+  await api(peer, "GET", `/history/manifest?session_ids=${id}`, undefined, 404);
+  await api(
+    peer,
+    "GET",
+    `/sessions/${id}/samples?${rawRange("atlas", historyAt, historyAt + 120000)}`,
+    undefined,
+    404,
+  );
+  await api(owner, "GET", `/history/manifest?session_ids=${id}`);
+});

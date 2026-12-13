@@ -79,7 +79,9 @@ and gap markers; their declared units are storage units. Numeric cards use the
 independent latest original stream samples, never aggregated chart values.
 Every read and live invalidation enforces current authorization, including all
 sessions in a multi-surfer request.
-Historical playback uses `HistoryQuery`/`HistorySnapshot` and
+Historical viewing initializes with `HistoryManifest`, recording versions and the
+shared `StreamPolicies`. The current client batches raw pages and computes local
+playback and full-range charts; server equivalents use `HistoryQuery`/`HistorySnapshot` and
 `HistoryStepQuery`/`HistoryStepResult`. Snapshots share latest-stream models;
 `availability: stale` explicitly suppresses historical numbers beyond stream age
 limits. Cursor authorization, ended state, full-date positive overlap and

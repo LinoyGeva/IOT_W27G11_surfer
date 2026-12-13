@@ -8,9 +8,11 @@ class WidgetConfiguration extends StatefulWidget {
     super.key,
     required this.widget,
     required this.preferences,
+    this.history = false,
   });
   final Json widget;
   final PreferencesStore preferences;
+  final bool history;
   @override
   State<WidgetConfiguration> createState() => _WidgetConfigurationState();
 }
@@ -154,7 +156,9 @@ class _WidgetConfigurationState extends State<WidgetConfiguration> {
                   () => settings['unit'] = value == '' ? null : value,
                 ),
               ),
-            if (settings.containsKey('window_minutes'))
+            if (settings.containsKey('window_minutes') && widget.history)
+              const Text('History charts show the full recorded range.'),
+            if (settings.containsKey('window_minutes') && !widget.history)
               dropdown('Time window', settings['window_minutes'], {
                 1: '1 minute',
                 5: '5 minutes',

@@ -136,7 +136,7 @@ class TelemetryWidgets {
         '$title${config['metric'] == 'heel' || config['metric'] == 'trim' ? ' · raw degrees' : ''}',
         [
           Text(
-            '${history ? 'Recorded · ' : ''}${config['window_minutes']} minute window${config['unit'] == null ? '' : ' · widget unit override'}',
+            '${history ? 'Full recorded range' : '${config['window_minutes']} minute window'}${config['unit'] == null ? '' : ' · widget unit override'}',
           ),
           if (split &&
               selected.length > 1 &&

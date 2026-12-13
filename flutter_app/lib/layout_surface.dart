@@ -125,6 +125,7 @@ class LayoutSurfaceState extends State<LayoutSurface> {
       builder: (_) => WidgetConfiguration(
         widget: widgetDefinition,
         preferences: widget.preferences,
+        history: widget.screenContext.startsWith('telemetry_history_'),
       ),
     );
     if (settings != null && mounted) {

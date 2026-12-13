@@ -96,86 +96,7 @@
         "common_end": {
           "$ref": "#/$defs/Timestamp"
         },
-        "stream_policy": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "atlas",
-            "heart_rate",
-            "motion"
-          ],
-          "properties": {
-            "atlas": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "fresh_ms",
-                "stale_ms",
-                "future_tolerance_ms"
-              ],
-              "properties": {
-                "fresh_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "stale_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "future_tolerance_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            },
-            "heart_rate": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "fresh_ms",
-                "stale_ms",
-                "future_tolerance_ms"
-              ],
-              "properties": {
-                "fresh_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "stale_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "future_tolerance_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            },
-            "motion": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "fresh_ms",
-                "stale_ms",
-                "future_tolerance_ms"
-              ],
-              "properties": {
-                "fresh_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "stale_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "future_tolerance_ms": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              }
-            }
-          }
-        },
+        "stream_policy": {"$ref": "#/$defs/StreamPolicies"},
         "items": {
           "type": "array",
           "minItems": 1,
@@ -221,6 +142,161 @@
         },
         "moved": {
           "type": "boolean"
+        }
+      }
+    },
+    "StreamPolicies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "atlas",
+        "heart_rate",
+        "motion"
+      ],
+      "properties": {
+        "atlas": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fresh_ms",
+            "stale_ms",
+            "future_tolerance_ms"
+          ],
+          "properties": {
+            "fresh_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "future_tolerance_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "heart_rate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fresh_ms",
+            "stale_ms",
+            "future_tolerance_ms"
+          ],
+          "properties": {
+            "fresh_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "future_tolerance_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "motion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fresh_ms",
+            "stale_ms",
+            "future_tolerance_ms"
+          ],
+          "properties": {
+            "fresh_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "future_tolerance_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "HistoryManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "common_start",
+        "common_end",
+        "stream_policy",
+        "metrics",
+        "items"
+      ],
+      "properties": {
+        "common_start": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "common_end": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "stream_policy": {
+          "$ref": "#/$defs/StreamPolicies"
+        },
+        "metrics": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "stream",
+              "field",
+              "label",
+              "storage_unit"
+            ],
+            "properties": {
+              "stream": {
+                "enum": [
+                  "atlas",
+                  "heart_rate",
+                  "motion"
+                ]
+              },
+              "field": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "storage_unit": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "metadata",
+              "data_version"
+            ],
+            "properties": {
+              "metadata": {
+                "$ref": "#/$defs/SessionMetadata"
+              },
+              "data_version": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          }
         }
       }
     },

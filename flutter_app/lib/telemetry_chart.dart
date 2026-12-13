@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'telemetry_values.dart';
@@ -17,6 +18,7 @@ class TelemetryChart extends StatelessWidget {
     required this.names,
     this.legend = true,
     this.cursor,
+    this.onSeek,
   });
   final Map<String, Json> series;
   final Map<String, Color> colors;
@@ -24,6 +26,7 @@ class TelemetryChart extends StatelessWidget {
   final String metric, speedUnit, unit;
   final bool legend;
   final DateTime? cursor;
+  final ValueChanged<DateTime>? onSeek;
   @override
   Widget build(BuildContext context) {
     final count = series.values.fold<int>(
@@ -36,7 +39,7 @@ class TelemetryChart extends StatelessWidget {
         Text('$unit · min/max envelope · gaps retained'),
         if (count == 0)
           const SizedBox(
-            height: 180,
+            height: 220,
             child: Center(child: Text('No samples in this window.')),
           )
         else
@@ -46,16 +49,52 @@ class TelemetryChart extends StatelessWidget {
             child: SizedBox(
               height: 220,
               width: double.infinity,
-              child: CustomPaint(
-                painter: _ChartPainter(
-                  series,
-                  colors,
-                  metric,
-                  speedUnit,
-                  Theme.of(context).colorScheme.onSurface,
-                  Theme.of(context).dividerColor,
-                  cursor,
-                ),
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  void seek(double x) {
+                    if (series.isEmpty || onSeek == null) return;
+                    final first = series.values.first;
+                    final from = DateTime.parse(first['from'] as String),
+                        to = DateTime.parse(first['to'] as String);
+                    final fraction =
+                        ((x - 54) / math.max(1, bounds.maxWidth - 66)).clamp(
+                          0.0,
+                          1.0,
+                        );
+                    onSeek!(
+                      from.add(
+                        Duration(
+                          microseconds:
+                              (to.difference(from).inMicroseconds * fraction)
+                                  .round(),
+                        ),
+                      ),
+                    );
+                  }
+
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: onSeek == null
+                        ? null
+                        : (event) => seek(event.localPosition.dx),
+                    onHorizontalDragUpdate: onSeek == null
+                        ? null
+                        : (event) => seek(event.localPosition.dx),
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _ChartPainter(
+                          series,
+                          colors,
+                          metric,
+                          speedUnit,
+                          Theme.of(context).colorScheme.onSurface,
+                          Theme.of(context).dividerColor,
+                          cursor,
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ),
@@ -238,5 +277,12 @@ class _ChartPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ChartPainter old) => true;
+  bool shouldRepaint(covariant _ChartPainter old) =>
+      old.metric != metric ||
+      old.speedUnit != speedUnit ||
+      old.foreground != foreground ||
+      old.grid != grid ||
+      old.cursor != cursor ||
+      !mapEquals(old.colors, colors) ||
+      !mapEquals(old.series, series);
 }

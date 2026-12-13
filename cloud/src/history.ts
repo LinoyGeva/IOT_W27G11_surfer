@@ -1,8 +1,14 @@
 import { Timestamp, Transaction } from "firebase-admin/firestore";
+import { createHash } from "node:crypto";
 import { db } from "./firebase";
 import { Identity, requireCondition } from "./models";
 import { readSession } from "./sessions";
-import { latestInTransaction, samples, streamPolicy } from "./telemetry";
+import {
+  latestInTransaction,
+  samples,
+  streamPolicy,
+  registry,
+} from "./telemetry";
 import { validate, timestamp } from "./validation";
 
 export function historySelection(query: Record<string, unknown>, step = false) {
@@ -85,6 +91,38 @@ export async function historySnapshot(
       common_end: Timestamp.fromMillis(to),
       stream_policy: streamPolicy,
       items,
+    };
+  });
+}
+
+// Lightweight permission/version checks let a loaded recording stay local while
+// still noticing buffered uploads. Every raw page is independently authorized.
+export async function historyManifest(
+  identity: Identity,
+  query: Record<string, unknown>,
+) {
+  validate("LiveQuery", query);
+  const ids = String(query.session_ids).split(",");
+  validate("LiveSessionIds", ids);
+  return db.runTransaction(async (tx) => {
+    const { views, from, to } = await authorizeHistory(identity, ids, tx);
+    return {
+      common_start: Timestamp.fromMillis(from),
+      common_end: Timestamp.fromMillis(to),
+      stream_policy: streamPolicy,
+      metrics: registry,
+      items: views.map((metadata) => ({
+        metadata,
+        data_version: createHash("sha256")
+          .update(
+            JSON.stringify([
+              metadata.session.started_at,
+              metadata.session.ended_at,
+              metadata.session.last_received_at,
+            ]),
+          )
+          .digest("hex"),
+      })),
     };
   });
 }

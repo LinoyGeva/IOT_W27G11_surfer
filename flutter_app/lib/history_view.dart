@@ -10,7 +10,9 @@ import 'layout_surface.dart';
 import 'playback_time.dart';
 import 'preferences.dart';
 import 'telemetry_widgets.dart';
-import 'ui.dart';
+import 'telemetry_chart.dart';
+import 'telemetry_values.dart';
+import 'telemetry_status.dart';
 
 class HistoryView extends StatefulWidget {
   const HistoryView({
@@ -42,7 +44,7 @@ class _HistoryViewState extends State<HistoryView> {
   );
   final surface = GlobalKey<LayoutSurfaceState>();
   Json? layout;
-  bool split = false, returning = false;
+  bool split = false, returning = false, graphs = true;
   DateTime? dragging;
   late List<String> reportedIds = [...widget.ids];
   static const palette = [
@@ -205,7 +207,10 @@ class _HistoryViewState extends State<HistoryView> {
     listenable: store,
     builder: (_, _) {
       final ready =
-          store.cursor != null && store.start != null && store.end != null;
+          store.snapshot != null &&
+          store.cursor != null &&
+          store.start != null &&
+          store.end != null;
       return ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -229,7 +234,9 @@ class _HistoryViewState extends State<HistoryView> {
                 label: const Text('Full screen'),
               ),
               OutlinedButton.icon(
-                onPressed: store.loading ? null : store.refresh,
+                onPressed: store.loading
+                    ? null
+                    : () => store.refresh(force: true),
                 icon: const Icon(Icons.refresh),
                 label: const Text('Refresh records'),
               ),
@@ -239,13 +246,13 @@ class _HistoryViewState extends State<HistoryView> {
           const Text(
             'Recorded data · one shared playback cursor. Gaps remain missing; buffered uploads are refreshed automatically.',
           ),
-          Text(
-            'Transport: ${store.transport}${store.loading ? ' · Loading requested position…' : ''}',
+          TelemetryStatus(
+            transport: store.transport,
+            busy: store.loading && store.snapshot == null,
+            error: store.error,
+            notice: store.notice,
+            retry: () => store.refresh(force: true),
           ),
-          if (store.notice != null) Text(store.notice!),
-          if (store.error != null)
-            ErrorNotice(store.error!, retry: store.refresh),
-          if (store.loading) const LinearProgressIndicator(),
           if (store.commonStart != null)
             Text(
               'Common range: ${formatTime(store.commonStart!.toIso8601String(), timezone)} – ${formatTime(store.commonEnd!.toIso8601String(), timezone)}',
@@ -253,10 +260,6 @@ class _HistoryViewState extends State<HistoryView> {
           if (store.cursor != null)
             SelectableText(
               'Playback time: ${formatTime(store.cursor!.toIso8601String(), timezone)}',
-            ),
-          if (dragging != null || store.loading && store.requested != null)
-            Text(
-              'Requested time: ${formatTime((dragging ?? store.requested!).toIso8601String(), timezone)}',
             ),
           if (ready) ...[
             Slider(
@@ -266,7 +269,7 @@ class _HistoryViewState extends State<HistoryView> {
                   .difference(store.start!)
                   .inMilliseconds
                   .toDouble(),
-              value: (dragging ?? store.requested ?? store.cursor!)
+              value: (dragging ?? store.cursor!)
                   .difference(store.start!)
                   .inMilliseconds
                   .toDouble()
@@ -281,6 +284,11 @@ class _HistoryViewState extends State<HistoryView> {
                 store.pause();
               },
               onChanged: (value) {
+                unawaited(
+                  store.seek(
+                    store.start!.add(Duration(milliseconds: value.round())),
+                  ),
+                );
                 setState(
                   () => dragging = store.start!.add(
                     Duration(milliseconds: value.round()),
@@ -306,34 +314,24 @@ class _HistoryViewState extends State<HistoryView> {
                     ? null
                     : store.playing
                     ? store.pause
-                    : store.loading
-                    ? null
                     : store.play,
                 icon: Icon(store.playing ? Icons.pause : Icons.play_arrow),
                 label: Text(store.playing ? 'Pause' : 'Play'),
               ),
               OutlinedButton(
-                onPressed: !ready || store.loading
-                    ? null
-                    : () => store.jump(-10),
+                onPressed: !ready ? null : () => store.jump(-10),
                 child: const Text('Back 10 s'),
               ),
               OutlinedButton(
-                onPressed: !ready || store.loading
-                    ? null
-                    : () => store.jump(10),
+                onPressed: !ready ? null : () => store.jump(10),
                 child: const Text('Forward 10 s'),
               ),
               OutlinedButton(
-                onPressed: !ready || store.loading
-                    ? null
-                    : () => store.step('previous'),
+                onPressed: !ready ? null : () => store.step('previous'),
                 child: const Text('Previous sample'),
               ),
               OutlinedButton(
-                onPressed: !ready || store.loading
-                    ? null
-                    : () => store.step('next'),
+                onPressed: !ready ? null : () => store.step('next'),
                 child: const Text('Next sample'),
               ),
               SizedBox(
@@ -409,18 +407,72 @@ class _HistoryViewState extends State<HistoryView> {
             ],
           ),
           const SizedBox(height: 12),
-          LayoutSurface(
-            key: surface,
-            api: widget.api,
-            screenContext: widget.ids.length == 1
-                ? 'telemetry_history_single'
-                : 'telemetry_history_multi',
-            preferences: widget.preferences,
-            render: render,
-            onDocument: (document) {
-              layout = document;
-              updateCharts();
-            },
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('Variable graphs'),
+                selected: graphs,
+                onSelected: (_) => setState(() => graphs = true),
+              ),
+              ChoiceChip(
+                label: const Text('Dashboard'),
+                selected: !graphs,
+                onSelected: (_) => setState(() => graphs = false),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (graphs && store.snapshot != null)
+            for (final metric in store.metrics.keys)
+              Card(
+                key: ValueKey('history-graph-$metric'),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        store.metrics[metric]['label'] as String,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      TelemetryChart(
+                        series: {
+                          for (final item in items)
+                            if (store.seriesFor(id(item), metric) != null)
+                              id(item): store.seriesFor(id(item), metric)!,
+                        },
+                        colors: colors,
+                        metric: metric,
+                        speedUnit: widget.preferences.speedUnit,
+                        unit: displayUnit(
+                          metric,
+                          store.metrics[metric] as Json,
+                          widget.preferences,
+                        ),
+                        cursor: store.cursor,
+                        names: {for (final item in items) id(item): name(item)},
+                        onSeek: (time) => unawaited(store.seek(time)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          Offstage(
+            offstage: graphs,
+            child: LayoutSurface(
+              key: surface,
+              api: widget.api,
+              screenContext: widget.ids.length == 1
+                  ? 'telemetry_history_single'
+                  : 'telemetry_history_multi',
+              preferences: widget.preferences,
+              render: render,
+              onDocument: (document) {
+                layout = document;
+                updateCharts();
+              },
+            ),
           ),
         ],
       );
