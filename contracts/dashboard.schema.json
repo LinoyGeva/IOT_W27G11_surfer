@@ -675,11 +675,225 @@
         "data_preferences": {"$ref": "#/$defs/DataPreferences"}
       }
     },
+    "ShareGroupIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/Uuid"
+      }
+    },
+    "SessionCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "user_id",
+        "started_at"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "user_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "started_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "SharingSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        }
+      }
+    },
+    "SessionSharingWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "expected_revision"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "SharingBulkWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "preview_token",
+        "idempotency_key"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "preview_token": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/Uuid"
+        }
+      }
+    },
+    "SharingState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "group_ids",
+        "sharing_revision",
+        "ended_at"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "sharing_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ended_at": {
+          "$ref": "#/$defs/NullableTimestamp"
+        }
+      }
+    },
+    "SharingPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "groups",
+        "session_count",
+        "preview_token",
+        "idempotency_key"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/GroupBadge"
+          }
+        },
+        "session_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "preview_token": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/Uuid"
+        }
+      }
+    },
+    "SharingJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "groups",
+        "session_count",
+        "job_id",
+        "user_id",
+        "status",
+        "processed",
+        "updated",
+        "skipped",
+        "message",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/GroupBadge"
+          }
+        },
+        "session_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "job_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "user_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "blocked"
+          ]
+        },
+        "processed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "updated": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
     "SharingDefaultsWrite": {
       "type": "object", "additionalProperties": false,
       "required": ["group_ids", "expected_settings_revision"],
       "properties": {
-        "group_ids": {"type": "array", "uniqueItems": true, "maxItems": 100, "items": {"$ref": "#/$defs/Uuid"}},
+        "group_ids": {"$ref": "#/$defs/ShareGroupIds"},
         "expected_settings_revision": {"type": "integer", "minimum": 0}
       }
     },

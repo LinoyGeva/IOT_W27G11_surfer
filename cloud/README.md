@@ -113,6 +113,11 @@ client can recover an interrupted registration.
 | `GET /history/events` | Permission-checked history invalidations for buffered uploads and reconnect |
 | `GET /settings`, `PATCH /settings` | Own preferences; revision-checked display changes |
 | `GET /sharing-defaults`, `PUT /sharing-defaults` | Surfer-only approved-group defaults; same settings revision |
+| `GET /sharing/sessions` | Owner-only paginated sharing management, including open recordings |
+| `GET /sessions/{id}/sharing`, `PUT /sessions/{id}/sharing` | Owner access list with revision checks |
+| `POST /sharing-defaults/apply-existing/preview` | Validate groups and preview the exact completed-session set |
+| `POST /sharing-defaults/apply-existing` | Confirmed idempotent bulk job submission |
+| `GET /sharing-jobs`, `GET /sharing-jobs/{id}` | Own recent job results and recoverable progress |
 | `GET /layouts`, `GET /layouts/{context}` | Own permitted contexts, saved documents, defaults and widget catalog |
 | `PUT /layouts/{context}` | Whole-document, revision-checked private layout save |
 | `POST /layouts/{context}/reset` | Revision-checked reset to defaults; revision is never reused |
@@ -126,7 +131,7 @@ Functions bundle during build. Identity always comes from the verified token.
 Administrative SDK access does not replace application authorization. Admins
 still need approved common coach membership to read a surfer's session metadata.
 Surfers can read their own ended metadata and currently shared ended sessions.
-Sharing writes remain Phase 7.
+Owner-only sharing writes and confirmed bulk operations are described below.
 
 Group SSE uses header authentication, never URL tokens. Each initial connection
 and five-second pulse asks the client to reconcile authoritative paginated REST
@@ -150,7 +155,7 @@ Removal/leave immediately revokes that membership's access. A recoverable
 `cleanup_jobs` trigger clears default sharing and per-session access in bounded
 transactions, advancing affected revisions. Approval after rejoining is blocked
 until cleanup finishes, preventing old sharing from reappearing. Failed worker
-delivery retries from its committed cursor. Future sharing writers must also
+delivery retries from its committed cursor. Sharing writers also
 validate current membership transactionally. Other approved common groups can
 continue to grant access.
 
@@ -402,8 +407,96 @@ Sharing-default writes validate current approved memberships transactionally,
 replace only the default list and advance `user_settings.revision` and
 `updated_at` together. Membership cleanup uses the same settings document so
 concurrent writers cannot restore removed access. Existing sessions are untouched
-by these preference writes. New-session initialization, per-session sharing and
-bulk apply are not connected yet.
+by these preference writes. The internal creation service and explicit session/bulk
+operations are described below; controller uploads remain disconnected.
+
+## Session sharing
+
+Phase 7 keeps coach authorization independent of peer sharing. Only a surfer can
+read or replace their own `group_access` list; coaches, admins and peers cannot
+manage it. A save replaces the entire UUID list, including an empty list, using
+`expected_revision`. It validates current approved surfer memberships and pending
+cleanup locks in the same transaction, advances `sharing_revision` and writes an
+audit record. A stale revision returns `409 SHARING_CONFLICT` without changing the
+saved list. Shared history still requires an ended session and a currently
+approved common group for both owner and viewer. It never grants surfer Live access.
+
+The owner-only `/sharing/sessions` list includes open and ended session metadata,
+ordered by UUID with the existing bounded page/cursor convention. It permits
+configuration of sharing before a recording ends without exposing any open-session
+measurements. Other metadata/telemetry endpoints retain their existing privacy
+checks. The client offers **Group sharing** on owned History details, plus
+**Settings → Group sharing → Manage session sharing** for open/ended recordings.
+Its isolated draft supports Save, confirmed discard, and conflict Reload saved
+version or an explicit reviewed retry. Defaults remain independent of each list.
+
+### Internal new-session initialization
+
+The trusted integration function
+[`createSessionWithSharing`](src/sharing.ts) accepts `SessionCreate`: application
+`session_id`, surfer `user_id` and full UTC/offset `started_at`. It is deliberately
+not exposed as a public REST endpoint. The future uploader must resolve trusted
+controller identity/application UUID mapping before invoking it. No real Pi upload
+is connected in this phase; the teammate must confirm the proposed collection map.
+
+One transaction creates session metadata and copies then-current sharing defaults,
+filtered to currently approved memberships with no pending cleanup. It reads the
+settings revision so default changes serialize with creation. Existing sessions
+are never initialized on read or retry. Matching creation retries preserve owner
+names, sharing edits, end time and other mutable metadata; conflicting original
+owner/start content returns `SESSION_ID_CONFLICT`. A server-only
+`session_creations/{session_id}` fingerprint preserves the original instant for
+retry comparison, including nanoseconds, while stored Firestore timestamps are
+normalized to its microsecond precision. Legacy sessions without a receipt match
+on owner and their existing stored start instant and are left untouched.
+
+### Confirmed bulk replacement
+
+Settings uses the current group checklist for **Apply to all existing completed
+sessions**. It does not implicitly save defaults. Preview validates the groups and
+returns names, exact completed count, a fingerprint and a fresh retry key. The
+confirmation explicitly names groups, warns that custom lists are replaced and
+excludes open recordings. Submission rechecks the same membership generations,
+session IDs and sharing revisions. A changed preview returns
+`409 BULK_PREVIEW_CHANGED` and requires a new preview/confirmation.
+
+The server snapshots at most 5,000 owned sessions per preview; larger accounts get
+an explicit error with no changes. The saved job contains only completed targets
+from that confirmed snapshot. Later-completed/new sessions are not added. One
+active bulk job per owner is allowed. Reusing an idempotency key with identical
+input returns the same job; changing its input is rejected. Private request
+receipts survive refresh and job retries. The client preserves the exact approved
+request after a lost/transient response, offering **Retry submitted update**.
+
+The retry-enabled `sessionSharingBulk` Firestore trigger updates one target per
+bounded transaction, recording progress and revision together. Duplicate delivery
+and worker retry resume from that committed position and never apply a target
+twice. A target edited after confirmation is skipped, preserving the newer owner
+choice; the job reports updated/skipped/processed counts. Every transaction checks
+owner role and approved membership generations. Leave/removal/rejoin cannot cause
+a delayed job to restore old grants. Invalidated membership blocks remaining work,
+with the committed partial counts and explanation retained. Transient worker
+failures retry from progress. Job results are owner-only and audit requested and
+completed operations; neither job APIs nor direct clients expose target internals.
+
+Settings polls only while visible and a job is running, stops on leaving, and
+reloads recent jobs when reopened. Queued/running is not presented as completion;
+completed-with-skips and stopped work show the actual counts. The job continues
+server-side if the page closes. Leaving a group uses the existing recoverable
+cleanup, removing defaults and all session grants and advancing revisions. Rejoin
+never restores them. Direct Firestore remains deny-all. A new owner/time/job-ID
+index supports recent job reads; bulk target arrays are excluded from indexing.
+
+### Review locally
+
+Use the [synthetic accounts](#synthetic-review-data), with existing seeded recordings.
+Sign in as `noa@example.test`. Open an owned History session's details → **Group
+sharing**; choose North, South, both or neither. `amir@example.test` can see only
+currently shared North history; `dana@example.test` sees permitted South history.
+Coaches keep approved-group access independently. In Settings, manage the open
+recording's list, then preview a bulk update on completed recordings and watch
+its result. Saving defaults alone must leave existing lists unchanged. These are
+emulator/synthetic checks, not evidence of controller integration or deployment.
 
 ## Layout editor
 
@@ -484,6 +577,10 @@ must enforce references and transactional invariants.
 | `membership_cleanup/{group_id}_{user_id}` | Current sharing-cleanup job and status |
 | `cleanup_jobs/{job_id}` | Recoverable cleanup cursor |
 | `sessions/{session_id}` | One surfer's session metadata and sharing revision |
+| `session_creations/{session_id}` | Immutable internal creation retry fingerprint |
+| `sharing_jobs/{job_id}` | Confirmed targets, progress, counts and outcome |
+| `sharing_bulk/{user_id}` | Current/last bulk job for concurrency control |
+| `users/{user_id}/sharing_requests/{request_uuid}` | Private bulk idempotency receipt |
 | `sessions/{session_id}/atlas_samples/{sample_id}` | Atlas sample, using `heading_deg` |
 | `sessions/{session_id}/heart_rate_samples/{sample_id}` | Heart-rate sample |
 | `sessions/{session_id}/motion_samples/{sample_id}` | Motion sample |
@@ -520,7 +617,7 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 50 emulator tests cover registration restrictions, authentication, verified
+The 62 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
@@ -543,6 +640,12 @@ and shared-surfer REST/SSE revocation. Manifest checks verify whole-selection
 privacy, version stability/change and shared access revocation on batch pages. These are synthetic checks, not controller-ingestion evidence. Admin
 tests sign in again after provisioning to respect refresh-token revocation. Flutter checks and
 their coverage are documented in the [client guide](../flutter_app/README.md).
+
+Sharing checks add owner/peer/coach/admin isolation, open-session configuration,
+empty lists, concurrent writes, default/session independence, atomic initialization,
+nanosecond retry receipts, legacy preservation, preview invalidation, real trigger
+completion, private job reads, idempotency conflicts, skipped newer edits,
+interrupted/duplicate worker delivery and membership cleanup/rejoin protection.
 
 Runtime dependency audit reports zero vulnerabilities. The development-only
 Firebase CLI has upstream dependency advisories; its high-severity `tar` issue is

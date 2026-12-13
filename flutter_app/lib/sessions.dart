@@ -11,6 +11,7 @@ import 'ui.dart';
 import 'live_view.dart';
 import 'layout_preview.dart';
 import 'history_view.dart';
+import 'sharing.dart';
 
 class SessionsPage extends StatefulWidget {
   const SessionsPage({
@@ -247,6 +248,23 @@ class _SessionsPageState extends State<SessionsPage> {
                 icon: const Icon(Icons.link),
                 label: const Text('Copy session link'),
               ),
+              if (view['capabilities']['can_rename'] == true)
+                OutlinedButton.icon(
+                  onPressed: browser.loading
+                      ? null
+                      : () async {
+                          if (await editSessionSharing(
+                                context,
+                                widget.api,
+                                sessionId(view),
+                              ) &&
+                              mounted) {
+                            await browser.refresh();
+                          }
+                        },
+                  icon: const Icon(Icons.share_outlined),
+                  label: const Text('Group sharing'),
+                ),
               if (view['capabilities']['can_rename'] == true)
                 OutlinedButton.icon(
                   onPressed: browser.loading ? null : () => rename(view),

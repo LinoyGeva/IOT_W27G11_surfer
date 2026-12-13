@@ -82,7 +82,18 @@
         { "fieldPath": "received_at", "order": "DESCENDING" },
         { "fieldPath": "sample_id", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "sharing_jobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" },
+        { "fieldPath": "job_id", "order": "DESCENDING" }
+      ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "sharing_jobs", "fieldPath": "targets", "indexes": [] }
+  ]
 }

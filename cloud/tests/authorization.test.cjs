@@ -696,6 +696,10 @@ test("Firestore rules deny direct reads, queries and writes for anonymous users 
       "sessions/private/atlas_samples/private",
       "system_logs/private",
       "cleanup_jobs/private",
+      "sharing_jobs/private",
+      "sharing_bulk/private",
+      "session_creations/private",
+      "users/private/sharing_requests/private",
       "user_settings/private",
       "users/private/layouts/telemetry_live_single",
       "users/private/default_share_groups/private",
@@ -2237,4 +2241,438 @@ test("history manifest and raw batch pages revoke shared access together", async
     404,
   );
   await api(owner, "GET", `/history/manifest?session_ids=${id}`);
+});
+
+const { createSessionWithSharing, runSharingJob } = require("../lib/sharing");
+const sharingPath = (id) => `/sessions/${id}/sharing`;
+async function sharingFixture() {
+  const coach = await account("coach"),
+    owner = await account(),
+    peer = await account();
+  const g = await group(coach);
+  await approve(coach, owner, g.group_id);
+  await approve(coach, peer, g.group_id);
+  return { coach, owner, peer, g, id: await seedSession(owner, true) };
+}
+async function startBulk(owner, group_ids) {
+  const preview = await api(
+    owner,
+    "POST",
+    "/sharing-defaults/apply-existing/preview",
+    { group_ids },
+  );
+  const input = {
+    group_ids,
+    preview_token: preview.preview_token,
+    idempotency_key: preview.idempotency_key,
+  };
+  const job = await api(
+    owner,
+    "POST",
+    "/sharing-defaults/apply-existing",
+    input,
+  );
+  return { preview, input, job };
+}
+async function finishBulk(owner, id) {
+  let job;
+  await eventually(async () => {
+    job = await api(owner, "GET", `/sharing-jobs/${id}`);
+    return ["completed", "blocked"].includes(job.status);
+  });
+  return job;
+}
+async function manualJob(owner, targets, group_ids = [], memberships = {}) {
+  const id = randomUUID();
+  await db.doc(`sharing_jobs/${id}`).set({
+    job_id: id,
+    user_id: owner.user.user_id,
+    group_ids,
+    groups: [],
+    targets,
+    memberships,
+    status: "held",
+    processed: 0,
+    updated: 0,
+    skipped: 0,
+    session_count: targets.length,
+    created_at: Timestamp.now(),
+    updated_at: Timestamp.now(),
+    message: null,
+  });
+  await db.doc(`sharing_jobs/${id}`).update({ status: "running" });
+  return id;
+}
+test("sharing is owner-only; empty lists revoke peers while coach access stays independent", async () => {
+  const { coach, owner, peer, g, id } = await sharingFixture();
+  await api(peer, "GET", sharingPath(id), undefined, 404);
+  await api(coach, "GET", sharingPath(id), undefined, 403);
+  await api(owner, "PUT", sharingPath(id), {
+    group_ids: [g.group_id],
+    expected_revision: 0,
+  });
+  await api(peer, "GET", `/sessions/${id}`);
+  await api(peer, "GET", `/live/snapshot?session_ids=${id}`, undefined, 403);
+  await api(owner, "PUT", sharingPath(id), {
+    group_ids: [],
+    expected_revision: 1,
+  });
+  await api(peer, "GET", `/sessions/${id}`, undefined, 404);
+  await api(coach, "GET", `/sessions/${id}`);
+  const state = await api(owner, "GET", sharingPath(id));
+  validate("SharingState", state);
+  assert.deepEqual(state.group_ids, []);
+});
+test("open sessions support owner sharing management without exposing surfer telemetry", async () => {
+  const { owner, peer, g } = await sharingFixture(),
+    id = await seedSession(owner);
+  await api(owner, "PUT", sharingPath(id), {
+    group_ids: [g.group_id],
+    expected_revision: 0,
+  });
+  assert.equal((await api(owner, "GET", sharingPath(id))).ended_at, null);
+  const rows = await api(owner, "GET", "/sharing/sessions");
+  assert.ok(rows.items.some((row) => row.session_id === id));
+  await api(owner, "GET", `/sessions/${id}`, undefined, 404);
+  await api(peer, "GET", `/sessions/${id}`, undefined, 404);
+});
+test("sharing writes validate membership, unique UUIDs and revisions; concurrent saves have one winner", async () => {
+  const { owner, g, id } = await sharingFixture(),
+    outside = await account("coach"),
+    foreign = await group(outside);
+  await api(
+    owner,
+    "PUT",
+    sharingPath(id),
+    { group_ids: [foreign.group_id], expected_revision: 0 },
+    422,
+  );
+  await api(
+    owner,
+    "PUT",
+    sharingPath(id),
+    { group_ids: [g.group_id, g.group_id], expected_revision: 0 },
+    422,
+  );
+  const replies = await Promise.all(
+    [[], [g.group_id]].map((group_ids) =>
+      fetch(base + sharingPath(id), {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ group_ids, expected_revision: 0 }),
+      }),
+    ),
+  );
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409]);
+  await api(
+    owner,
+    "PUT",
+    sharingPath(id),
+    { group_ids: [], expected_revision: 0 },
+    409,
+  );
+});
+test("creation initializes defaults atomically once and rejects conflicting retries without overwriting owner edits", async () => {
+  const { owner, g } = await sharingFixture(),
+    settings = await api(owner, "GET", "/sharing-defaults");
+  await api(owner, "PUT", "/sharing-defaults", {
+    group_ids: [g.group_id],
+    expected_settings_revision: settings.settings_revision,
+  });
+  const input = {
+    session_id: randomUUID(),
+    user_id: owner.user.user_id,
+    started_at: "2026-12-12T08:00:00.123456789Z",
+  };
+  await Promise.all([
+    createSessionWithSharing(input),
+    createSessionWithSharing(input),
+  ]);
+  assert.deepEqual(
+    (await api(owner, "GET", sharingPath(input.session_id))).group_ids,
+    [g.group_id],
+  );
+  await api(owner, "PUT", sharingPath(input.session_id), {
+    group_ids: [],
+    expected_revision: 0,
+  });
+  await api(owner, "PATCH", `/sessions/${input.session_id}`, {
+    display_name: "Owner edit",
+  });
+  await db
+    .doc(`sessions/${input.session_id}`)
+    .update({ ended_at: Timestamp.now() });
+  await createSessionWithSharing(input);
+  const saved = (await db.doc(`sessions/${input.session_id}`).get()).data();
+  assert.equal(saved.display_name, "Owner edit");
+  assert.ok(saved.ended_at);
+  assert.equal(saved.sharing_revision, 1);
+  assert.deepEqual(
+    (await api(owner, "GET", sharingPath(input.session_id))).group_ids,
+    [],
+  );
+  await assert.rejects(
+    createSessionWithSharing({ ...input, started_at: "2026-12-12T09:00:00Z" }),
+    (e) => e.code === "SESSION_ID_CONFLICT",
+  );
+  await assert.rejects(
+    createSessionWithSharing({
+      ...input,
+      started_at: "2026-12-12T08:00:00.123456788Z",
+    }),
+    (e) => e.code === "SESSION_ID_CONFLICT",
+  );
+  await api(owner, "POST", "/sessions", input, 404);
+});
+test("new defaults do not alter existing sessions; obsolete defaults are filtered and legacy sessions are not reinitialized", async () => {
+  const { owner, g, id } = await sharingFixture(),
+    settings = await api(owner, "GET", "/sharing-defaults");
+  await api(owner, "PUT", "/sharing-defaults", {
+    group_ids: [g.group_id],
+    expected_settings_revision: settings.settings_revision,
+  });
+  assert.deepEqual((await api(owner, "GET", sharingPath(id))).group_ids, []);
+  const old = (await db.doc(`sessions/${id}`).get()).data();
+  await createSessionWithSharing({
+    session_id: id,
+    user_id: owner.user.user_id,
+    started_at: old.started_at.toDate().toISOString(),
+  });
+  assert.deepEqual((await api(owner, "GET", sharingPath(id))).group_ids, []);
+  await db
+    .doc(`relations/${g.group_id}_${owner.user.user_id}`)
+    .update({ membership_status: "removed" });
+  const input = {
+    session_id: randomUUID(),
+    user_id: owner.user.user_id,
+    started_at: "2026-12-12T08:00:00Z",
+  };
+  await createSessionWithSharing(input);
+  assert.deepEqual(
+    (await api(owner, "GET", sharingPath(input.session_id))).group_ids,
+    [],
+  );
+});
+test("bulk preview counts and names groups; jobs replace only completed targets and retries are idempotent", async () => {
+  const { owner, peer, g, id } = await sharingFixture(),
+    other = await seedSession(owner, true),
+    open = await seedSession(owner);
+  const { preview, input, job } = await startBulk(owner, [g.group_id]);
+  validate("SharingPreview", preview);
+  validate("SharingJob", job);
+  assert.equal(preview.session_count, 2);
+  assert.equal(preview.groups[0].group_name, g.group_name);
+  const done = await finishBulk(owner, job.job_id);
+  assert.equal(done.updated, 2);
+  assert.equal(done.skipped, 0);
+  for (const target of [id, other])
+    assert.deepEqual((await api(owner, "GET", sharingPath(target))).group_ids, [
+      g.group_id,
+    ]);
+  assert.deepEqual((await api(owner, "GET", sharingPath(open))).group_ids, []);
+  assert.deepEqual(
+    (await api(owner, "GET", "/sharing-defaults")).group_ids,
+    [],
+  );
+  assert.equal(
+    (await api(owner, "POST", "/sharing-defaults/apply-existing", input))
+      .job_id,
+    job.job_id,
+  );
+  assert.equal((await api(owner, "GET", sharingPath(id))).sharing_revision, 1);
+  await api(
+    owner,
+    "POST",
+    "/sharing-defaults/apply-existing",
+    { ...input, group_ids: [] },
+    409,
+  );
+  await api(peer, "GET", `/sharing-jobs/${job.job_id}`, undefined, 404);
+  assert.equal(
+    (await api(owner, "GET", "/sharing-jobs")).items[0].job_id,
+    job.job_id,
+  );
+});
+test("changed sharing and newly completed sessions invalidate a bulk confirmation", async () => {
+  const { owner, id } = await sharingFixture();
+  const preview = await api(
+    owner,
+    "POST",
+    "/sharing-defaults/apply-existing/preview",
+    { group_ids: [] },
+  );
+  await api(owner, "PUT", sharingPath(id), {
+    group_ids: [],
+    expected_revision: 0,
+  });
+  await api(
+    owner,
+    "POST",
+    "/sharing-defaults/apply-existing",
+    {
+      group_ids: [],
+      preview_token: preview.preview_token,
+      idempotency_key: preview.idempotency_key,
+    },
+    409,
+  );
+  const next = await api(
+    owner,
+    "POST",
+    "/sharing-defaults/apply-existing/preview",
+    { group_ids: [] },
+  );
+  await seedSession(owner, true);
+  await api(
+    owner,
+    "POST",
+    "/sharing-defaults/apply-existing",
+    {
+      group_ids: [],
+      preview_token: next.preview_token,
+      idempotency_key: next.idempotency_key,
+    },
+    409,
+  );
+});
+test("bulk workers skip newer edits, resume progress and do not reapply duplicate deliveries", async () => {
+  const { owner, g, id } = await sharingFixture(),
+    other = await seedSession(owner, true);
+  const job = await manualJob(
+    owner,
+    [
+      { session_id: id, revision: 0 },
+      { session_id: other, revision: 0 },
+    ],
+    [g.group_id],
+    { [g.group_id]: 2 },
+  );
+  await api(owner, "PUT", sharingPath(id), {
+    group_ids: [],
+    expected_revision: 0,
+  });
+  await Promise.all([runSharingJob(job), runSharingJob(job)]);
+  await runSharingJob(job);
+  const done = await api(owner, "GET", `/sharing-jobs/${job}`);
+  assert.equal(done.updated, 1);
+  assert.equal(done.skipped, 1);
+  assert.equal(done.processed, 2);
+  assert.equal((await api(owner, "GET", sharingPath(id))).sharing_revision, 1);
+  assert.equal(
+    (await api(owner, "GET", sharingPath(other))).sharing_revision,
+    1,
+  );
+  const resume = await manualJob(owner, [
+    { session_id: id, revision: 1 },
+    { session_id: other, revision: 1 },
+  ]);
+  await db.doc(`sharing_jobs/${resume}`).update({ processed: 1, updated: 1 });
+  await runSharingJob(resume);
+  assert.equal((await api(owner, "GET", sharingPath(id))).sharing_revision, 1);
+  assert.equal(
+    (await api(owner, "GET", sharingPath(other))).sharing_revision,
+    2,
+  );
+});
+test("membership generation changes block delayed bulk requests, preventing rejoin resurrection", async () => {
+  const { owner, g, id } = await sharingFixture(),
+    job = await manualJob(
+      owner,
+      [{ session_id: id, revision: 0 }],
+      [g.group_id],
+      { [g.group_id]: 2 },
+    );
+  await db
+    .doc(`relations/${g.group_id}_${owner.user.user_id}`)
+    .update({ revision: 3 });
+  await runSharingJob(job);
+  assert.equal(
+    (await api(owner, "GET", `/sharing-jobs/${job}`)).status,
+    "blocked",
+  );
+  assert.deepEqual((await api(owner, "GET", sharingPath(id))).group_ids, []);
+  await db
+    .doc(`relations/${g.group_id}_${owner.user.user_id}`)
+    .update({ membership_status: "removed" });
+  await api(
+    owner,
+    "PUT",
+    sharingPath(id),
+    { group_ids: [g.group_id], expected_revision: 0 },
+    422,
+  );
+});
+test("bulk empty lists unshare all completed sessions and coach/admin role checks remain server-side", async () => {
+  const { coach, owner, g, id } = await sharingFixture();
+  await api(owner, "PUT", sharingPath(id), {
+    group_ids: [g.group_id],
+    expected_revision: 0,
+  });
+  const { job } = await startBulk(owner, []);
+  await finishBulk(owner, job.job_id);
+  assert.deepEqual((await api(owner, "GET", sharingPath(id))).group_ids, []);
+  await api(
+    coach,
+    "POST",
+    "/sharing-defaults/apply-existing/preview",
+    { group_ids: [] },
+    403,
+  );
+  await api(coach, "GET", "/sharing-jobs", undefined, 403);
+});
+
+test("zero-target bulk jobs complete without a worker and admins cannot manage surfer sharing", async () => {
+  const owner = await account();
+  const { job } = await startBulk(owner, []);
+  validate("SharingJob", job);
+  assert.equal(job.status, "completed");
+  assert.equal(job.session_count, 0);
+  assert.equal(job.targets, undefined);
+  const admin = await account("coach");
+  await provisionAdmin(project, admin.uid, "Synthetic Admin");
+  await signInAgain(admin);
+  await api(
+    admin,
+    "POST",
+    "/sharing-defaults/apply-existing/preview",
+    { group_ids: [] },
+    403,
+  );
+  await api(admin, "GET", "/sharing/sessions", undefined, 403);
+});
+test("leaving a group cleans defaults and session grants; stale owner drafts cannot restore them", async () => {
+  const { owner, g, id } = await sharingFixture();
+  const settings = await api(owner, "GET", "/sharing-defaults");
+  await api(owner, "PUT", "/sharing-defaults", {
+    group_ids: [g.group_id],
+    expected_settings_revision: settings.settings_revision,
+  });
+  const state = await api(owner, "PUT", sharingPath(id), {
+    group_ids: [g.group_id],
+    expected_revision: 0,
+  });
+  const membership = (
+    await db.doc(`relations/${g.group_id}_${owner.user.user_id}`).get()
+  ).data();
+  await api(owner, "POST", `/groups/${g.group_id}/leave`, {
+    expected_revision: membership.revision,
+  });
+  await eventually(
+    async () =>
+      !(await db.doc(`sessions/${id}/group_access/${g.group_id}`).get()).exists,
+  );
+  assert.deepEqual(
+    (await api(owner, "GET", "/sharing-defaults")).group_ids,
+    [],
+  );
+  await api(
+    owner,
+    "PUT",
+    sharingPath(id),
+    { group_ids: [g.group_id], expected_revision: state.sharing_revision },
+    409,
+  );
 });

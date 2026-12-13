@@ -31,8 +31,7 @@ surfers receive approved-group sharing defaults. Sharing and display settings
 share a revision counter. Conflicts preserve the draft and offer Reload saved
 version or Review and retry; reviewing sharing never silently approves an older
 display draft. Saved layouts list permitted contexts and support confirmed resets
-with revision checks. The layout editor is described below; per-session sharing,
-bulk apply and session initialization remain Phase 7.
+with revision checks. The layout editor and Phase 7 sharing workflow are described below.
 
 Phase 3 adds Live/History session browsing: group and surfer filters, inclusive
 UTC start-date filters, matching-group badges, upload activity and session details.
@@ -138,6 +137,24 @@ analysis, maps or recording controls are added. Backend timing, recovery and
 [synthetic review commands](../cloud/README.md#synthetic-playback-review) are
 maintained in the backend guide. Admin log data remains Phase 8.
 
+Phase 7 adds **Group sharing** to owned History details and **Manage session
+sharing** in surfer Settings for both open and completed recordings. The dialog
+loads approved group names, supports an empty peer list, saves using the session
+revision and preserves failed/conflicting drafts. Cancel/back confirms discarding
+changes. Conflict controls explicitly Reload saved version or Review and retry.
+The explanation distinguishes independent coach access from ended-only peer access.
+
+Settings also provides **Apply to all existing completed sessions**, using the
+current checklist without silently saving defaults. Preview/confirmation shows
+group names, completed count, replacement of custom lists and exclusion of open
+sessions. The server job reports queued/running/completed/stopped and actual
+updated/skipped/processed counts. Lost/transient submission responses retry the
+exact same confirmed payload and key. Job polling stops while Settings is hidden;
+returning reloads recent progress. Server work continues after closing the page.
+New-session initialization is internal backend integration only. Details, limits
+and the [review workflow](../cloud/README.md#session-sharing) live in the backend
+guide. Pi uploads and production deployment remain disconnected.
+
 ## Run and verify
 
 From this directory:
@@ -168,7 +185,7 @@ The backend permits these localhost development origins only in the emulator.
 The verified review path is the release build through Firebase Hosting; the
 hot-reload command has not been exercised in this phase.
 
-Ninety-four synthetic client tests verify account and Settings rendering at 390, 834
+104 synthetic client tests verify account and Settings rendering at 390, 834
 and 1440 px, public roles, consent, role navigation, focus trapping/return, menu
 close controls, theme/unit cancellation, failed writes, conflict reload/review,
 unsaved-change prompts and layout reset confirmation. Session checks cover
@@ -190,11 +207,15 @@ segments/loop, overlap changes, version-based reloads, batch cancellation and
 atomic publication, raw-cache revocation, loading limits, timezone/DST validation,
 date dialog errors, graph tap/drag, full-range configuration and fixed plot/scroll
 geometry during updates at narrow/wide widths.
+Sharing checks cover approved groups, empty-list persistence, discard confirmation,
+conflict draft retention and reviewed retry/reload, open recordings, narrow/wide
+management, bulk confirmation/cancellation, queued versus completed counts and
+identical retry after an uncertain submission.
 Server security is
 exercised separately by the backend emulator suite. Browser rendering of sign-in
 and the connected Groups/email-verification state was observed locally in Phase 1.
 The native refresh/close warning has not been manually verified in Phase 2.
-Phase 6 passed client checks and a release web build. Native Chrome automation
+Phase 7 passed client checks and a release web build. Native Chrome automation
 previously timed out, so browser-level layout interactions, native close/refresh warnings and full-screen
 behavior remain manual review steps.
 This is not evidence of production deployment, hardware integration or sustained

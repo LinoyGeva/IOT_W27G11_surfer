@@ -259,6 +259,7 @@ class _DashboardShellState extends State<DashboardShell> {
     if (destination == Destination.settings) {
       return SettingsPage(
         key: settingsKey,
+        active: selected == Destination.settings,
         store: widget.preferences,
         me: widget.me,
         profileSaved: widget.profileSaved,

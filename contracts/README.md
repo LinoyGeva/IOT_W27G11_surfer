@@ -55,6 +55,15 @@ focus/selection slots, never private session UUIDs or arbitrary endpoints. Saved
 widget settings are explicit; preferences initialize new widgets. See the
 [editor persistence guide](../cloud/README.md#layout-editor).
 
+Session sharing uses `SessionSharingWrite`/`SharingState`, `SharingSelection`,
+`SharingPreview`, `SharingBulkWrite` and `SharingJob`. Input lists use the shared
+UUID-only `ShareGroupIds` shape; an empty list is valid. Preview and commit bind an
+explicit group selection to completed targets and revisions, with idempotent job
+submission. Public job models exclude target internals. `SessionCreate` is an
+internal-only immutable creation input, never a public uploader endpoint. Sharing
+initialization, authorization, conflict and cleanup semantics are maintained in the
+[backend sharing guide](../cloud/README.md#session-sharing).
+
 ## Verification
 
 From the repository root, using Python 3.9 or later and `uv`:

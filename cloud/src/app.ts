@@ -5,6 +5,7 @@ import { ApiError, Identity, jsonValue } from "./models";
 import * as groups from "./groups";
 import { validate, uuid, page } from "./validation";
 import * as settings from "./settings";
+import * as sharing from "./sharing";
 import * as sessions from "./sessions";
 import * as telemetry from "./telemetry";
 import { historyManifest, historySnapshot, historyStep } from "./history";
@@ -103,6 +104,37 @@ export function createApp() {
     "/sharing-defaults",
     async (req, identity) => settings.updateSharingDefaults(identity, req.body),
     "SharingDefaultsWrite",
+  );
+  route("get", "/sharing/sessions", async (req, identity) =>
+    sharing.listOwned(identity, req.query),
+  );
+  route("get", "/sessions/:id/sharing", async (req, identity) =>
+    sharing.getSharing(identity, uuid(req.params.id)),
+  );
+  route(
+    "put",
+    "/sessions/:id/sharing",
+    async (req, identity) =>
+      sharing.putSharing(identity, uuid(req.params.id), req.body),
+    "SessionSharingWrite",
+  );
+  route(
+    "post",
+    "/sharing-defaults/apply-existing/preview",
+    async (req, identity) => sharing.previewBulk(identity, req.body),
+    "SharingSelection",
+  );
+  route(
+    "post",
+    "/sharing-defaults/apply-existing",
+    async (req, identity) => sharing.applyBulk(identity, req.body),
+    "SharingBulkWrite",
+  );
+  route("get", "/sharing-jobs", async (_req, identity) =>
+    sharing.listJobs(identity),
+  );
+  route("get", "/sharing-jobs/:id", async (req, identity) =>
+    sharing.getJob(identity, uuid(req.params.id)),
   );
   route("get", "/layouts", async (_req, identity) =>
     settings.listLayouts(identity),

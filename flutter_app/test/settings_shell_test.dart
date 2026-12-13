@@ -87,6 +87,7 @@ class SettingsApi extends DashboardApi {
     if (method == 'GET') {
       if (path.startsWith('/settings')) return response;
       if (path == '/layouts') return {'items': savedLayouts};
+      if (path == '/sharing-jobs') return {'items': <Json>[]};
       if (path == '/sharing-defaults') {
         return {
           'group_ids': [...sharing],

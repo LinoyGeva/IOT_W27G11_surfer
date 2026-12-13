@@ -3,7 +3,7 @@ import { Timestamp, Transaction } from "firebase-admin/firestore";
 import { actor, audit } from "./accounts";
 import { db } from "./firebase";
 import { Identity, Role, requireCondition } from "./models";
-import { relationRef } from "./groups";
+import { approvedShareGroups } from "./sharing";
 import { defaultLayout, layoutOptions, validateLayout } from "./layouts";
 
 const registry = require("./contracts/metrics.json");
@@ -171,17 +171,11 @@ export async function getSharingDefaults(identity: Identity) {
     const shares = await tx.get(
       db.collection(`users/${current.user.user_id}/default_share_groups`),
     );
-    const memberships = shares.empty
-      ? []
-      : await tx.getAll(
-          ...shares.docs.map((doc) =>
-            relationRef(doc.id, current.user.user_id),
-          ),
-        );
-    const ids = shares.docs
-      .filter((_, i) => memberships[i].get("membership_status") === "approved")
-      .map((doc) => doc.id)
-      .sort();
+    const ids = await approvedShareGroups(
+      tx,
+      current.user.user_id,
+      shares.docs.map((doc) => doc.id).sort(),
+    );
     if (!exists) tx.create(ref, saved);
     return { group_ids: ids, settings_revision: saved.revision };
   });
@@ -203,15 +197,9 @@ export async function updateSharingDefaults(
       `users/${current.user.user_id}/default_share_groups`,
     );
     const existing = await tx.get(collection);
-    const memberships = input.group_ids.length
-      ? await tx.getAll(
-          ...input.group_ids.map((id) => relationRef(id, current.user.user_id)),
-        )
-      : [];
     requireCondition(
-      memberships.every(
-        (member) => member.get("membership_status") === "approved",
-      ),
+      (await approvedShareGroups(tx, current.user.user_id, input.group_ids))
+        .length === input.group_ids.length,
       422,
       "GROUP_NOT_APPROVED",
       "Only your currently approved groups can be selected.",

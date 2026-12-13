@@ -1,4 +1,5 @@
 import 'layout_preview.dart';
+import 'sharing.dart';
 
 import 'dart:async';
 
@@ -18,7 +19,9 @@ class SettingsPage extends StatefulWidget {
     required this.store,
     required this.me,
     required this.profileSaved,
+    this.active = true,
   });
+  final bool active;
   final PreferencesStore store;
   final Json me;
   final void Function(Json user) profileSaved;
@@ -698,6 +701,28 @@ class SettingsPageState extends State<SettingsPage> {
                             : saveSharing,
                         child: const Text('Save sharing defaults'),
                       ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                builder: (_) => OwnedSharingPage(
+                                  api: api,
+                                  timezone:
+                                      widget.store.saved['timezone'] as String,
+                                ),
+                              ),
+                            ),
+                      icon: const Icon(Icons.share_outlined),
+                      label: const Text('Manage session sharing'),
+                    ),
+                    BulkSharingPanel(
+                      api: api,
+                      groupIds: shares,
+                      active: widget.active,
+                      enabled: !extrasLoading && extrasError == null && !busy,
                     ),
                   ]),
                 section('Saved layouts', [

@@ -133,6 +133,16 @@ class DashboardContractsTest(unittest.TestCase):
         self.assert_invalid("HistoryStepQuery", dict(step, direction="forward"))
         self.assert_invalid("HistoryStepQuery", dict(step, focus="other"))
 
+    def test_session_sharing_and_bulk_writes_restrict_identity_and_revisions(self):
+        self.assert_valid("SessionSharingWrite", {"group_ids": [], "expected_revision": 0})
+        self.assert_invalid("SessionSharingWrite", {"group_ids": [SESSION_ID, SESSION_ID], "expected_revision": 0})
+        self.assert_invalid("SessionSharingWrite", {"group_ids": [], "expected_revision": -1})
+        self.assert_invalid("SessionSharingWrite", {"group_ids": [], "expected_revision": 0, "user_id": SESSION_ID})
+        self.assert_valid("SharingBulkWrite", {"group_ids": [], "preview_token": "a" * 64, "idempotency_key": SESSION_ID})
+        self.assert_invalid("SharingBulkWrite", {"group_ids": [], "preview_token": "a" * 64})
+        self.assert_valid("SessionCreate", {"session_id": SESSION_ID, "user_id": SESSION_ID, "started_at": TIME})
+        self.assert_invalid("SessionCreate", {"session_id": SESSION_ID, "user_id": SESSION_ID, "started_at": TIME, "group_ids": []})
+
     def test_atlas_preserves_zero_and_explicit_null(self):
         sample = {
             "sample_id": SAMPLE_ID, "session_id": SESSION_ID, "received_at": TIME,
