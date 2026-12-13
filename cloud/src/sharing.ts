@@ -138,6 +138,16 @@ export async function createSessionWithSharing(input: {
   started_at: string;
 }) {
   validate("SessionCreate", input);
+  return db.runTransaction((tx) => createSessionInTransaction(tx, input));
+}
+
+// Allows authenticated integration writes and sharing initialization to commit
+// together. Callers must finish their reads before this helper queues writes.
+export async function createSessionInTransaction(
+  tx: Transaction,
+  input: { session_id: string; user_id: string; started_at: string },
+) {
+  validate("SessionCreate", input);
   const original = timestamp(input.started_at);
   // Firestore stores UTC timestamps at microsecond precision. Keep an immutable
   // receipt of the original instant so identical nanosecond retries still match.
@@ -150,55 +160,53 @@ export async function createSessionWithSharing(input: {
       JSON.stringify([input.user_id, original.seconds, original.nanoseconds]),
     )
     .digest("hex");
-  return db.runTransaction(async (tx) => {
-    const ref = db.doc(`sessions/${input.session_id}`),
-      existing = await tx.get(ref);
-    const receiptRef = db.doc(`session_creations/${input.session_id}`);
-    const receipt = await tx.get(receiptRef);
-    const owner = await tx.get(db.doc(`users/${input.user_id}`));
+  const ref = db.doc(`sessions/${input.session_id}`),
+    existing = await tx.get(ref);
+  const receiptRef = db.doc(`session_creations/${input.session_id}`);
+  const receipt = await tx.get(receiptRef);
+  const owner = await tx.get(db.doc(`users/${input.user_id}`));
+  requireCondition(
+    owner.get("user_type") === "surfer",
+    422,
+    "INVALID_OWNER",
+    "Sessions must belong to a surfer.",
+  );
+  if (existing.exists) {
     requireCondition(
-      owner.get("user_type") === "surfer",
-      422,
-      "INVALID_OWNER",
-      "Sessions must belong to a surfer.",
+      existing.get("user_id") === input.user_id &&
+        (receipt.exists
+          ? receipt.get("fingerprint") === fingerprint
+          : (existing.get("started_at") as Timestamp).isEqual(started)),
+      409,
+      "SESSION_ID_CONFLICT",
+      "This session ID already identifies different creation content.",
     );
-    if (existing.exists) {
-      requireCondition(
-        existing.get("user_id") === input.user_id &&
-          (receipt.exists
-            ? receipt.get("fingerprint") === fingerprint
-            : (existing.get("started_at") as Timestamp).isEqual(started)),
-        409,
-        "SESSION_ID_CONFLICT",
-        "This session ID already identifies different creation content.",
-      );
-      return existing.data()!;
-    }
-    // Reading the settings revision serializes against default-list changes.
-    await tx.get(db.doc(`user_settings/${input.user_id}`));
-    const defaults = await tx.get(
-      db.collection(`users/${input.user_id}/default_share_groups`),
-    );
-    const groups = await approvedShareGroups(
-      tx,
-      input.user_id,
-      defaults.docs.map((row) => row.id),
-    );
-    const session = {
-      session_id: input.session_id,
-      user_id: input.user_id,
-      started_at: started,
-      ended_at: null,
-      last_received_at: null,
-      display_name: null,
-      sharing_revision: 0,
-    };
-    tx.create(ref, session);
-    tx.create(receiptRef, { fingerprint });
-    for (const id of groups)
-      tx.create(ref.collection("group_access").doc(id), { group_id: id });
-    return session;
-  });
+    return existing.data()!;
+  }
+  // Reading the settings revision serializes against default-list changes.
+  await tx.get(db.doc(`user_settings/${input.user_id}`));
+  const defaults = await tx.get(
+    db.collection(`users/${input.user_id}/default_share_groups`),
+  );
+  const groups = await approvedShareGroups(
+    tx,
+    input.user_id,
+    defaults.docs.map((row) => row.id),
+  );
+  const session = {
+    session_id: input.session_id,
+    user_id: input.user_id,
+    started_at: started,
+    ended_at: null,
+    last_received_at: null,
+    display_name: null,
+    sharing_revision: 0,
+  };
+  tx.create(ref, session);
+  tx.create(receiptRef, { fingerprint });
+  for (const id of groups)
+    tx.create(ref.collection("group_access").doc(id), { group_id: id });
+  return session;
 }
 
 type Target = { session_id: string; revision: number };

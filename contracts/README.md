@@ -14,8 +14,9 @@ the tap-to-record decision, durable local capture, offline synchronization,
 proposed defaults and staged implementation. Its proposed
 [wire schema](controller.schema.json) references the existing sensor definitions;
 the [synthetic exchange](fixtures/controller-offline.json) demonstrates stopping
-offline and acknowledging buffered records afterward. These are handoff artifacts,
-not an enabled upload API or an implemented Pi recorder. The contract test loader
+offline and acknowledging buffered records afterward. Checkpoint 9B validates these
+wire shapes on the demo-emulator upload API; the Pi recorder is not implemented.
+Production upload routes remain absent. The contract test loader
 resolves both schemas locally without network access. Runtime ownership,
 timestamp ordering, duplicate IDs and complete receipt membership still require
 the planned backend/Pi checks.

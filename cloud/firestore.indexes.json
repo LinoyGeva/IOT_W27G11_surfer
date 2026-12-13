@@ -130,6 +130,9 @@
     { "collectionGroup": "system_logs", "fieldPath": "context", "indexes": [] },
     { "collectionGroup": "system_logs", "fieldPath": "message", "indexes": [] },
     { "collectionGroup": "system_logs", "fieldPath": "stack_trace", "indexes": [] },
-    { "collectionGroup": "system_logs", "fieldPath": "_ingest_fingerprint", "indexes": [] }
+    { "collectionGroup": "system_logs", "fieldPath": "_ingest_fingerprint", "indexes": [] },
+    { "collectionGroup": "controller_state", "fieldPath": "*", "indexes": [] },
+    { "collectionGroup": "controller_samples", "fieldPath": "*", "indexes": [] },
+    { "collectionGroup": "controller_batches", "fieldPath": "*", "indexes": [] }
   ]
 }

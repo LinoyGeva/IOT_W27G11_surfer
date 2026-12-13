@@ -7,6 +7,7 @@ import { validate, uuid, page } from "./validation";
 import * as settings from "./settings";
 import * as sharing from "./sharing";
 import * as logs from "./logs";
+import * as controller from "./controller";
 import * as sessions from "./sessions";
 import * as telemetry from "./telemetry";
 import { historyManifest, historySnapshot, historyStep } from "./history";
@@ -52,6 +53,9 @@ export function createApp() {
       next();
     });
   }
+  const localController = controller.controllerEmulatorEnabled();
+  if (localController)
+    app.use("/api/v1/controller", express.json({ limit: "128kb" }));
   app.use(express.json({ limit: "16kb" }));
   const router = express.Router();
   const route = (
@@ -80,6 +84,20 @@ export function createApp() {
   route("get", "/logs/options", async (_req, identity) =>
     logs.logOptions(identity),
   );
+  if (localController) {
+    route("put", "/controller/sessions/:id", async (req, identity) => {
+      validate("Empty", req.query);
+      return controller.start(identity, uuid(req.params.id), req.body);
+    });
+    route("put", "/controller/sessions/:id/end", async (req, identity) => {
+      validate("Empty", req.query);
+      return controller.end(identity, uuid(req.params.id), req.body);
+    });
+    route("post", "/controller/sessions/:id/samples", async (req, identity) => {
+      validate("Empty", req.query);
+      return controller.acceptSamples(identity, uuid(req.params.id), req.body);
+    });
+  }
   route("get", "/logs/events", logs.logEvents);
   route("get", "/logs", async (req, identity) =>
     logs.queryLogs(identity, req.query),
@@ -396,7 +414,7 @@ export function createApp() {
         failure = new ApiError(
           422,
           "INVALID_INPUT",
-          "Send a valid JSON object smaller than 16 KB.",
+          "Send a valid JSON object within this route's size limit.",
         );
       if (failure.status === 500)
         console.error({

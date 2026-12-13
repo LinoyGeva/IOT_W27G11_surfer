@@ -17,10 +17,11 @@ coordination are tracked in the [backend guide](../cloud/README.md).
 
 Controller integration proceeds in separate review checkpoints defined by the
 [integration contract](../contracts/controller-integration.md#incremental-implementation-and-acceptance).
-Checkpoint 9A contains only the proposed handoff, payload schemas and synthetic
-contract checks. Backend ingestion, Pi recording and physical/Wi-Fi verification
-follow after the open decisions are resolved. Keep web/UI work as a separate
-continuing workstream.
+Checkpoint 9A records the handoff and payload schemas. Checkpoint 9B implements
+authenticated start/end/sample ingestion in the demo emulators, tested with
+synthetic records. Hardware is unavailable; Pi recording/synchronization and
+physical/Wi-Fi verification remain later checkpoints. Keep web/UI work as a
+separate continuing workstream.
 
 ## Configuration
 

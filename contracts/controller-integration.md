@@ -1,9 +1,10 @@
 # Controller integration contract — proposed v1
 
-Status: **review draft, not connected**. This is the shared handoff between the
+Status: **v1 local prototype; hardware/production not connected**. This is the shared handoff between the
 Android Pi hub and the Firebase backend. User decisions below supersede the
-older gesture/session behavior. Proposed defaults require review before their
-implementation on the Pi. Payload shapes are in
+older gesture/session behavior. Proposed defaults are the local implementation
+baseline after the user's instruction to proceed without hardware;
+teammate/physical verification remains pending. Payload shapes are in
 [controller.schema.json](controller.schema.json); sensor fields remain in
 [dashboard.schema.json](dashboard.schema.json). Collection locations and access
 rules remain owned by the [backend guide](../cloud/README.md#proposed-collections-and-controller-boundary).
@@ -99,7 +100,8 @@ be inspectable on the Pi without exposing credentials.
 
 ## Proposed REST operations
 
-These routes are **not implemented or enabled** in this checkpoint. All use the
+These routes are **implemented only in the local demo emulators** in checkpoint
+9B. They are absent from production and unrelated emulator projects. All use the
 existing authenticated backend, never direct Firestore writes. Authentication
 must resolve to exactly one permitted surfer before a write. Payloads never
 select the owner, sharing list, authorization role or server timestamps.
@@ -109,6 +111,13 @@ select the owner, sharing list, authorization role or server timestamps.
 | `PUT /sessions/{session_id}` | `SessionStart` | `SessionAck` with `operation=start` |
 | `PUT /sessions/{session_id}/end` | `SessionEnd` | `SessionAck` with `operation=end` |
 | `POST /sessions/{session_id}/samples` | `SampleBatch` | `SampleBatchAck` |
+
+The local prototype uses the selected surfer's Firebase ID token in the existing
+Authorization header. Email verification and the current surfer role are
+required on every operation/retry; the application owner UUID comes from the
+server mapping. Coach/admin authority cannot upload. No credentials are added to
+the Pi or repository in 9B. Surfer sign-in versus dedicated device pairing remains
+a production decision; do not extend the emulator gate to production to bypass it.
 
 The path/session IDs and each sample's session ID must match. A successful batch
 is atomic: all records are accepted or identical existing records, with a receipt
@@ -155,7 +164,7 @@ upload failure must not prevent telemetry recording or trigger recursive logs.
 
 | Topic | Proposed/default or open point |
 | --- | --- |
-| Pi authentication | Open: choose surfer sign-in or trusted per-device pairing/assignment before exposing upload routes. Refresh/revocation, shared-Pi switching and offline ownership must be covered. No service-account key in the app. |
+| Pi authentication | Local prototype: verified surfer sign-in. Before production, confirm surfer sign-in or trusted per-device pairing/assignment, refresh/revocation, shared-Pi switching and offline ownership. No service-account key in the app. |
 | New tap after Stop | Proposed new session UUID; no resume of a closed recording. |
 | Crash/power loss | Proposed OFF at restart and interrupted end at last durable sample; verify journal recovery and retained queue. |
 | Local storage | Proposed Room/SQLite; agree disk budget, reserved journal space, acknowledged retention and failure indication. |
@@ -173,11 +182,11 @@ Work on `Linoy/controller-integration`, branched from dashboard checkpoint
 integrate shared changes deliberately when returning. Commit each checkpoint and
 stop for review. This document does not claim the Pi behavior is implemented.
 
-1. **9A — this checkpoint:** review this contract, shared schemas and synthetic
+1. **9A — committed:** review this contract, shared schemas and synthetic
    offline exchange. Contract tests establish payload shapes, not durability or
    authorization.
-2. **9B — backend emulator integration:** settle authentication; implement
-   authenticated, idempotent start/end/sample operations and receipts. Verify
+2. **9B — implemented locally:** use verified surfer authentication for the
+   emulator prototype, with idempotent start/end/sample operations and receipts. Verify
    owner isolation, immutable retries/conflicts, sharing preservation, end/sample
    races and late buffered uploads. Keep production/controller connection off.
 3. **9C — Pi recording:** implement tap toggle and recording sign, serialized

@@ -7,6 +7,7 @@ const { getAuth } = require("firebase-admin/auth");
 const { getFirestore, Timestamp } = require("firebase-admin/firestore");
 const { provisionAdmin } = require("../lib/provision-admin");
 const { validate } = require("../lib/validation");
+const { controllerEmulatorEnabled } = require("../lib/controller");
 
 const project = "demo-aerovision-test";
 assert.equal(
@@ -3001,4 +3002,569 @@ test("admin log SSE reauthorizes every delivery and old tokens lose REST access 
   } finally {
     await reader.cancel();
   }
+});
+
+// Controller writes are a local prototype. All payloads/readings below are synthetic.
+const offlineExchange = require("../../contracts/fixtures/controller-offline.json");
+const controllerPath = (id, suffix = "") =>
+  `/controller/sessions/${id}${suffix}`;
+async function controllerStart(owner, started_at = "2026-12-13T08:00:00Z") {
+  const body = { contract_version: 1, session_id: randomUUID(), started_at };
+  const ack = await api(owner, "PUT", controllerPath(body.session_id), body);
+  validate("controller/SessionAck", ack);
+  return { id: body.session_id, body, ack };
+}
+const controllerEnd = (id, ended_at = "2026-12-13T08:01:00Z") => ({
+  contract_version: 1,
+  session_id: id,
+  ended_at,
+  reason: "user_stop",
+});
+function controllerBatch(
+  id,
+  stream = "atlas",
+  received_at = "2026-12-13T08:00:10Z",
+) {
+  const template = offlineExchange.batches.find((row) => row.stream === stream);
+  return {
+    contract_version: 1,
+    batch_id: randomUUID(),
+    session_id: id,
+    stream,
+    samples: [
+      {
+        ...structuredClone(template.samples[0]),
+        session_id: id,
+        sample_id: randomUUID(),
+        received_at,
+      },
+    ],
+  };
+}
+const uploadBatch = (owner, body, status = 200) =>
+  api(owner, "POST", controllerPath(body.session_id, "/samples"), body, status);
+
+test("controller routes are absent outside the two local demo emulator projects", () => {
+  const local = {
+    FUNCTIONS_EMULATOR: "true",
+    GCLOUD_PROJECT: project,
+    FIRESTORE_EMULATOR_HOST: "127.0.0.1:8180",
+    FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9199",
+  };
+  assert.equal(controllerEmulatorEnabled(local), true);
+  for (const change of [
+    { FUNCTIONS_EMULATOR: undefined },
+    { GCLOUD_PROJECT: "aerovision-iot" },
+    { GCLOUD_PROJECT: "demo-unrelated" },
+    { FIRESTORE_EMULATOR_HOST: "" },
+    { FIREBASE_AUTH_EMULATOR_HOST: "" },
+  ])
+    assert.equal(controllerEmulatorEnabled({ ...local, ...change }), false);
+  const previous = process.env.FUNCTIONS_EMULATOR;
+  try {
+    delete process.env.FUNCTIONS_EMULATOR;
+    const app = require("../lib/app").createApp();
+    const routes = app._router.stack.find((layer) => layer.name === "router")
+      .handle.stack;
+    assert.equal(
+      routes.some((layer) => layer.route?.path.startsWith("/controller/")),
+      false,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.FUNCTIONS_EMULATOR;
+    else process.env.FUNCTIONS_EMULATOR = previous;
+  }
+});
+
+test("controller start/end/samples require verified surfer auth and isolate every owner's retries", async () => {
+  const owner = await account(),
+    other = await account(),
+    coach = await account("coach"),
+    unverified = await account("surfer", false),
+    admin = await logAdmin();
+  const { id, body } = await controllerStart(owner);
+  const batch = controllerBatch(id),
+    end = controllerEnd(id);
+  for (const [method, path, input] of [
+    ["PUT", controllerPath(id), body],
+    ["PUT", controllerPath(id, "/end"), end],
+    ["POST", controllerPath(id, "/samples"), batch],
+  ]) {
+    await api(null, method, path, input, 401);
+    for (const denied of [coach, unverified, admin])
+      await api(denied, method, path, input, 403);
+    await api(other, method, path, input, 404);
+  }
+  assert.equal((await db.collection("controller_batches").get()).size, 0);
+  assert.equal((await db.doc(`sessions/${id}`).get()).get("ended_at"), null);
+});
+
+test("controller creation retries preserve owner names/sharing and original acceptance times", async () => {
+  const owner = await account(),
+    coach = await account("coach"),
+    g = await group(coach);
+  await approve(coach, owner, g.group_id);
+  const settings = await api(owner, "GET", "/sharing-defaults");
+  await api(owner, "PUT", "/sharing-defaults", {
+    group_ids: [g.group_id],
+    expected_settings_revision: settings.settings_revision,
+  });
+  const { id, body, ack } = await controllerStart(owner);
+  assert.deepEqual((await api(owner, "GET", sharingPath(id))).group_ids, [
+    g.group_id,
+  ]);
+  await api(owner, "PUT", sharingPath(id), {
+    group_ids: [],
+    expected_revision: 0,
+  });
+  await api(owner, "PATCH", `/sessions/${id}`, {
+    display_name: "Owner's chosen name",
+  });
+  const end = await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/end"),
+    controllerEnd(id),
+  );
+  assert.deepEqual(
+    await api(owner, "PUT", controllerPath(id), {
+      ...body,
+      started_at: "2026-12-13T10:00:00+02:00",
+    }),
+    ack,
+  );
+  assert.deepEqual(
+    await api(owner, "PUT", controllerPath(id, "/end"), controllerEnd(id)),
+    end,
+  );
+  const saved = (await db.doc(`sessions/${id}`).get()).data();
+  assert.equal(saved.display_name, "Owner's chosen name");
+  assert.equal(saved.sharing_revision, 1);
+  assert.equal(
+    saved.ended_at.toDate().toISOString(),
+    "2026-12-13T08:01:00.000Z",
+  );
+  assert.deepEqual((await api(owner, "GET", sharingPath(id))).group_ids, []);
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id),
+    { ...body, started_at: "2026-12-13T08:00:01Z" },
+    409,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/end"),
+    { ...controllerEnd(id), reason: "process_interrupted" },
+    409,
+  );
+});
+
+test("offline exchange accepts all three buffered streams after end and remains readable in history", async () => {
+  const owner = await account(),
+    id = offlineExchange.start.session_id;
+  const home = "http://127.0.0.1:5150/api/v1";
+  const response = await fetch(home + controllerPath(id), {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${owner.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(offlineExchange.start),
+  });
+  assert.equal(response.status, 200);
+  await api(owner, "PUT", controllerPath(id, "/end"), offlineExchange.end);
+  const before = Date.now();
+  for (const batch of offlineExchange.batches) {
+    const ack = await uploadBatch(owner, batch);
+    validate("controller/SampleBatchAck", ack);
+    assert.deepEqual(
+      ack.accepted_ids,
+      batch.samples.map((row) => row.sample_id),
+    );
+    assert.deepEqual(ack.existing_ids, []);
+    assert.ok(Date.parse(ack.accepted_at) >= before - 1000);
+    const raw = await api(
+      owner,
+      "GET",
+      `/sessions/${id}/samples?` +
+        new URLSearchParams({
+          stream: batch.stream,
+          from: offlineExchange.start.started_at,
+          to: offlineExchange.end.ended_at,
+        }),
+    );
+    assert.equal(raw.items.length, 1);
+    assert.equal(raw.items[0].sample_id, batch.samples[0].sample_id);
+    assert.equal("fingerprint" in raw.items[0], false);
+  }
+  const manifest = await api(
+    owner,
+    "GET",
+    `/history/manifest?session_ids=${id}`,
+  );
+  assert.equal(manifest.items.length, 1);
+  const session = (await db.doc(`sessions/${id}`).get()).data();
+  assert.equal(
+    session.ended_at.toDate().toISOString(),
+    "2026-12-13T08:01:00.000Z",
+  );
+  assert.ok(session.last_received_at.toMillis() >= before - 1000);
+  assert.equal(
+    (
+      await db
+        .doc(
+          `sessions/${id}/atlas_samples/${offlineExchange.batches[0].samples[0].sample_id}`,
+        )
+        .get()
+    ).get("sog_mps"),
+    0,
+  );
+});
+
+test("lost-response and concurrent batch retries return one durable receipt without refreshing old telemetry", async () => {
+  const owner = await account(),
+    { id } = await controllerStart(owner),
+    batch = controllerBatch(id);
+  const replies = await Promise.all([
+    uploadBatch(owner, batch),
+    uploadBatch(owner, batch),
+  ]);
+  assert.deepEqual(replies[0], replies[1]);
+  assert.equal(
+    (await db.collection(`sessions/${id}/atlas_samples`).get()).size,
+    1,
+  );
+  const time = (await db.doc(`sessions/${id}`).get()).get("last_received_at");
+  assert.deepEqual(await uploadBatch(owner, batch), replies[0]);
+  const regroup = await uploadBatch(owner, {
+    ...batch,
+    batch_id: randomUUID(),
+  });
+  assert.deepEqual(regroup.accepted_ids, []);
+  assert.deepEqual(regroup.existing_ids, replies[0].accepted_ids);
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get())
+      .get("last_received_at")
+      .isEqual(time),
+    true,
+  );
+  await uploadBatch(
+    owner,
+    { ...batch, samples: [{ ...batch.samples[0], sog_mps: 8 }] },
+    409,
+  );
+});
+
+test("a mixed existing/new batch commits atomically and conflicts never save its valid prefix", async () => {
+  const owner = await account(),
+    { id } = await controllerStart(owner),
+    first = controllerBatch(id);
+  await uploadBatch(owner, first);
+  const second = controllerBatch(id);
+  const mixed = { ...second, samples: [...first.samples, ...second.samples] };
+  const ack = await uploadBatch(owner, mixed);
+  assert.deepEqual(ack.accepted_ids, [second.samples[0].sample_id]);
+  assert.deepEqual(ack.existing_ids, [first.samples[0].sample_id]);
+  const third = controllerBatch(id);
+  const invalid = {
+    ...third,
+    samples: [...third.samples, { ...first.samples[0], sog_mps: 9 }],
+  };
+  const time = (await db.doc(`sessions/${id}`).get()).get("last_received_at");
+  await uploadBatch(owner, invalid, 409);
+  assert.equal(
+    (
+      await db
+        .doc(`sessions/${id}/atlas_samples/${third.samples[0].sample_id}`)
+        .get()
+    ).exists,
+    false,
+  );
+  assert.equal(
+    (await db.doc(`controller_samples/${third.samples[0].sample_id}`).get())
+      .exists,
+    false,
+  );
+  assert.equal(
+    (await db.doc(`controller_batches/${third.batch_id}`).get()).exists,
+    false,
+  );
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get())
+      .get("last_received_at")
+      .isEqual(time),
+    true,
+  );
+});
+
+test("native timestamp fingerprints distinguish nanosecond changes while equivalent UTC offsets retry", async () => {
+  const owner = await account();
+  const { id, body, ack } = await controllerStart(
+    owner,
+    "2026-12-13T08:00:00.000000001Z",
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id),
+    { ...body, started_at: "2026-12-13T08:00:00.000000002Z" },
+    409,
+  );
+  assert.deepEqual(
+    await api(owner, "PUT", controllerPath(id), {
+      ...body,
+      started_at: "2026-12-13T10:00:00.000000001+02:00",
+    }),
+    ack,
+  );
+  const batch = controllerBatch(id, "atlas", "2026-12-13T08:00:00.000000002Z");
+  const receipt = await uploadBatch(owner, batch);
+  assert.deepEqual(
+    await uploadBatch(owner, {
+      ...batch,
+      samples: [
+        {
+          ...batch.samples[0],
+          received_at: "2026-12-13T10:00:00.000000002+02:00",
+        },
+      ],
+    }),
+    receipt,
+  );
+  await uploadBatch(
+    owner,
+    {
+      ...batch,
+      samples: [
+        { ...batch.samples[0], received_at: "2026-12-13T08:00:00.000000003Z" },
+      ],
+    },
+    409,
+  );
+  const end = controllerEnd(id, "2026-12-13T08:00:00.000000003Z");
+  await api(owner, "PUT", controllerPath(id, "/end"), end);
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/end"),
+    { ...end, ended_at: "2026-12-13T08:00:00.000000004Z" },
+    409,
+  );
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T08:00:00.000000004Z"),
+    422,
+  );
+});
+
+test("capture bounds include endpoints and reject early/late records or an end before accepted data", async () => {
+  const owner = await account(),
+    { id } = await controllerStart(owner);
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T07:59:59Z"),
+    422,
+  );
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T08:00:00Z"),
+  );
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T08:00:30Z"),
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/end"),
+    controllerEnd(id, "2026-12-13T08:00:29Z"),
+    422,
+  );
+  await api(owner, "PUT", controllerPath(id, "/end"), controllerEnd(id));
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T08:01:00Z"),
+  );
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T08:01:01Z"),
+    422,
+  );
+  const empty = await controllerStart(owner);
+  await api(
+    owner,
+    "PUT",
+    controllerPath(empty.id, "/end"),
+    controllerEnd(empty.id, empty.body.started_at),
+  );
+});
+
+test("sample/end transactions serialize races without accepting data beyond the final boundary", async () => {
+  const owner = await account();
+  for (let i = 0; i < 3; i++) {
+    const { id } = await controllerStart(owner),
+      batch = controllerBatch(id, "atlas", "2026-12-13T08:02:00Z");
+    const request = (method, suffix, input) =>
+      fetch(base + controllerPath(id, suffix), {
+        method,
+        headers: {
+          Authorization: `Bearer ${owner.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(input),
+      });
+    const [ended, uploaded] = await Promise.all([
+      request("PUT", "/end", controllerEnd(id)),
+      request("POST", "/samples", batch),
+    ]);
+    assert.deepEqual([ended.status, uploaded.status].sort(), [200, 422]);
+    const saved = (await db.doc(`sessions/${id}`).get()).data();
+    const row = await db
+      .doc(`sessions/${id}/atlas_samples/${batch.samples[0].sample_id}`)
+      .get();
+    assert.equal(saved.ended_at !== null && row.exists, false);
+  }
+});
+
+test("controller validation rejects mismatched IDs, duplicated IDs, unknown fields and oversized batches", async () => {
+  const owner = await account(),
+    { id, body } = await controllerStart(owner),
+    batch = controllerBatch(id);
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id),
+    { ...body, user_id: owner.user.user_id },
+    422,
+  );
+  await api(owner, "PUT", controllerPath(randomUUID()), body, 422);
+  await uploadBatch(
+    owner,
+    { ...batch, samples: [...batch.samples, ...batch.samples] },
+    422,
+  );
+  await uploadBatch(
+    owner,
+    { ...batch, samples: [{ ...batch.samples[0], session_id: randomUUID() }] },
+    422,
+  );
+  await uploadBatch(owner, { ...batch, samples: [] }, 422);
+  await uploadBatch(
+    owner,
+    {
+      ...batch,
+      samples: Array.from({ length: 51 }, () => ({
+        ...batch.samples[0],
+        sample_id: randomUUID(),
+      })),
+    },
+    422,
+  );
+  await uploadBatch(
+    owner,
+    {
+      ...batch,
+      samples: [
+        { ...batch.samples[0], received_at: "2026-12-13T08:00:10.1234567891Z" },
+      ],
+    },
+    422,
+  );
+  const huge = controllerBatch(id, "motion");
+  huge.samples[0].source_clock = "x".repeat(140000);
+  await uploadBatch(owner, huge, 422);
+  assert.equal((await db.collection("controller_batches").get()).size, 0);
+  const largeSample = controllerBatch(id, "motion");
+  largeSample.samples[0].source_clock = `synthetic-${"clock".repeat(100)}`;
+  const full = {
+    ...largeSample,
+    samples: Array.from({ length: 50 }, () => ({
+      ...largeSample.samples[0],
+      sample_id: randomUUID(),
+    })),
+  };
+  assert.ok(Buffer.byteLength(JSON.stringify(full)) > 16384);
+  assert.equal((await uploadBatch(owner, full)).accepted_ids.length, 50);
+});
+
+test("sample IDs cannot be reused across recordings/streams and legacy recordings cannot be overwritten", async () => {
+  const owner = await account(),
+    first = await controllerStart(owner),
+    second = await controllerStart(owner);
+  const batch = controllerBatch(first.id);
+  await uploadBatch(owner, batch);
+  await uploadBatch(
+    owner,
+    {
+      ...batch,
+      batch_id: randomUUID(),
+      session_id: second.id,
+      samples: [{ ...batch.samples[0], session_id: second.id }],
+    },
+    409,
+  );
+  const hr = controllerBatch(first.id, "heart_rate");
+  hr.samples[0].sample_id = batch.samples[0].sample_id;
+  await uploadBatch(owner, hr, 409);
+  const legacy = await seedSession(owner);
+  await api(
+    owner,
+    "PUT",
+    controllerPath(legacy),
+    { ...first.body, session_id: legacy },
+    409,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(legacy, "/end"),
+    controllerEnd(legacy),
+    409,
+  );
+  await uploadBatch(owner, controllerBatch(legacy), 409);
+});
+
+test("every controller retry rechecks account/role and private receipts deny direct Firestore access", async () => {
+  const owner = await account(),
+    { id, body } = await controllerStart(owner),
+    batch = controllerBatch(id);
+  await uploadBatch(owner, batch);
+  const firestore = `http://127.0.0.1:8180/v1/projects/${project}/databases/(default)/documents/`;
+  for (const path of [
+    `controller_batches/${batch.batch_id}`,
+    `controller_samples/${batch.samples[0].sample_id}`,
+    `sessions/${id}/controller_state/recording`,
+  ]) {
+    const response = await fetch(firestore + path, {
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(response.status, 403);
+  }
+  await db.doc(`users/${owner.user.user_id}`).update({ user_type: "coach" });
+  await uploadBatch(owner, batch, 403);
+  await api(owner, "PUT", controllerPath(id), body, 403);
+  await api(owner, "PUT", controllerPath(id, "/end"), controllerEnd(id), 403);
+  await db.doc(`users/${owner.user.user_id}`).update({ user_type: "surfer" });
+  await auth.updateUser(owner.uid, { disabled: true });
+  await uploadBatch(owner, batch, 401);
+});
+
+test("late new batches change history versions while identical and regrouped retries do not", async () => {
+  const owner = await account(),
+    { id } = await controllerStart(owner);
+  await api(owner, "PUT", controllerPath(id, "/end"), controllerEnd(id));
+  const manifest = async () =>
+    (await api(owner, "GET", `/history/manifest?session_ids=${id}`)).items[0]
+      .data_version;
+  const before = await manifest(),
+    batch = controllerBatch(id);
+  await uploadBatch(owner, batch);
+  const after = await manifest();
+  assert.notEqual(after, before);
+  await uploadBatch(owner, batch);
+  assert.equal(await manifest(), after);
+  await uploadBatch(owner, { ...batch, batch_id: randomUUID() });
+  assert.equal(await manifest(), after);
 });

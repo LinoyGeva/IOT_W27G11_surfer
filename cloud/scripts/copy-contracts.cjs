@@ -4,6 +4,7 @@ const destination = resolve(__dirname, "../lib/contracts");
 mkdirSync(destination, { recursive: true });
 for (const name of [
   "dashboard.schema.json",
+  "controller.schema.json",
   "metrics.json",
   "preferences.json",
   "layouts.json",

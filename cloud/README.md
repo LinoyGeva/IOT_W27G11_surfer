@@ -125,6 +125,9 @@ client can recover an interrupted registration.
 | `GET /logs` | Admin-only live, catch-up or historical pages with filters |
 | `GET /logs/{id}` | Admin-only details, including logs without a session |
 | `GET /logs/events` | Header-authenticated admin invalidations with current-role checks |
+| `PUT /controller/sessions/{id}` | Demo emulators only: verified surfer starts its own immutable session |
+| `PUT /controller/sessions/{id}/end` | Demo emulators only: owner closes capture; buffered uploads remain valid |
+| `POST /controller/sessions/{id}/samples` | Demo emulators only: atomic stream batch with durable acknowledgment |
 
 Browser lists return `items` and `next_cursor`; default page size is 50, maximum
 100. Raw telemetry has its own page limits, described below.
@@ -640,6 +643,44 @@ configuration and its own sign-in tokens.
 
 ## Proposed collections and controller boundary
 
+### Local controller ingestion
+
+Checkpoint 9B implements the [controller wire contract](../contracts/controller-integration.md#proposed-rest-operations)
+on `demo-aerovision` and `demo-aerovision-test` only. Routes require
+`FUNCTIONS_EMULATOR=true`, an allowlisted demo project and both Auth/Firestore
+emulator hosts. Other environments do not mount the routes. Production
+authentication/pairing remains open; no real upload is connected or deployed.
+The local prototype uses a verified surfer's Firebase ID token, deriving the
+application owner from the server UUID mapping on every request and retry.
+
+Start creates the session, immutable creation receipt, initial sharing and
+controller state in one transaction. End stores the immutable original end
+instant/reason and a receipt. Samples and end serialize on the same controller
+state document; accepted samples must fall within the original capture bounds.
+Boundaries and fingerprints retain the original timestamp precision even though
+Firestore values use microseconds. Equivalent UTC offsets retry identically.
+Legacy sessions are never adopted or overwritten through these routes.
+
+One stream batch holds 1–50 samples and at most 128 KiB of JSON; other API routes
+retain their 16 KiB limit. Validate every sample before writing any of them.
+Global private sample receipts prevent UUID reuse across sessions/streams; global
+batch receipts retain the original acknowledgment if a response is lost. A
+conflict rejects the entire batch. New grouping can acknowledge existing samples
+without advancing freshness. Only new telemetry sets `last_received_at` to server
+commit time, also invalidating the existing historical manifest. Immutable
+receipts are retained with the data; pruning/retention must preserve retry safety.
+
+The controller's private state and receipts have no application query indexes;
+they are fetched by document ID. Existing sample/session indexes serve the
+dashboard. Direct Firestore access remains denied for every client role, including
+the new receipt paths. No browser or controller gets administrator credentials.
+
+Run `npm test` for the isolated emulator scenario: create offline payloads, submit
+start/end, then accept the three buffered sample streams and read them through
+the dashboard history API. Further cases cover lost-response retries, races,
+conflicts and revoked access. These are synthetic backend checks; they do not
+exercise a Pi disk, physical gestures or actual Wi-Fi interruption.
+
 This collection mapping remains an application proposal until the controller
 teammate confirms it. Firestore has no relational foreign keys; backend writes
 must enforce references and transactional invariants.
@@ -655,6 +696,9 @@ must enforce references and transactional invariants.
 | `cleanup_jobs/{job_id}` | Recoverable cleanup cursor |
 | `sessions/{session_id}` | One surfer's session metadata and sharing revision |
 | `session_creations/{session_id}` | Immutable internal creation retry fingerprint |
+| `sessions/{session_id}/controller_state/recording` | Private full-precision capture bounds, latest sample instant and immutable start/end receipts |
+| `controller_samples/{sample_id}` | Private global sample UUID ownership/content receipt |
+| `controller_batches/{batch_id}` | Private immutable batch fingerprint and acknowledgment |
 | `sharing_jobs/{job_id}` | Confirmed targets, progress, counts and outcome |
 | `sharing_bulk/{user_id}` | Current/last bulk job for concurrency control |
 | `users/{user_id}/sharing_requests/{request_uuid}` | Private bulk idempotency receipt |
@@ -667,12 +711,12 @@ must enforce references and transactional invariants.
 | `users/{user_id}/layouts/{context}` | Layout and revision |
 | `system_logs/{log_id}` | Global log, including logs without a session; private ingestion fingerprint excluded from responses |
 
-**Real uploads remain disconnected.** No session/sample/log upload routes are
-implemented. The colleague owns the Pi implementation and its ingestion
+**Real uploads remain disconnected.** Session/sample upload routes exist only in
+the demo emulators; no controller log upload route is implemented. The colleague owns the Pi implementation and its ingestion
 integration. The [controller integration contract](../contracts/controller-integration.md)
 now owns the proposed start/end/batch operations, durable recording and offline
-recovery handoff. Checkpoint 9A adds schemas/examples only; authentication must
-be settled before backend upload routes are enabled. The agreed requirements
+recovery handoff. Production authentication must be settled before real backend
+upload routes are enabled. The agreed requirements
 for that future boundary are:
 
 - Preserve stable session, sample and log IDs on retries. Accept identical
@@ -698,7 +742,7 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 70 emulator tests cover registration restrictions, authentication, verified
+The 83 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
@@ -735,6 +779,16 @@ finite catch-up boundaries, empty candidate pages, historical time bases and
 filters, plain-text payloads, limits, and REST/SSE role revocation. A local Hosting
 smoke check also read the synthetic log fixtures and rejected coach access.
 Production indexes and sustained browser/controller performance remain unverified.
+
+Controller checks add emulator-only route gating, verified-surfer isolation,
+atomic sharing initialization, immutable start/end acknowledgments, buffered
+uploads after end for all streams, dashboard history reads, concurrent/repeated
+receipts, mixed existing/new batches, whole-batch rollback, native-precision
+fingerprints and equivalent offsets, inclusive bounds, sample/end races, payload
+limits, global ID conflicts, legacy-session protection, direct receipt denial,
+account disabling/role changes and historical version invalidation. Hardware is
+unavailable; disk persistence, physical gestures and real Wi-Fi recovery are not
+established by these tests.
 
 Runtime dependency audit reports zero vulnerabilities. The development-only
 Firebase CLI has upstream dependency advisories; its high-severity `tar` issue is

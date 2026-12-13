@@ -6,10 +6,19 @@ import { Timestamp } from "firebase-admin/firestore";
 const ajv = new Ajv2020({ allErrors: false });
 addFormats(ajv);
 // Build copies the canonical contract into the deployable Functions bundle.
-ajv.addSchema(require("./contracts/dashboard.schema.json"), "dashboard");
+const dashboard = require("./contracts/dashboard.schema.json");
+ajv.addSchema(dashboard, "dashboard");
+ajv.addSchema(
+  dashboard,
+  "https://aerovision.local/contracts/dashboard.schema.json",
+);
+ajv.addSchema(require("./contracts/controller.schema.json"), "controller");
 
 export function validate(name: string, value: unknown): void {
-  const check = ajv.getSchema(`dashboard#/$defs/${name}`);
+  const [schema, definition] = name.startsWith("controller/")
+    ? ["controller", name.slice("controller/".length)]
+    : ["dashboard", name];
+  const check = ajv.getSchema(`${schema}#/$defs/${definition}`);
   if (!check) throw new Error(`Missing contract: ${name}`);
   if (!check(value))
     throw new ApiError(
