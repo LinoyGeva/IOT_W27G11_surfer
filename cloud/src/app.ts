@@ -6,6 +6,7 @@ import * as groups from "./groups";
 import { validate, uuid, page } from "./validation";
 import * as settings from "./settings";
 import * as sharing from "./sharing";
+import * as logs from "./logs";
 import * as sessions from "./sessions";
 import * as telemetry from "./telemetry";
 import { historyManifest, historySnapshot, historyStep } from "./history";
@@ -75,6 +76,16 @@ export function createApp() {
     "/registration",
     async (req, identity) => register(identity, req.body),
     "RegistrationProfile",
+  );
+  route("get", "/logs/options", async (_req, identity) =>
+    logs.logOptions(identity),
+  );
+  route("get", "/logs/events", logs.logEvents);
+  route("get", "/logs", async (req, identity) =>
+    logs.queryLogs(identity, req.query),
+  );
+  route("get", "/logs/:id", async (req, identity) =>
+    logs.getLog(identity, uuid(req.params.id)),
   );
   route("get", "/me", async (_req, identity) => ({
     user: (await actor(identity)).user,

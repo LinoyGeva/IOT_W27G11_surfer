@@ -9,8 +9,7 @@ import 'preferences.dart';
 import 'settings.dart';
 import 'sessions.dart';
 import 'layout_guard.dart';
-import 'layout_surface.dart';
-import 'layout_preview.dart';
+import 'logs_view.dart';
 
 enum Destination {
   live,
@@ -84,6 +83,13 @@ class _DashboardShellState extends State<DashboardShell> {
     final screen = Uri.base.queryParameters['screen'];
     if (screen == 'history') selected = Destination.history;
     if (screen == 'live' && role != 'surfer') selected = Destination.live;
+    if (screen == 'settings') selected = Destination.settings;
+    if (role == 'admin' && screen == 'liveLogs') {
+      selected = Destination.liveLogs;
+    }
+    if (role == 'admin' && screen == 'historicalLogs') {
+      selected = Destination.historicalLogs;
+    }
     visited.add(selected);
     unawaited(loadMemberships());
     updates = widget.api.changes.listen(
@@ -281,28 +287,12 @@ class _DashboardShellState extends State<DashboardShell> {
             destination == Destination.historicalLogs) &&
         role == 'admin' &&
         visited.contains(destination)) {
-      return SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Log layout preview · no log data loaded.'),
-            const SizedBox(height: 12),
-            LayoutSurface(
-              key: ValueKey(destination),
-              api: widget.api,
-              screenContext: destination == Destination.liveLogs
-                  ? 'admin_logs_live'
-                  : 'admin_logs_history',
-              preferences: widget.preferences,
-              render: (context, definition) => layoutPlaceholder(
-                context,
-                definition,
-                logColumns: widget.preferences.options['log_columns'] as Json?,
-              ),
-            ),
-          ],
-        ),
+      return LogsPage(
+        key: ValueKey(destination),
+        api: widget.api,
+        preferences: widget.preferences,
+        live: destination == Destination.liveLogs,
+        active: selected == destination,
       );
     }
     return const SizedBox.shrink();

@@ -7,6 +7,7 @@ for (const name of [
   "metrics.json",
   "preferences.json",
   "layouts.json",
+  "logs.json",
 ]) {
   copyFileSync(
     resolve(__dirname, "../../contracts", name),

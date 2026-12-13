@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Transaction, Timestamp } from "firebase-admin/firestore";
+import { Transaction, Timestamp, FieldValue } from "firebase-admin/firestore";
 import { auth, db } from "./firebase";
 import { Actor, ApiError, Identity, User, requireCondition } from "./models";
 
@@ -106,7 +106,7 @@ export function audit(
     log_id: id,
     session_id: null,
     occurred_at: time,
-    uploaded_at: time,
+    uploaded_at: FieldValue.serverTimestamp(),
     producer_id: "dashboard-api",
     component: "OTHER",
     level: "INFO",

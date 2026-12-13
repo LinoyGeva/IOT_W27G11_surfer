@@ -1,6 +1,6 @@
 # Cloud service
 
-The backend implements accounts, groups, Settings, session browsing, live telemetry and private layouts using **Firebase Authentication**, **Cloud
+The backend implements accounts, groups, Settings, session browsing, telemetry, private layouts and admin logs using **Firebase Authentication**, **Cloud
 Firestore**, **Firebase Hosting**, and a **TypeScript/Node.js 22 backend on Cloud
 Functions Gen 2**. Application data passes through authenticated REST operations;
 direct client Firestore access is denied by [rules](firestore.rules), including
@@ -121,6 +121,10 @@ client can recover an interrupted registration.
 | `GET /layouts`, `GET /layouts/{context}` | Own permitted contexts, saved documents, defaults and widget catalog |
 | `PUT /layouts/{context}` | Whole-document, revision-checked private layout save |
 | `POST /layouts/{context}/reset` | Revision-checked reset to defaults; revision is never reused |
+| `GET /logs/options` | Admin-only proposed level/component registry and bounded-view limits |
+| `GET /logs` | Admin-only live, catch-up or historical pages with filters |
+| `GET /logs/{id}` | Admin-only details, including logs without a session |
+| `GET /logs/events` | Header-authenticated admin invalidations with current-role checks |
 
 Browser lists return `items` and `next_cursor`; default page size is 50, maximum
 100. Raw telemetry has its own page limits, described below.
@@ -140,7 +144,7 @@ rechecks the account and application identity. Streams rotate after 45 seconds;
 the client reconnects with backoff and refreshes state. This fits the
 [Hosting 60-second request limit](https://firebase.google.com/docs/hosting/functions).
 Event IDs are invalidation identifiers, not a durable telemetry history cursor.
-Telemetry recovery is described below; log catch-up belongs to Phase 8. The manual Refresh action also works when live transport is unavailable.
+Telemetry and log recovery are described below. The manual Refresh action also works when live transport is unavailable.
 
 ## Authorization and consistency
 
@@ -540,7 +544,80 @@ Live charts use each widget's metric/window/source settings, deduplicating equal
 requests within a refresh. Source slots retain their original view assignments;
 unavailable slots show “Select a surfer” and never redirect to another surfer.
 Widget unit overrides are labeled. The Map block remains empty and loads no tiles.
-History uses the same widgets against the shared playback cursor; log queries remain Phase 8.
+History uses the same widgets against the shared playback cursor. Admin log layouts bind the log table and details widgets to authorized log pages.
+
+## Admin logs
+
+Live and Historical Logs read the same `system_logs` collection. Every page,
+detail and initial SSE connection checks the current admin role. Each two-second
+SSE invalidation revalidates authentication and the role; streams rotate after
+45 seconds. SSE carries no records or credentials. The client reconciles through
+REST after invalidations/reconnection and polls every five seconds as fallback.
+Historical views also recheck permission and clear cached rows/details on loss.
+
+`GET /logs` accepts `mode=live|catchup|history`, `producer_id`, `component`,
+comma-separated `levels`, `event_code`, case-insensitive message substring, and
+`session_scope=all|session|none` (with `session_id` for one session). Historical
+queries require inclusive full `from`/`to` timestamps and use
+`time_basis=occurred_at|uploaded_at`, defaulting to occurrence time. Live and
+catch-up always use server upload time, so an old occurrence uploaded now appears
+live. An empty levels string matches nothing. Optional `limit` is 1–100 matches.
+
+Queries scan at most 200 candidates per request, filtering server-side. An empty
+page can still have `next_cursor`; consumers must continue. The four composite
+indexes cover occurrence/upload time plus log UUID in both directions. Message,
+context, stack and the private receipt are excluded from single-field indexing.
+This bounded scan avoids an index for every filter combination, but selective
+searches can require many reads; production query cost/performance still requires
+measurement.
+
+Opaque cursors bind the account, filters, time basis and finite high-water tuple.
+Catch-up uses `since` from the prior live response and preserves it while following
+`next_cursor`. Native timestamp precision plus UUID orders pages. Each recovery
+replays the entire boundary timestamp, deduplicating IDs to include later arrivals
+with lower UUIDs. The client completes every catch-up page before declaring the
+view current. It initially shows 100 matches and retains at most 1000 rows;
+historical pages replace those rows. Recovery is bounded to 1000 pages and 100000
+tracked IDs; exceeding either prompts refinement/reload without claiming success.
+Transport status never establishes controller health.
+
+Pause freezes rows and selected details while counting new matches. Resume
+replays the paused interval before following uploads again. Rows being inspected
+while scrolled stay anchored until **Show latest**; status/count areas reserve
+space. Selected details survive incoming records and row eviction. These caches
+remain in memory only and clear when hidden, signed out or access is revoked.
+
+The [log registry](../contracts/logs.json) remains proposed pending controller
+confirmation. Unknown levels/components map to `UNKNOWN`/`OTHER`, retaining their
+original values in context. Messages, context and stack traces render as plain
+text. The internal `acceptLog` helper bounds input to 32 KiB, sanitizes sensitive
+context keys/Bearer values, assigns a server acceptance timestamp and stores a
+private `_ingest_fingerprint`. Identical retries preserve upload time; conflicting
+content under an existing ID is rejected. Application audits also use server
+upload timestamps. There is no public log-upload route, deletion or remote action.
+Real controller uploads remain disconnected.
+
+### Synthetic log review
+
+With the emulators running, from `cloud/`:
+
+```sh
+GCLOUD_PROJECT=demo-aerovision FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8280 npm run seed:logs
+```
+
+This helper refuses other projects/hosts. It creates 200 stable synthetic records
+from producer `synthetic-pi-review`, including delayed occurrences, unfamiliar
+enums and logs without sessions. Reruns preserve IDs, content and upload times.
+Add `-- --seconds 120` to emit approximately one additional synthetic log per
+second for a bounded review (maximum 900 seconds).
+
+Use a [provisioned admin](#trusted-admin-provisioning) at
+`http://127.0.0.1:5050/?screen=liveLogs` or `?screen=historicalLogs`. On the
+existing local review fixture, `admin@example.test` / `Synthetic-review-123!`
+is the synthetic admin; these accounts are not created by the log helper.
+Filter the producer, inspect a row, scroll, Pause/Resume, search a full historical
+range by either time basis, and edit/save the two independent admin layouts.
+Clear filters restores saved log defaults and never removes records.
 
 ## Trusted admin provisioning
 
@@ -588,7 +665,7 @@ must enforce references and transactional invariants.
 | `users/{user_id}/default_share_groups/{group_id}` | New-session sharing default |
 | `user_settings/{user_id}` | Settings and revision |
 | `users/{user_id}/layouts/{context}` | Layout and revision |
-| `system_logs/{log_id}` | Global log, including logs without a session |
+| `system_logs/{log_id}` | Global log, including logs without a session; private ingestion fingerprint excluded from responses |
 
 **Real uploads remain disconnected.** No session/sample/log upload routes are
 implemented. The colleague owns the Pi implementation and its ingestion
@@ -617,7 +694,7 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 62 emulator tests cover registration restrictions, authentication, verified
+The 70 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
@@ -646,6 +723,14 @@ empty lists, concurrent writes, default/session independence, atomic initializat
 nanosecond retry receipts, legacy preservation, preview invalidation, real trigger
 completion, private job reads, idempotency conflicts, skipped newer edits,
 interrupted/duplicate worker delivery and membership cleanup/rejoin protection.
+
+Log checks cover all-route admin isolation, no-session records, idempotent
+acceptance/conflicts, redaction and unknown enum preservation, late uploads,
+equal-timestamp lower-ID arrivals, native-precision paging, cursor binding,
+finite catch-up boundaries, empty candidate pages, historical time bases and
+filters, plain-text payloads, limits, and REST/SSE role revocation. A local Hosting
+smoke check also read the synthetic log fixtures and rejected coach access.
+Production indexes and sustained browser/controller performance remain unverified.
 
 Runtime dependency audit reports zero vulnerabilities. The development-only
 Firebase CLI has upstream dependency advisories; its high-severity `tar` issue is

@@ -99,3 +99,15 @@ steps advance distinct sample instants. See the
 [playback guide](../cloud/README.md#historical-playback).
 Endpoint models for later phases will
 be added with their implementation rather than treated as already complete.
+
+Admin logging adds `LogInput`, `SystemLog`, `LogsQuery`, `LogsPage`, `LogPosition`
+and `LogCursor`. The shared [log registry](logs.json) owns levels, proposed
+component names and bounded-view limits. Unknown source values map to
+`UNKNOWN`/`OTHER` with their originals retained in context. Components still
+require controller agreement. `LogInput` deliberately excludes `uploaded_at`;
+the trusted backend assigns the original server acceptance time and preserves it
+on identical retries. Log content is plain text/JSON, never HTML. Native timestamp
+tuples plus UUIDs preserve paging precision; cursor binding, normalization,
+idempotency and admin authorization require backend checks. Query/recovery
+semantics and synthetic review commands live in the
+[backend log guide](../cloud/README.md#admin-logs).

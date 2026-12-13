@@ -10,6 +10,23 @@ DateTime parsePlaybackTime(
   DateTime Function(DateTime, String)? wallTime,
 }) {
   final text = input.trim();
+  final fraction = RegExp(r'^(.*:\d{2})\.(\d{1,9})(Z|[+-]\d{2}:\d{2})$')
+      .firstMatch(text);
+  if (fraction != null) {
+    final base = parsePlaybackTime(
+      '${fraction.group(1)}${fraction.group(3)}',
+      timezone,
+      wallTime: wallTime,
+    );
+    return base.add(
+      Duration(
+        microseconds: int.parse(
+          fraction.group(2)!.padRight(6, '0').substring(0, 6),
+        ),
+      ),
+    );
+  }
+
   final match = RegExp(
     r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:\d{2})?$',
   ).firstMatch(text);

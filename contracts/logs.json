@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "registry_status": "proposed_pending_controller_confirmation",
+  "levels": ["DEBUG", "INFO", "WARN", "ERROR", "UNKNOWN"],
+  "components": {"HUB": "Hub", "GARMIN_HRM": "Garmin HRM", "VAKAROS_ATLAS": "Vakaros Atlas", "MAVERICK": "Maverick", "SESSION": "Session", "STORAGE": "Storage", "CLOUD_UPLOAD": "Cloud upload", "OTHER": "Other"},
+  "initial_rows": 100,
+  "max_rows": 1000,
+  "scan_page": 200,
+  "max_catchup_pages": 1000,
+  "max_boundary_ids": 100000
+}

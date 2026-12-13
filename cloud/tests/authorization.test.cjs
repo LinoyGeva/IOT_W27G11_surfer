@@ -2676,3 +2676,329 @@ test("leaving a group cleans defaults and session grants; stale owner drafts can
     409,
   );
 });
+
+const { acceptLog } = require("../lib/logs");
+async function logAdmin() {
+  const user = await account("coach");
+  await provisionAdmin(project, user.uid, "Synthetic log admin");
+  await signInAgain(user);
+  return user;
+}
+function logInput(fields = {}) {
+  return {
+    log_id: randomUUID(),
+    session_id: null,
+    occurred_at: "2026-12-12T08:00:00Z",
+    producer_id: "synthetic-pi",
+    component: "HUB",
+    level: "INFO",
+    event_code: "SYNTHETIC_EVENT",
+    message: "Synthetic diagnostic",
+    context: { input_mode: "synthetic" },
+    stack_trace: null,
+    ...fields,
+  };
+}
+async function storedLog(at, fields = {}) {
+  const input = logInput(fields);
+  await db.doc(`system_logs/${input.log_id}`).set({
+    ...input,
+    occurred_at: Timestamp.fromDate(new Date(input.occurred_at)),
+    uploaded_at: Timestamp.fromMillis(at),
+  });
+  return input.log_id;
+}
+const logPath = (query) =>
+  `/logs?${new URLSearchParams(Object.fromEntries(Object.entries(query).filter(([, value]) => value !== undefined)))}`;
+test("all log routes enforce admin authorization independently of session IDs", async () => {
+  const id = await storedLog(Date.now());
+  for (const user of [await account(), await account("coach")]) {
+    for (const path of [
+      "/logs/options",
+      "/logs?mode=live",
+      `/logs/${id}`,
+      "/logs/events",
+    ])
+      await api(user, "GET", path, undefined, 403);
+  }
+  const admin = await logAdmin();
+  const result = await api(admin, "GET", `/logs/${id}`);
+  validate("SystemLog", result);
+  assert.equal(result.session_id, null);
+  const rows = await api(admin, "GET", "/logs?mode=live");
+  validate("LogsPage", rows);
+  assert.ok(rows.items.some((row) => row.log_id === id));
+  await api(null, "GET", "/logs?mode=live", undefined, 401);
+});
+test("trusted log acceptance is retry-safe, normalizes unfamiliar enums and redacts credentials", async () => {
+  const admin = await logAdmin(),
+    input = logInput({
+      level: "TRACE",
+      component: "FUTURE_SENSOR",
+      message: "Synthetic Bearer hidden-value",
+      context: {
+        password: "secret",
+        nested: { access_token: "private" },
+        safe: "ok",
+      },
+    });
+  const first = await acceptLog(input),
+    again = await acceptLog({
+      ...input,
+      context: {
+        safe: "ok",
+        nested: { access_token: "private" },
+        password: "secret",
+      },
+    });
+  assert.equal(first.uploaded_at.isEqual(again.uploaded_at), true);
+  assert.equal(first.level, "UNKNOWN");
+  assert.equal(first.component, "OTHER");
+  assert.equal(first.context.original_level, "TRACE");
+  assert.equal(first.context.original_component, "FUTURE_SENSOR");
+  assert.equal(first.context.password, "[REDACTED]");
+  assert.equal(first.context.nested.access_token, "[REDACTED]");
+  assert.equal(first.message, "Synthetic Bearer [REDACTED]");
+  await assert.rejects(
+    acceptLog({ ...input, message: "Conflicting content" }),
+    (error) => error.code === "LOG_ID_CONFLICT",
+  );
+  const read = await api(admin, "GET", `/logs/${input.log_id}`);
+  validate("SystemLog", read);
+  assert.equal(read._ingest_fingerprint, undefined);
+  await api(admin, "POST", "/logs", input, 404); // No real upload endpoint.
+});
+test("live catch-up follows upload time and includes late occurred errors, no-session records and timestamp ties", async () => {
+  const admin = await logAdmin(),
+    now = Date.now();
+  const original = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  await storedLog(now, { log_id: original });
+  const initial = await api(
+    admin,
+    "GET",
+    logPath({ mode: "live", producer_id: "synthetic-pi" }),
+  );
+  const lower = "00000000-0000-4000-8000-000000000001";
+  await storedLog(now, {
+    log_id: lower,
+    occurred_at: "2020-01-01T00:00:00Z",
+    level: "ERROR",
+  });
+  const late = await storedLog(now + 1000, {
+    occurred_at: "2021-01-01T00:00:00Z",
+    level: "ERROR",
+  });
+  const result = await api(
+    admin,
+    "GET",
+    logPath({
+      mode: "catchup",
+      producer_id: "synthetic-pi",
+      since: initial.sync_cursor,
+    }),
+  );
+  assert.ok(result.items.some((row) => row.log_id === lower));
+  assert.ok(result.items.some((row) => row.log_id === late));
+  assert.ok(result.items.every((row) => row.session_id === null));
+  validate("LogsPage", result);
+});
+test("log cursors paginate exact native upload/ID boundaries, bind filters/accounts and keep catch-up finite", async () => {
+  const admin = await logAdmin(),
+    now = Date.now();
+  for (let i = 1; i <= 6; i++)
+    await storedLog(now, {
+      log_id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    });
+  const initial = await api(
+    admin,
+    "GET",
+    logPath({ mode: "live", producer_id: "synthetic-pi", limit: "2" }),
+  );
+  assert.equal(initial.items.length, 2);
+  assert.ok(initial.next_cursor);
+  const next = await api(
+    admin,
+    "GET",
+    logPath({
+      mode: "live",
+      producer_id: "synthetic-pi",
+      limit: "2",
+      cursor: initial.next_cursor,
+    }),
+  );
+  assert.equal(next.items.length, 2);
+  assert.notEqual(next.items[0].log_id, initial.items[0].log_id);
+  await api(
+    admin,
+    "GET",
+    logPath({
+      mode: "live",
+      producer_id: "different",
+      cursor: initial.next_cursor,
+    }),
+    undefined,
+    422,
+  );
+  const other = await logAdmin();
+  await api(
+    other,
+    "GET",
+    logPath({
+      mode: "live",
+      producer_id: "synthetic-pi",
+      cursor: initial.next_cursor,
+    }),
+    undefined,
+    422,
+  );
+  const first = await api(
+    admin,
+    "GET",
+    logPath({
+      mode: "catchup",
+      producer_id: "synthetic-pi",
+      since: initial.sync_cursor,
+      limit: "2",
+    }),
+  );
+  await storedLog(now + 1000);
+  const tail = await api(
+    admin,
+    "GET",
+    logPath({
+      mode: "catchup",
+      producer_id: "synthetic-pi",
+      since: initial.sync_cursor,
+      limit: "100",
+      cursor: first.next_cursor,
+    }),
+  );
+  assert.ok(
+    tail.items.every((row) => row.uploaded_at === new Date(now).toISOString()),
+  );
+});
+test("historical occurred/uploaded bases, message and exact producer/component/level/event/session filters combine", async () => {
+  const admin = await logAdmin(),
+    now = Date.now(),
+    session = randomUUID();
+  const id = await storedLog(now, {
+    session_id: session,
+    occurred_at: "2020-01-01T00:00:00Z",
+    component: "UNFAMILIAR",
+    level: "UNFAMILIAR",
+    event_code: "BUFFERED",
+    message: "Synthetic <script>alert(1)</script> Crash",
+  });
+  const f = {
+    mode: "history",
+    from: new Date(now - 1000).toISOString(),
+    to: new Date(now + 1000).toISOString(),
+    producer_id: "synthetic-pi",
+    component: "OTHER",
+    levels: "UNKNOWN",
+    event_code: "BUFFERED",
+    session_scope: "session",
+    session_id: session,
+    message: "crash",
+  };
+  assert.equal((await api(admin, "GET", logPath(f))).items.length, 0);
+  const result = await api(
+    admin,
+    "GET",
+    logPath({ ...f, time_basis: "uploaded_at" }),
+  );
+  assert.equal(result.items[0].log_id, id);
+  assert.ok(result.items[0].message.includes("<script>"));
+  assert.equal(
+    (
+      await api(
+        admin,
+        "GET",
+        logPath({
+          ...f,
+          time_basis: "uploaded_at",
+          session_scope: "none",
+          session_id: undefined,
+        }),
+      )
+    ).items.length,
+    0,
+  );
+});
+test("bounded scans continue through empty matching pages and all log levels can be cleared", async () => {
+  const admin = await logAdmin(),
+    now = Date.now(),
+    writer = db.bulkWriter();
+  const writes = [];
+  for (let i = 0; i < 240; i++) {
+    const row = logInput({ level: i === 0 ? "ERROR" : "INFO" });
+    writes.push(
+      writer.create(db.doc(`system_logs/${row.log_id}`), {
+        ...row,
+        occurred_at: Timestamp.fromMillis(now + i),
+        uploaded_at: Timestamp.fromMillis(now + i),
+      }),
+    );
+  }
+  await Promise.all([writer.close(), ...writes]);
+  const first = await api(
+    admin,
+    "GET",
+    logPath({ mode: "live", producer_id: "synthetic-pi", levels: "ERROR" }),
+  );
+  assert.equal(first.items.length, 0);
+  assert.ok(first.next_cursor);
+  assert.equal(first.scanned, 200);
+  const next = await api(
+    admin,
+    "GET",
+    logPath({
+      mode: "live",
+      producer_id: "synthetic-pi",
+      levels: "ERROR",
+      cursor: first.next_cursor,
+    }),
+  );
+  assert.equal(next.items.length, 1);
+  const empty = await api(admin, "GET", logPath({ mode: "live", levels: "" }));
+  assert.deepEqual(empty.items, []);
+  assert.equal(empty.next_cursor, null);
+});
+test("invalid log queries and oversized inputs are rejected without weakening role restrictions", async () => {
+  const admin = await logAdmin();
+  for (const query of [
+    { mode: "catchup" },
+    { mode: "history" },
+    { mode: "live", levels: "TRACE" },
+    { mode: "live", limit: "101" },
+    { mode: "live", component: "NEW" },
+    { mode: "live", session_scope: "session" },
+    { mode: "live", cursor: "bad" },
+    {
+      mode: "history",
+      from: "2026-12-12T10:00:00Z",
+      to: "2026-12-12T09:00:00Z",
+    },
+  ])
+    await api(admin, "GET", logPath(query), undefined, 422);
+  await assert.rejects(
+    acceptLog(logInput({ context: { large: "x".repeat(33000) } })),
+    (error) => error.code === "LOG_TOO_LARGE",
+  );
+});
+test("admin log SSE reauthorizes every delivery and old tokens lose REST access after role revocation", async () => {
+  const admin = await logAdmin();
+  const response = await fetch(base + "/logs/events", {
+    headers: { Authorization: `Bearer ${admin.token}` },
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  try {
+    await event(reader, "sync_required");
+    await db.doc(`users/${admin.user.user_id}`).update({ user_type: "coach" });
+    await event(reader, "access_revoked");
+    await api(admin, "GET", "/logs?mode=live", undefined, 403);
+  } finally {
+    await reader.cancel();
+  }
+});

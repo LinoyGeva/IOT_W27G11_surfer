@@ -15,7 +15,7 @@ view's members and requests.
 Phase 2 adds a closed-by-default overlay menu with role-specific destinations.
 The drawer traps keyboard focus and closes with its buttons, backdrop or Escape,
 then returns focus to the hamburger. Group Management appears only for a current
-Head Coach. Log destinations show unavailable states until Phase 8.
+Head Coach. Admin accounts also have Live Logs and Historical Logs destinations.
 
 Settings is a dedicated page for every role. It loads persisted preferences at
 sign-in, initializes the timezone from the browser on first use (UTC fallback),
@@ -73,8 +73,8 @@ Use the [synthetic telemetry producer](../cloud/README.md#synthetic-telemetry-re
 for review; real Pi ingestion remains disconnected.
 
 Phase 5 adds one shared **Edit screen** workflow for every permitted context.
-Live and History render saved widgets against authorized data; admin Logs offer
-clearly labeled layout previews until Phase 8. Settings → Saved
+Live and History render saved widgets against authorized data; admin Logs bind
+table/details widgets to authorized log records. Settings → Saved
 layouts → Edit can also open any permitted context. Defaults include four cards,
 a chart, values table and data status; admin defaults include log table/details.
 Explicitly saved empty layouts remain empty.
@@ -89,7 +89,7 @@ visual order. Invalid drops leave the previous placement intact.
 Metric cards keep explicit precision and optional unit overrides; “Use my default”
 clears the override. Charts keep metric, window, legend and logical source settings.
 Tables keep ordered metrics/columns and source choices. Admin log widgets retain
-column/filter/sort/wrapping configuration without pretending that log data is loaded.
+column/filter/sort/wrapping configuration for the loaded log records.
 The Map option adds only an empty “Map — future feature” block. No tiles, tracks,
 board animation or generated measurements are loaded by widgets.
 
@@ -135,7 +135,7 @@ Settings updates preserve playback time. Segment loops require explicit positive
 bounds; playback pauses at the active endpoint by default. No interpolation,
 analysis, maps or recording controls are added. Backend timing, recovery and
 [synthetic review commands](../cloud/README.md#synthetic-playback-review) are
-maintained in the backend guide. Admin log data remains Phase 8.
+maintained in the backend guide.
 
 Phase 7 adds **Group sharing** to owned History details and **Manage session
 sharing** in surfer Settings for both open and completed recordings. The dialog
@@ -154,6 +154,27 @@ returning reloads recent progress. Server work continues after closing the page.
 New-session initialization is internal backend integration only. Details, limits
 and the [review workflow](../cloud/README.md#session-sharing) live in the backend
 guide. Pi uploads and production deployment remain disconnected.
+
+Phase 8 connects **Live Logs** and **Historical Logs** for admins. Each view uses
+its own saved layout. Filters include producer, proposed component registry,
+levels, event code, message substring and all/one/no-session scope. History adds
+full date/time bounds in the saved timezone and Occurred/Uploaded time basis.
+Clear filters restores saved log defaults. Table column order, sorting, wrapping
+and widget level filters remain configurable; sorting applies to loaded rows.
+
+Live starts with 100 matching rows, follows server upload time and completes
+paginated recovery after reconnect. Pause freezes rows/details while counting new
+matches; Resume recovers the paused interval. At most 1000 rows remain in memory.
+Scrolling holds the inspected rows until **Show latest**, and selected details
+survive incoming records and eviction. Status/count areas reserve space to avoid
+moving the table. History uses explicit First/Next pages with no automatic data
+replacement. Permission checks clear rows and details, including held scroll data,
+on revocation. Messages, formatted context and nullable stack traces are selectable
+plain text. No private log cache is written to browser storage.
+
+For synthetic records, local URLs and a bounded live producer, see the
+[log review guide](../cloud/README.md#synthetic-log-review). Real controller
+integration and sustained browser performance remain future verification work.
 
 ## Run and verify
 
@@ -185,7 +206,7 @@ The backend permits these localhost development origins only in the emulator.
 The verified review path is the release build through Firebase Hosting; the
 hot-reload command has not been exercised in this phase.
 
-104 synthetic client tests verify account and Settings rendering at 390, 834
+120 synthetic client tests verify account and Settings rendering at 390, 834
 and 1440 px, public roles, consent, role navigation, focus trapping/return, menu
 close controls, theme/unit cancellation, failed writes, conflict reload/review,
 unsaved-change prompts and layout reset confirmation. Session checks cover
@@ -211,11 +232,16 @@ Sharing checks cover approved groups, empty-list persistence, discard confirmati
 conflict draft retention and reviewed retry/reload, open recordings, narrow/wide
 management, bulk confirmation/cancellation, queued versus completed counts and
 identical retry after an uncertain submission.
+Log checks cover initial limits, complete paginated catch-up, late uploads,
+same-time ties, pause/count/resume, row bounds and stable details, stale filter
+responses, role-revocation cache clearing, historical paging/permission checks,
+SSE/polling cleanup, fractional ISO date inputs, narrow/wide saved layouts,
+plain-text details and scroll anchoring during updates.
 Server security is
 exercised separately by the backend emulator suite. Browser rendering of sign-in
 and the connected Groups/email-verification state was observed locally in Phase 1.
 The native refresh/close warning has not been manually verified in Phase 2.
-Phase 7 passed client checks and a release web build. Native Chrome automation
+Phase 8 passed client checks and a release web build. Native Chrome automation
 previously timed out, so browser-level layout interactions, native close/refresh warnings and full-screen
 behavior remain manual review steps.
 This is not evidence of production deployment, hardware integration or sustained

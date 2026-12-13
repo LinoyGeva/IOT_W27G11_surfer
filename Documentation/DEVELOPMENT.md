@@ -8,7 +8,7 @@
 4. Agree on one sample contract. Implement sensor → telemetry → HUD, then local persistence, cloud ingestion and coach display.
 5. Test concurrent links and interruption/recovery before adding further features.
 
-Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub implements live sensor-to-HUD sessions. Dashboard Phase 7 adds private session sharing, transactional new-session defaults and recoverable bulk replacement; real uploads remain disconnected. See the [backend guide](../cloud/README.md) for run commands and verification.
+Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub implements live sensor-to-HUD sessions. Dashboard Phase 8 adds admin live/historical logs with authorized catch-up, bounded tables and pause/resume; real uploads remain disconnected. See the [backend guide](../cloud/README.md) for run commands and verification.
 
 Implement the dashboard in reviewable phases, committing each phase and waiting
 for user review and feedback before continuing. Phase 0 contract checks are in

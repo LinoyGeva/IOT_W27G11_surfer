@@ -91,9 +91,45 @@
         { "fieldPath": "created_at", "order": "DESCENDING" },
         { "fieldPath": "job_id", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "system_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "occurred_at", "order": "ASCENDING" },
+        { "fieldPath": "log_id", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "system_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "occurred_at", "order": "DESCENDING" },
+        { "fieldPath": "log_id", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "system_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "uploaded_at", "order": "ASCENDING" },
+        { "fieldPath": "log_id", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "system_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "uploaded_at", "order": "DESCENDING" },
+        { "fieldPath": "log_id", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [
-    { "collectionGroup": "sharing_jobs", "fieldPath": "targets", "indexes": [] }
+    { "collectionGroup": "sharing_jobs", "fieldPath": "targets", "indexes": [] },
+    { "collectionGroup": "system_logs", "fieldPath": "context", "indexes": [] },
+    { "collectionGroup": "system_logs", "fieldPath": "message", "indexes": [] },
+    { "collectionGroup": "system_logs", "fieldPath": "stack_trace", "indexes": [] },
+    { "collectionGroup": "system_logs", "fieldPath": "_ingest_fingerprint", "indexes": [] }
   ]
 }

@@ -644,6 +644,339 @@
       "type": "object", "additionalProperties": false, "required": ["new_head_coach_user_id"],
       "properties": {"new_head_coach_user_id": {"$ref": "#/$defs/Uuid"}}
     },
+    "LogInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "log_id",
+        "session_id",
+        "occurred_at",
+        "producer_id",
+        "level",
+        "component",
+        "event_code",
+        "message",
+        "context",
+        "stack_trace"
+      ],
+      "properties": {
+        "log_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "producer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "level": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "component": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "event_code": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "context": {
+          "type": "object",
+          "maxProperties": 100
+        },
+        "stack_trace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16000
+        }
+      }
+    },
+    "SystemLog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "log_id",
+        "session_id",
+        "occurred_at",
+        "producer_id",
+        "level",
+        "component",
+        "event_code",
+        "message",
+        "context",
+        "stack_trace",
+        "uploaded_at"
+      ],
+      "properties": {
+        "log_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "producer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "level": {
+          "$ref": "#/$defs/LogLevel"
+        },
+        "component": {
+          "enum": [
+            "HUB",
+            "GARMIN_HRM",
+            "VAKAROS_ATLAS",
+            "MAVERICK",
+            "SESSION",
+            "STORAGE",
+            "CLOUD_UPLOAD",
+            "OTHER"
+          ]
+        },
+        "event_code": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "context": {
+          "type": "object",
+          "maxProperties": 102
+        },
+        "stack_trace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16000
+        },
+        "uploaded_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "LogsQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "mode": {
+          "enum": [
+            "live",
+            "history",
+            "catchup"
+          ]
+        },
+        "time_basis": {
+          "enum": [
+            "occurred_at",
+            "uploaded_at"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "to": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "levels": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "producer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "component": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "event_code": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "session_scope": {
+          "enum": [
+            "all",
+            "session",
+            "none"
+          ]
+        },
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "limit": {
+          "type": "string",
+          "pattern": "^[0-9]{1,3}$"
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "since": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      }
+    },
+    "LogPosition": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        {
+          "$ref": "#/$defs/Uuid"
+        }
+      ],
+      "items": false
+    },
+    "LogCursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filter",
+        "kind",
+        "at",
+        "high",
+        "low",
+        "basis",
+        "direction"
+      ],
+      "properties": {
+        "filter": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kind": {
+          "enum": [
+            "page",
+            "sync"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/LogPosition"
+        },
+        "high": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "enum": [
+            "occurred_at",
+            "uploaded_at"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        }
+      }
+    },
+    "LogsPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "scanned",
+        "next_cursor",
+        "sync_cursor",
+        "sync_at"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/SystemLog"
+          }
+        },
+        "scanned": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sync_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sync_at": {
+          "$ref": "#/$defs/NullableTimestamp"
+        }
+      }
+    },
     "LogLevel": {"enum": ["DEBUG", "INFO", "WARN", "ERROR", "UNKNOWN"]},
     "LogPreferences": {
       "type": "object", "additionalProperties": false,

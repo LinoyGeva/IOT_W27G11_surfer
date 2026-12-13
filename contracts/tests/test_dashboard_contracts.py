@@ -143,6 +143,21 @@ class DashboardContractsTest(unittest.TestCase):
         self.assert_valid("SessionCreate", {"session_id": SESSION_ID, "user_id": SESSION_ID, "started_at": TIME})
         self.assert_invalid("SessionCreate", {"session_id": SESSION_ID, "user_id": SESSION_ID, "started_at": TIME, "group_ids": []})
 
+    def test_log_registry_and_read_write_contracts_preserve_unknown_source_values(self):
+        catalog = json.loads((CONTRACTS / "logs.json").read_text())
+        self.assertEqual(catalog["levels"], SCHEMA["$defs"]["LogLevel"]["enum"])
+        self.assertEqual(list(catalog["components"]), SCHEMA["$defs"]["SystemLog"]["properties"]["component"]["enum"])
+        source = {"log_id": SAMPLE_ID, "session_id": None, "occurred_at": TIME,
+                  "producer_id": "synthetic-pi", "component": "FUTURE_SENSOR", "level": "TRACE",
+                  "event_code": "SYNTHETIC_EVENT", "message": "Synthetic diagnostic", "context": {}, "stack_trace": None}
+        self.assert_valid("LogInput", source)
+        self.assert_invalid("LogInput", dict(source, uploaded_at=TIME))
+        normalized = dict(source, uploaded_at=TIME, level="UNKNOWN", component="OTHER", context={"original_level": "TRACE", "original_component": "FUTURE_SENSOR"})
+        self.assert_valid("SystemLog", normalized)
+        self.assert_invalid("SystemLog", dict(normalized, _ingest_fingerprint="private"))
+        self.assert_valid("LogsQuery", {"mode": "live", "levels": ""})
+        self.assert_invalid("LogsQuery", {"mode": "live", "from": "10:00"})
+
     def test_atlas_preserves_zero_and_explicit_null(self):
         sample = {
             "sample_id": SAMPLE_ID, "session_id": SESSION_ID, "received_at": TIME,
