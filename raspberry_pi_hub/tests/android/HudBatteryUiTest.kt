@@ -23,10 +23,11 @@ class HudBatteryUiTest {
             .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_GLASSES, false)
         .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_SENSORS, false)
         ActivityScenario.launch<SessionActivity>(intent).use { scenario ->
+            scenario.onActivity { it.controller.setSimulatorEnabled(true); it.controller.start(1) }
+            awaitSettled(scenario)
             listOf(GlassesBattery(100), GlassesBattery(35), GlassesBattery(20),
                 GlassesBattery(10), GlassesBattery(10, true), GlassesBattery()).forEach { battery ->
                 scenario.onActivity { activity ->
-                    activity.controller.start(1)
                     activity.controller.updateGlassesBattery(battery)
                     val frame = HudScene.frame(activity.controller.state)
                     val pu = descendants(activity.window.decorView).filterIsInstance<HudPreviewView>().single()
@@ -54,7 +55,19 @@ class HudBatteryUiTest {
                 }
                 UiEvidence.screenshot("synthetic-battery-${battery.percentage ?: "unknown"}-${battery.charging}")
             }
+            scenario.onActivity { it.controller.stop() }
+            awaitSettled(scenario)
         }
+    }
+
+    private fun awaitSettled(scenario: ActivityScenario<SessionActivity>) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 5_000
+        var busy = true
+        while (busy && android.os.SystemClock.elapsedRealtime() < deadline) {
+            scenario.onActivity { busy = it.controller.state.recordingBusy }
+            if (busy) Thread.sleep(20)
+        }
+        assertFalse("Recording did not settle", busy)
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {

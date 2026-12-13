@@ -1,0 +1,102 @@
+package org.aerovision.hub
+
+import org.aerovision.hub.maverick.HudScene
+import org.aerovision.hub.maverick.HudSessionDot
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.Instant
+
+class RecordingControllerTest {
+    private class Actions : RecordingActions {
+        lateinit var started: (Result<LocalRecording>) -> Unit
+        lateinit var stopped: (Result<Unit>) -> Unit
+        val samples = mutableListOf<String>()
+        override fun start(mode: RecordingMode, done: (Result<LocalRecording>) -> Unit) { started = done }
+        override fun stop(sessionId: String, done: (Result<Unit>) -> Unit) { stopped = done }
+        override fun capture(sessionId: String, stream: String, fields: Map<String, Any?>, monotonicNanos: Long) {
+            samples += "$sessionId:$stream"
+        }
+        fun commit(id: String = "session-1") = started(Result.success(LocalRecording(id,
+            RecordingWorker.SYNTHETIC_OWNER, RecordingMode.SYNTHETIC, Instant.EPOCH, 0)))
+    }
+    @Test fun indicatorAndActiveStateFollowCommitAndTapStopsEvenWhileBackConfirmationIsOpen() {
+        val disk = Actions()
+        val controller = SessionController(recording = disk)
+        controller.sideInput(SideInput.TAP, 0)
+        assertTrue(controller.state.recordingBusy)
+        assertFalse(controller.state.active)
+        assertTrue(HudScene.frame(controller.state).marks.none { it is HudSessionDot })
+        disk.commit()
+        assertTrue(controller.state.active)
+        assertTrue(HudScene.frame(controller.state).marks.any { it is HudSessionDot })
+        controller.sideInput(SideInput.TAP, 100) // Duplicate callback.
+        assertFalse(controller.state.recordingBusy)
+        controller.requestEnd(500)
+        controller.sideInput(SideInput.TAP, 1_000)
+        assertTrue(controller.state.recordingBusy)
+        assertTrue(HudScene.frame(controller.state).marks.any { it is HudSessionDot })
+        disk.stopped(Result.success(Unit))
+        assertFalse(controller.state.active)
+        assertNull(controller.state.recordingId)
+        assertTrue(HudScene.frame(controller.state).marks.none { it is HudSessionDot })
+        controller.sideInput(SideInput.TAP, 2_000)
+        disk.commit("session-2")
+        assertEquals("session-2", controller.state.recordingId)
+    }
+
+    @Test fun swipeAndLongTapNeverEndOrChangeTheRecordingAndSwipeTailTapIsDebounced() {
+        val disk = Actions()
+        val controller = SessionController(recording = disk)
+        controller.start(0)
+        disk.commit()
+        val before = controller.state.recordingId
+        controller.sideInput(SideInput.LONG_TAP, 1_000)
+        assertNull(controller.state.endRequestedAtMillis)
+        controller.sideInput(SideInput.FORWARD, 2_000)
+        assertEquals(MetricsPage.COURSE_SPEED, controller.state.page)
+        controller.sideInput(SideInput.TAP, 2_010)
+        assertEquals(before, controller.state.recordingId)
+        assertFalse(controller.state.recordingBusy)
+    }
+
+    @Test fun noSampleCanCrossOffStopOrARecordingGenerationAndModesCannotMix() {
+        val disk = Actions()
+        val controller = SessionController(simulatorEnabled = false, recording = disk)
+        controller.capture("atlas", emptyMap(), 1, 0)
+        controller.start(0)
+        disk.commit()
+        val generation = controller.state.inputGeneration
+        controller.capture("atlas", emptyMap(), 1, generation - 1)
+        controller.capture("atlas", emptyMap(), 1, generation)
+        assertEquals(listOf("session-1:atlas"), disk.samples)
+        controller.setSimulatorEnabled(true)
+        assertFalse(controller.state.simulatorEnabled)
+        controller.acceptMock(UiMetrics(heartRateBpm = 200.0), 1)
+        assertEquals(1, disk.samples.size)
+        controller.stop()
+        controller.capture("atlas", emptyMap(), 2, generation)
+        disk.stopped(Result.success(Unit))
+        controller.capture("atlas", emptyMap(), 3, generation)
+        assertEquals(1, disk.samples.size)
+    }
+
+    @Test fun failedStartAppendOrStopNeverLeavesRecordingIndicatedAsSuccessful() {
+        val disk = Actions()
+        val controller = SessionController(recording = disk)
+        controller.start(0)
+        disk.started(Result.failure(IllegalStateException("Disk unavailable")))
+        assertFalse(controller.state.active)
+        assertEquals("Disk unavailable", controller.state.recordingError)
+        controller.start(1)
+        disk.commit()
+        controller.stop()
+        disk.stopped(Result.failure(IllegalStateException("Disk unavailable")))
+        assertFalse(controller.state.active)
+        assertNull(controller.state.recordingId)
+        controller.start(2)
+        disk.commit()
+        controller.recordingFailed("Sample write failed")
+        assertFalse(controller.state.active)
+        assertTrue(HudScene.frame(controller.state).marks.none { it is HudSessionDot })
+    }
+}

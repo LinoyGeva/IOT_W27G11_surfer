@@ -23,16 +23,12 @@ import androidx.lifecycle.ViewModelProvider
 import com.everysight.evskit.android.internal.ui.preview.PreviewView
 import org.aerovision.hub.maverick.*
 
-/** Kept in memory across Activity recreation; never serialized or stored on disk. */
+/** Display state belongs to the Activity; durable recording belongs to the Application. */
 class SessionRuntime(application: Application) : AndroidViewModel(application) {
     val controller = (application as HubApplication).controller
     val simulator = SessionSimulator()
     var scenario = SimulationScenario.SAILING
     var permissionsRequested = false
-    override fun onCleared() {
-        controller.reset()
-        getApplication<Application>().stopService(Intent(getApplication(), LiveSensorService::class.java))
-    }
 }
 
 class SessionActivity : ComponentActivity() {
@@ -40,6 +36,7 @@ class SessionActivity : ComponentActivity() {
         // Software UI tests isolate Bluetooth I/O; regular launches always auto-connect.
         internal const val EXTRA_AUTO_CONNECT_GLASSES = "org.aerovision.hub.AUTO_CONNECT_GLASSES"
         internal const val EXTRA_AUTO_CONNECT_SENSORS = "org.aerovision.hub.AUTO_CONNECT_SENSORS"
+        internal const val EXTRA_AUTO_GENERATE_MOCK = "org.aerovision.hub.AUTO_GENERATE_MOCK"
     }
     lateinit var runtime: SessionRuntime
         private set
@@ -80,8 +77,9 @@ class SessionActivity : ComponentActivity() {
     private val mockTick = object : Runnable {
         override fun run() {
             val state = controller.state
-            if (foreground && state.active && state.simulatorEnabled) {
-                controller.acceptMock(runtime.simulator.sample(now() - (state.startedAtMillis ?: now()), runtime.scenario))
+            if (foreground && state.active && state.simulatorEnabled && intent.getBooleanExtra(EXTRA_AUTO_GENERATE_MOCK, true)) {
+                controller.acceptMock(runtime.simulator.sample(now() - (state.startedAtMillis ?: now()), runtime.scenario),
+                    SystemClock.elapsedRealtimeNanos())
                 scheduleMock()
             }
         }
@@ -180,7 +178,7 @@ class SessionActivity : ComponentActivity() {
         controls.addView(summary)
         start = button("Start Session") { controller.start(now()) }
         next = button("Next page") { controller.nextPage() }
-        end = button("End Session…") { controller.requestEnd(now()) }
+        end = button("Stop recording") { controller.stop() }
         controls.addView(start)
         controls.addView(next)
         controls.addView(end)
@@ -218,14 +216,21 @@ class SessionActivity : ComponentActivity() {
         offlinePreview.frame = frame
         livePreview.contentDescription = frame.description
         glasses.submit(frame)
-        summary.text = if (state.active) "Session ${state.sessionNumber} · ${state.page.title}\n${state.page.requirement}" else "Ready to sail"
+        summary.text = when {
+            state.recordingError != null -> state.recordingError
+            state.recordingBusy -> "Saving recording…"
+            state.active -> "Recording locally · ${state.page.title}\n${state.page.requirement}"
+            else -> "Ready to record · local data retained for synchronization"
+        }
         start.visibility = if (state.active) View.GONE else View.VISIBLE
         next.visibility = if (state.active) View.VISIBLE else View.GONE
         end.visibility = if (state.active) View.VISIBLE else View.GONE
-        next.isEnabled = state.endRequestedAtMillis == null
-        end.isEnabled = state.endRequestedAtMillis == null
+        start.isEnabled = !state.recordingBusy
+        next.isEnabled = !state.recordingBusy && state.endRequestedAtMillis == null
+        end.isEnabled = !state.recordingBusy
         mockControls.visibility = if (state.simulatorEnabled) View.VISIBLE else View.GONE
         simulatorSwitch.isChecked = state.simulatorEnabled
+        simulatorSwitch.isEnabled = !state.active && !state.recordingBusy
         val assignments = "HR band: ${selection.address(SensorKind.HR) ?: "not selected"}\nAtlas: ${selection.address(SensorKind.ATLAS) ?: "not selected"}"
         sensorStatus.text = "$assignments\n${when {
             state.simulatorEnabled -> "Mock data · live sensors stopped"
@@ -263,7 +268,7 @@ class SessionActivity : ComponentActivity() {
 
     private fun scheduleMock() {
         val state = controller.state
-        if (foreground && state.active && state.simulatorEnabled) {
+        if (foreground && state.active && state.simulatorEnabled && intent.getBooleanExtra(EXTRA_AUTO_GENERATE_MOCK, true)) {
             if (!handler.hasCallbacks(mockTick)) handler.postDelayed(mockTick, 1_000)
         } else handler.removeCallbacks(mockTick)
     }
@@ -305,7 +310,7 @@ class SessionActivity : ComponentActivity() {
     }
 
     private fun ensureSensors() {
-        val wanted = controller.state.active && !controller.state.simulatorEnabled
+        val wanted = controller.state.active && !controller.state.recordingBusy && !controller.state.simulatorEnabled
         if (!wanted) {
             if (sensorServiceRequested) stopService(Intent(this, LiveSensorService::class.java))
             sensorServiceRequested = false

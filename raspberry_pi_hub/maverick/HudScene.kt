@@ -26,7 +26,7 @@ object HudScene {
             marks += statusMarks(state)
         }
         if (!state.active) {
-            caption("READY", 320f, 270f)
+            caption(if (state.recordingError != null) "CHECK PI" else if (state.recordingBusy) "SAVING" else "READY", 320f, 270f)
             caption("Start Session", 320f, 334f)
             return HudFrame(marks, "Ready. Start session.")
         }
@@ -102,7 +102,8 @@ object HudScene {
         "HR band ${if (sensors.heartRate) "available" else "unavailable"}. Atlas ${if (sensors.atlas) "available" else "unavailable"}. ${page.requirement}."
 
     internal fun statusMarks(state: SessionUiState): List<HudMark> =
-        listOf(HudSessionDot()) + batteryMarks(state.glassesBattery) + sensorMarks(state.sensors)
+        (if (state.recordingId != null) listOf(HudSessionDot()) else emptyList()) +
+            batteryMarks(state.glassesBattery) + sensorMarks(state.sensors)
 
     /** Always show both source states; crossed-out icons mean no fresh usable source data. */
     internal fun sensorMarks(sensors: SensorAvailability): List<HudMark> {

@@ -60,12 +60,13 @@ limits on the actual Pi. Do not block sensor/HUD callbacks on network requests.
 
 ## Durable recording and synchronization
 
-Use one Android-local transactional database (proposed: Room/SQLite) for sessions,
+Use one Android-local transactional database (9C: native SQLite) for sessions,
 samples and upload intents. Local persistence and the upload queue must commit
 together. An in-memory list, `sessionNumber`, Activity state or Android logcat is
-not the recording. The acquisition service owns recording independently of
-Activity recreation. Live, replay and synthetic input must stay distinct; do
-not switch input mode within a recording. Synthetic tests use isolated fixtures
+not the recording. The application recording worker owns persistence, fed by
+the acquisition service independently of Activity recreation. Live, replay and
+synthetic input must stay distinct; do not switch input mode within a recording.
+Synthetic tests use isolated fixtures
 and explicit provenance, and are never uploaded as real rider measurements.
 
 1. Persist immutable session creation before samples. Capture can proceed before
@@ -167,11 +168,11 @@ upload failure must not prevent telemetry recording or trigger recursive logs.
 | Pi authentication | Local prototype: verified surfer sign-in. Before production, confirm surfer sign-in or trusted per-device pairing/assignment, refresh/revocation, shared-Pi switching and offline ownership. No service-account key in the app. |
 | New tap after Stop | Proposed new session UUID; no resume of a closed recording. |
 | Crash/power loss | Proposed OFF at restart and interrupted end at last durable sample; verify journal recovery and retained queue. |
-| Local storage | Proposed Room/SQLite; agree disk budget, reserved journal space, acknowledged retention and failure indication. |
+| Local storage | 9C uses native SQLite, bounded capture work, retained-data budgets and a disk reserve; verify actual capacity/power-loss behavior on the Pi. Acknowledged retention remains pending. |
 | Gesture delivery | Confirm SDK physical tap/swipe mapping and debounce using wearer tests; older active tap/long-tap behavior changes. |
 | Sensor fields | Confirm `heading_deg` reference/mounting, heel/trim signs, integer `cog_deg` compatibility and unavailable BPM representation. Do not silently round or rename fields to fit. |
 | Motion | Confirm per-event timing, source clock and units for vectors; nullable nanosecond clock remains a decimal string. |
-| Clock changes | Agree synchronization, future tolerance and handling of a wall-clock jump; keep local monotonic order and original times for diagnosis. |
+| Clock changes | 9C anchors reception UTC at Start and advances by Android elapsed realtime; verify synchronization/timing and agree future tolerance. Wall-clock changes do not reorder a recording. |
 | Logs | Agree producer identity, component registry and controller log upload permissions. |
 | Sharing while fully offline | Proposed defaults are copied at first server creation acceptance, since the Pi cannot know the authoritative list at offline tap time. Confirm expected behavior. |
 
@@ -180,7 +181,8 @@ upload failure must not prevent telemetry recording or trigger recursive logs.
 Work on `Linoy/controller-integration`, branched from dashboard checkpoint
 `f249bc3`. `Linoy/dashboard` remains the return point for web/UI improvements;
 integrate shared changes deliberately when returning. Commit each checkpoint and
-stop for review. This document does not claim the Pi behavior is implemented.
+stop for review. Software implementation status is below; hardware evidence
+remains pending.
 
 1. **9A — committed:** review this contract, shared schemas and synthetic
    offline exchange. Contract tests establish payload shapes, not durability or
@@ -189,9 +191,13 @@ stop for review. This document does not claim the Pi behavior is implemented.
    emulator prototype, with idempotent start/end/sample operations and receipts. Verify
    owner isolation, immutable retries/conflicts, sharing preservation, end/sample
    races and late buffered uploads. Keep production/controller connection off.
-3. **9C — Pi recording:** implement tap toggle and recording sign, serialized
-   capture, durable journal/outbox and restart policy; verify no writes when OFF,
-   swipe identity preservation, disk failures and Activity/process recovery.
+3. **9C — implemented locally:** tap toggle and recording sign, serialized
+   capture, durable SQLite journal/outbox and restart policy. JVM tests cover
+   OFF/stale rejection, swipe identity preservation, rollback, capacity/failures
+   and reopen/recovery. Android SQLite/UI tests compile but hardware/runtime,
+   power-loss and Activity/service lifecycle verification are pending. The
+   [hub guide](../raspberry_pi_hub/README.md#local-recording-and-pending-uploads)
+   owns temporary owner configuration and current implementation limits.
 4. **9D — Pi synchronization:** implement bounded authenticated replay; verify
    offline start/stop, Wi-Fi reconnect during recording and after Stop, response
    loss after commit, worker restarts, account switching and unchanged IDs/times.

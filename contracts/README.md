@@ -15,7 +15,9 @@ proposed defaults and staged implementation. Its proposed
 [wire schema](controller.schema.json) references the existing sensor definitions;
 the [synthetic exchange](fixtures/controller-offline.json) demonstrates stopping
 offline and acknowledging buffered records afterward. Checkpoint 9B validates these
-wire shapes on the demo-emulator upload API; the Pi recorder is not implemented.
+wire shapes on the demo-emulator upload API. Checkpoint 9C implements the Pi's
+local recorder/outbox; its upload worker is pending. Kotlin-generated synthetic
+start/end/sample payloads are checked against these same schemas.
 Production upload routes remain absent. The contract test loader
 resolves both schemas locally without network access. Runtime ownership,
 timestamp ordering, duplicate IDs and complete receipt membership still require

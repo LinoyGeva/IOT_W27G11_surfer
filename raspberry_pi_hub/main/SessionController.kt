@@ -1,6 +1,8 @@
 package org.aerovision.hub
 
 import java.util.Locale
+import org.aerovision.hub.garmin_hrm.HeartRateReading
+import kotlin.math.roundToInt
 
 enum class SpeedUnit(val label: String, private val perMetrePerSecond: Double) {
     KM_H("km/h", 3.6), KNOTS("kts", 3600.0 / 1852.0);
@@ -51,6 +53,9 @@ data class SessionUiState(
     val simulatorEnabled: Boolean = true,
     val speedUnit: SpeedUnit = SpeedUnit.KM_H,
     val active: Boolean = false,
+    val recordingId: String? = null,
+    val recordingBusy: Boolean = false,
+    val recordingError: String? = null,
     val sessionNumber: Int = 0,
     val startedAtMillis: Long? = null,
     val page: MetricsPage = MetricsPage.HEART_RATE,
@@ -67,11 +72,13 @@ enum class SideInput { TAP, LONG_TAP, FORWARD, BACKWARD, UNKNOWN }
 class SessionController(
     private val simulatorEnabled: Boolean = true,
     private val speedUnit: SpeedUnit = SpeedUnit.KM_H,
+    private val recording: RecordingActions? = null,
 ) {
     var state = SessionUiState(simulatorEnabled = simulatorEnabled, speedUnit = speedUnit)
         private set
     var onChange: (SessionUiState) -> Unit = {}
     private var automaticBlank = false
+    private var lastSideEventAt: Long? = null
 
     private fun MetricsPage.available(sensors: SensorAvailability) = when (requiredSensor) {
         SensorKind.HR -> sensors.heartRate
@@ -106,9 +113,21 @@ class SessionController(
     }
 
     fun start(nowMillis: Long) {
-        if (state.active) return
+        if (state.active || state.recordingBusy) return
+        val mode = if (state.simulatorEnabled) RecordingMode.SYNTHETIC else RecordingMode.LIVE
+        if (recording != null) {
+            update(state.copy(recordingBusy = true, recordingError = null))
+            recording.start(mode) { result ->
+                result.fold(onSuccess = { begin(nowMillis, it.sessionId) },
+                    onFailure = { recordingFailed(it.message ?: "Unable to start local recording") })
+            }
+        } else begin(nowMillis, null) // Pure HUD previews never claim persistent recording.
+    }
+
+    private fun begin(nowMillis: Long, id: String?) {
         automaticBlank = !state.simulatorEnabled
         update(state.copy(active = true, sessionNumber = state.sessionNumber + 1,
+            recordingId = id, recordingBusy = false, recordingError = null,
             startedAtMillis = nowMillis, page = MetricsPage.HEART_RATE,
             endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
             inputGeneration = state.inputGeneration + 1))
@@ -138,9 +157,31 @@ class SessionController(
             cancelEnd()
             return
         }
-        update(state.copy(active = false, startedAtMillis = null, page = MetricsPage.HEART_RATE,
+        stop()
+    }
+
+    fun stop() {
+        if (!state.active || state.recordingBusy) return
+        val id = state.recordingId
+        if (recording != null && id != null) {
+            update(state.copy(recordingBusy = true, inputGeneration = state.inputGeneration + 1))
+            recording.stop(id) { result -> result.fold(
+                onSuccess = { stopped() },
+                onFailure = { recordingFailed("Unable to save stop; local data is retained for recovery.") }) }
+        } else stopped()
+    }
+
+    private fun stopped() {
+        update(state.copy(active = false, recordingId = null, recordingBusy = false,
+            recordingError = null, startedAtMillis = null, page = MetricsPage.HEART_RATE,
             endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
             inputGeneration = state.inputGeneration + 1))
+    }
+
+    fun recordingFailed(message: String) {
+        update(state.copy(active = false, recordingId = null, recordingBusy = false,
+            recordingError = message, startedAtMillis = null, endRequestedAtMillis = null,
+            metrics = UiMetrics(), sensors = SensorAvailability(), inputGeneration = state.inputGeneration + 1))
     }
 
     fun expireEndConfirmation(nowMillis: Long) {
@@ -149,39 +190,65 @@ class SessionController(
     }
 
     fun sideInput(input: SideInput, nowMillis: Long) {
-        // An expired confirmation consumes the gesture; it cannot accidentally end or start a session.
-        val wasConfirming = state.endRequestedAtMillis != null
-        expireEndConfirmation(nowMillis)
-        if (wasConfirming && state.endRequestedAtMillis == null) return
-        if (state.endRequestedAtMillis != null) {
-            when (input) {
-                SideInput.FORWARD -> confirmEnd(nowMillis)
-                SideInput.TAP, SideInput.BACKWARD -> cancelEnd()
-                else -> Unit
+        if (state.recordingBusy) return
+        if (input != SideInput.TAP) expireEndConfirmation(nowMillis)
+        when (input) {
+            SideInput.TAP -> {
+                val previous = lastSideEventAt
+                if (previous != null && nowMillis - previous < TAP_DEBOUNCE_MILLIS) return
+                lastSideEventAt = nowMillis
+                if (state.active) stop() else start(nowMillis)
             }
-        } else when (input) {
-            SideInput.TAP -> if (!state.active) start(nowMillis)
-            SideInput.FORWARD, SideInput.BACKWARD -> nextPage()
-            SideInput.LONG_TAP -> requestEnd(nowMillis)
+            SideInput.FORWARD, SideInput.BACKWARD -> {
+                lastSideEventAt = nowMillis
+                nextPage()
+            }
             else -> Unit
         }
     }
 
     fun setSimulatorEnabled(enabled: Boolean) {
+        if (state.recordingBusy || state.recordingId != null) {
+            if (enabled != state.simulatorEnabled)
+                update(state.copy(recordingError = "Stop recording before changing input mode."))
+            return
+        }
         if (enabled != state.simulatorEnabled) update(state.copy(simulatorEnabled = enabled, metrics = UiMetrics(),
             sensors = SensorAvailability(), inputGeneration = state.inputGeneration + 1))
     }
 
     // The sole synthetic input boundary. Late ticks cannot repopulate disabled/ended sessions.
-    fun acceptMock(metrics: UiMetrics) {
-        if (state.active && state.simulatorEnabled)
+    fun acceptMock(metrics: UiMetrics, receivedNanos: Long? = null) {
+        if (state.active && state.simulatorEnabled && !state.recordingBusy) {
             update(state.copy(metrics = metrics, sensors = SensorAvailability.fromMetrics(metrics)))
+            // Explicit synthetic boundary. These derived fixtures are never live readings.
+            val id = state.recordingId
+            if (id != null && receivedNanos != null) {
+                val bpm = metrics.heartRateBpm?.takeIf { it.isFinite() && it >= 0 }
+                if (bpm != null) recording?.capture(id, "heart_rate",
+                    RecordedSamples.heartRate(HeartRateReading(bpm.roundToInt(), null, null, emptyList())), receivedNanos)
+                val board = listOf(metrics.speedMetresPerSecond, metrics.courseDegrees, metrics.headingDegrees,
+                    metrics.heelDegrees, metrics.trimDegrees)
+                if (board.any { it != null && it.isFinite() }) recording?.capture(id, "atlas", mapOf(
+                    "trim_raw_deg" to metrics.trimDegrees?.takeIf { it.isFinite() },
+                    "heel_raw_deg" to metrics.heelDegrees?.takeIf { it.isFinite() },
+                    "sog_mps" to metrics.speedMetresPerSecond?.takeIf { it.isFinite() }, "latitude" to null, "longitude" to null,
+                    "heading_deg" to metrics.headingDegrees?.takeIf { it.isFinite() },
+                    "cog_deg" to metrics.courseDegrees?.takeIf { it.isFinite() }?.roundToInt()), receivedNanos)
+            }
+        }
+    }
+
+    fun capture(stream: String, fields: Map<String, Any?>, receivedNanos: Long, generation: Long) {
+        val id = state.recordingId ?: return
+        if (state.active && !state.recordingBusy && !state.simulatorEnabled && generation == state.inputGeneration)
+            recording?.capture(id, stream, fields, receivedNanos)
     }
 
     // A queued callback from another session or input mode cannot repopulate this HUD.
     fun acceptLive(metrics: UiMetrics, status: String, generation: Long,
                    sensors: SensorAvailability = SensorAvailability.fromMetrics(metrics)) {
-        if (state.active && !state.simulatorEnabled && generation == state.inputGeneration)
+        if (state.active && !state.recordingBusy && !state.simulatorEnabled && generation == state.inputGeneration)
             update(state.copy(metrics = metrics, liveStatus = status, sensors = sensors))
     }
 
@@ -190,7 +257,10 @@ class SessionController(
     internal fun reset() = update(SessionUiState(simulatorEnabled = simulatorEnabled, speedUnit = speedUnit,
         inputGeneration = state.inputGeneration + 1))
 
-    companion object { const val END_CONFIRMATION_MILLIS = 8_000L }
+    companion object {
+        const val END_CONFIRMATION_MILLIS = 8_000L
+        const val TAP_DEBOUNCE_MILLIS = 350L
+    }
 }
 
 internal fun formatMetric(value: Double?, minimum: Double, maximum: Double, decimals: Int): String {

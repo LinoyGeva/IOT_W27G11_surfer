@@ -6,7 +6,7 @@ AeroVision provides windsurfing telemetry through a heads-up display and a coach
 
 **Stage:** [native Android live integration](raspberry_pi_hub/README.md) of the
 Garmin HR band, Vakaros Atlas and Maverick HUD, with an explicit optional simulator.
-Session recording and cloud upload remain unimplemented. Team members:
+Local session recording is implemented; Pi cloud upload remains unimplemented. Team members:
 pending confirmation.
 
 Dashboard Phase 8 adds admin live/historical logs, filters, stable table/details
@@ -16,11 +16,11 @@ application, verified locally with Firebase Emulators and synthetic fixtures. Se
 [contracts](contracts/README.md) and collection mapping remain proposed until
 controller agreement; real uploads and production deployment are disconnected.
 
-Integration checkpoint 9B adds authenticated session/sample ingestion on the demo
-emulators, following the [controller contract](contracts/controller-integration.md).
-Pi recording and upload workers follow in later checkpoints; hardware is currently
-unavailable. The current Pi behavior is unchanged. Dashboard UI improvements
-remain planned on the preserved dashboard branch.
+Integration checkpoint 9C adds Pi tap-controlled local recording and a durable
+SQLite upload queue, following the [controller contract](contracts/controller-integration.md).
+The demo-emulator backend accepts sessions/sample batches; the Pi upload worker
+follows in 9D. Hardware is currently unavailable, so 9C has local software evidence
+only. Dashboard UI improvements remain planned on the preserved dashboard branch.
 
 ## Project guide
 
@@ -69,7 +69,7 @@ Planned quantities for one rider; equipment availability remains to be confirmed
 | Component | Tested version |
 | --- | --- |
 | Pi Android image and API level | emteria 14.16.0, Android 14 / API 34, arm64-v8a; Maverick handshake verified; image checksum not recorded |
-| Android hub | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36, minimum API 30, Maverick SDK 2.6.2; builds and tests on Pi Android 14/API 34; see [verification](raspberry_pi_hub/README.md#verification) |
+| Android hub | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36, minimum API 30, Maverick SDK 2.6.2; 9C: 50 local JVM tests, debug/release and test APK builds passed; lint 0 errors / 30 warnings; current recording has no hardware verification; see [verification](raspberry_pi_hub/README.md#verification) |
 | Maverick test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JDK 25.0.3 |
 | Vakaros test build | Gradle 9.1.0, Android Gradle plugin 9.0.1, JBR 25.0.3, compile/target API 36; [test results and manual checks](<Unit Tests/vakaros_atlas/README.md#verification-status>) |
 | Maverick SDK and device firmware | SDK 2.6.2; firmware reported by SDK: 124; handshake, IMU read, visible HUD write and Pi HUD preview verified; [bench limitations](<Unit Tests/maverick/README.md>) |

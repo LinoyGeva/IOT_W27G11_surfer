@@ -36,12 +36,14 @@ class SessionControllerTest {
         assertEquals(MetricsPage.HEART_RATE, controller.state.page)
     }
 
-    @Test fun activeTapsAndUnknownEventsDoNotNavigateOrEnd() {
+    @Test fun tapStopsImmediatelyAndUnknownOrLongTapEventsDoNotNavigateOrEnd() {
         val controller = SessionController()
         controller.start(0)
         val before = controller.state
-        listOf(SideInput.TAP, SideInput.UNKNOWN).forEach { controller.sideInput(it, 10) }
+        listOf(SideInput.LONG_TAP, SideInput.UNKNOWN).forEach { controller.sideInput(it, 10) }
         assertEquals(before, controller.state)
+        controller.sideInput(SideInput.TAP, 1_000)
+        assertFalse(controller.state.active)
     }
 
     @Test fun endRequiresSeparateConfirmationAndReturnsToReady() {
@@ -49,10 +51,9 @@ class SessionControllerTest {
         controller.start(10)
         controller.confirmEnd(11)
         assertTrue(controller.state.active)
-        controller.sideInput(SideInput.LONG_TAP, 100)
-        controller.sideInput(SideInput.LONG_TAP, 101)
+        controller.requestEnd(100)
         assertTrue(controller.state.active)
-        controller.sideInput(SideInput.FORWARD, 102)
+        controller.confirmEnd(102)
         assertFalse(controller.state.active)
         assertNull(controller.state.startedAtMillis)
         assertEquals(UiMetrics(), controller.state.metrics)
@@ -67,10 +68,10 @@ class SessionControllerTest {
         controller.nextPage()
         val before = controller.state
         controller.requestEnd(100)
-        controller.sideInput(SideInput.TAP, 101)
+        controller.cancelEnd()
         assertEquals(before, controller.state)
         controller.requestEnd(200)
-        controller.sideInput(SideInput.FORWARD, 8_200)
+        controller.expireEndConfirmation(8_200)
         assertEquals(before, controller.state)
         controller.requestEnd(9_000)
         controller.expireEndConfirmation(17_000)
@@ -192,7 +193,7 @@ class SessionControllerTest {
         assertEquals(MetricsPage.HEART_RATE, controller.state.page)
         assertEquals(session.sessionNumber, controller.state.sessionNumber)
         controller.requestEnd(300)
-        assertEquals(1, HudScene.frame(controller.state).marks.filterIsInstance<HudSessionDot>().size)
+        assertEquals(0, HudScene.frame(controller.state).marks.filterIsInstance<HudSessionDot>().size)
         controller.confirmEnd(301)
         assertTrue(HudScene.frame(controller.state).marks.none { it is HudSessionDot })
     }
@@ -205,7 +206,7 @@ class SessionControllerTest {
             states.forEach { state ->
                 val captions = HudScene.frame(state).marks.filterIsInstance<HudCaption>().map { it.value }
                 assertFalse(captions.any { it.contains("SIMULATION", ignoreCase = true) || it.contains("/") && it != "km/h" || it == "deg" || it == "HEART RATE" })
-                assertEquals(if (state.active) 1 else 0, HudScene.frame(state).marks.count { it is HudSessionDot })
+                assertEquals(0, HudScene.frame(state).marks.count { it is HudSessionDot })
             }
         }
         assertTrue(HudScene.frame(SessionUiState(active = true)).marks.filterIsInstance<HudCaption>().any { it.value == "HR" })
@@ -220,7 +221,7 @@ class SessionControllerTest {
     }
 
     @Test fun lowerLayoutSeparatesCourseFromSpeedAndKeepsDotInsideDisplay() {
-        val state = SessionUiState(active = true, page = MetricsPage.COURSE_SPEED,
+        val state = SessionUiState(active = true, recordingId = "synthetic-layout-fixture", page = MetricsPage.COURSE_SPEED,
             metrics = UiMetrics(courseDegrees = 359.0, speedMetresPerSecond = 99.9 / 3.6))
         val frame = HudScene.frame(state)
         val strokes = frame.marks.filterIsInstance<HudStroke>().filter { it.colorArgb == null }

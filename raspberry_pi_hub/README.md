@@ -2,18 +2,15 @@
 
 The native Android application integrates **live Garmin HRM + Vakaros Atlas data
 with the Maverick HUD**, extending the session UI from `ab0c7f1` with a fifth metrics page. An optional
-explicit simulator remains available. Database, upload and session recording are
-not implemented. The PU is the
-Android Pi screen; the coach Flutter client remains a separate component.
-
-The next recording/upload implementation is specified by the proposed
-[controller integration contract](../contracts/controller-integration.md).
-It includes the newer tap-to-start/stop decision. The controls documented below
-describe the current code; backend checkpoint 9B does not change its gestures, indicator,
-persistence or upload behavior.
+explicit simulator remains available. Checkpoint 9C adds durable local recording
+and tap-to-start/stop. Upload/authentication workers are not implemented yet.
+The PU is the Android Pi screen; the coach Flutter client remains a separate
+component. The [controller contract](../contracts/controller-integration.md)
+owns the shared lifecycle and backend boundary. Hardware is currently unavailable;
+this checkpoint has local software evidence only.
 
 `main/` owns session state, live-source freshness, shared BLE lifecycle, the
-foreground receiver, simulation and the PU Activity. `garmin_hrm/` owns the SIG
+foreground receiver, local recording/outbox, simulation and the PU Activity. `garmin_hrm/` owns the SIG
 heart-rate decoder/adapter; `vakaros_atlas/` owns the Atlas decoder/adapter.
 `maverick/` owns HUD
 geometry, SDK rendering, the offline preview and touch translation. Gradle maps
@@ -77,8 +74,12 @@ The [connected-device foreground service](https://developer.android.com/develop/
 so live acquisition continues when the Activity pauses or the display sleeps.
 The existing Activity-owned Maverick SDK keeps receiving HUD frames while that
 Activity exists, including while paused; recreation reattaches and resubmits the
-current scene. Removing the task stops acquisition. Finishing the Activity ends
-the in-memory session; process death/reboot does not restore or record it.
+current scene. Finishing/recreating the Activity no longer ends a recording.
+The foreground sensor service is configured to continue after task removal;
+this lifecycle still needs device verification. After process death/reboot, the
+next app launch recovers durable records and closes any interrupted recording
+at its latest durable reception time (start time if empty), leaving recording OFF.
+Nothing fabricates readings for the downtime.
 
 Each source has its own connection, timeout, retry and reception timestamp.
 Disconnects clear only that source. Valid-packet silence makes its fields `--`
@@ -110,21 +111,27 @@ adb logcat -T 1 -v time 'AeroVisionLive:I' '*:S'
 
 ## Controls and display
 
-- **Start Session**, or side tap while ready: open the first available live metrics page (Blank while waiting for sources). Mock mode opens HR.
-- **Next page**, or one side swipe in either direction while active: HR →
-  course/speed → speed/heel/trim → Course–Heading Offset → blank → HR. Session identity/start time stay
-  unchanged. A tap does not change the active metrics page.
-- **End Session…**, Android Back, or side long tap: request confirmation.
-  Choose **End Session** on the PU or swipe forward on the glasses to end.
-  **Cancel**, side tap/backward, or an eight-second timeout cancels.
-  Repeating a long tap does not confirm. Ending returns to ready without saving.
+- **Start Session**, or a side tap while OFF: save a new local session, then
+  turn the recording dot ON. Live mode opens the first available metrics page
+  (Blank while waiting); mock mode opens HR.
+- **Next page**, or a side swipe in either direction: HR → course/speed →
+  speed/heel/trim → Course–Heading Offset → blank → HR. Swipes never change
+  recording state, UUID or start time. Long-tap has no recording action.
+- **Stop recording**, or another side tap: close capture, save the immutable end
+  and retain pending data, then turn the dot OFF. Start afterward creates a new
+  UUID. SDK taps immediately following another tap/swipe are debounced using the
+  [configured interval](../Parameters/README.md); physical delivery remains unverified.
+- Android Back retains its PU confirmation dialog; its buttons or timeout
+  confirm/cancel. A side tap still stops immediately while that dialog is open.
 
 The mapping uses Sport SDK 2.6.2 `Screen.onTouch(TouchDirection)` and enables touch
 only. See the vendor [samples](https://github.com/everysight-maverick/samples/tree/main/android)
 and [display capabilities](https://everysight.github.io/maverick_docs/sdk-engine/display/).
 The HUD uses a 640×400 `FullScreen`, configurable native vector colors and stock small text,
 fixed numeric cells, a lower metrics layout and a small red dot at the top right
-throughout an active UI session. The dot does not represent persistent recording.
+only after durable local recording starts. Saving Stop keeps the dot until the
+commit finishes; a storage failure turns it off and shows a PU error / CHECK PI.
+Pure in-memory HUD previews never show a recording dot.
 The blank page keeps the dot, battery and source-status icons and remains in the active session; a swipe
 returns to HR. Simulation banners, page counters and angle-unit labels are omitted.
 COG and speed are spaced farther apart. HR has a vector heart. Heel/trim keep short labels and
@@ -173,11 +180,14 @@ Sailing simulation varies signed offsets through both sides and zero; Wide gives
 exactly 180 degrees and Missing gives unavailable bearings/source indicators.
 
 The **Mock data** switch and **Sailing / Wide / Missing values** selector are
-simulator controls. Turning mock data on stops live acquisition; turning it off
-cancels synthetic ticks, clears values and reconnects the selected live sensors
-in an active session. Session/input generations reject queued values from the
-previous mode or session. Live and synthetic metrics never mix.
-The red dot derives only from session state, independently of mock-data mode.
+simulator controls. Choose the input mode before starting; mode changes are
+blocked during recording. Synthetic ticks enter an explicit fixture boundary and
+are saved with a reserved local synthetic owner and provenance, separate from
+live data. They are not real measurements or eligible for real uploads. Missing
+synthetic values produce gaps rather than invented zeros. Session/input
+generations reject callbacks from earlier recordings; stopping rejects new
+samples and finishes already queued writes. The dot reflects local recording,
+independently of Wi-Fi and sensor/glasses connection status.
 Beside it, a small battery icon fills in proportion to the glasses' reported
 percentage. It is green above 35%, orange at 35% or below, and red at 20% or
 below. At 10% or below while unplugged, a tiny steady plug symbol requests
@@ -192,7 +202,65 @@ this guide for controls. Synthetic updates pause while the Activity is not
 foregrounded; live reception and freshness continue in the service. Public parameters,
 units and defaults are owned by [Parameters](../Parameters/README.md).
 
+## Local recording and pending uploads
+
+`RecordingWorker` serializes disk operations off the UI thread. `RecordingStore`
+saves sessions and immutable payloads/upload intents in one private Android
+SQLite database (`aerovision-recordings.db`) using transactions, foreign keys and
+FULL synchronous commits. Original HR and Atlas notifications are recorded once;
+the HUD's periodic refresh does not generate duplicate sensor samples. Raw Atlas
+angles, zero speed, null fields, contact flags and RR intervals remain intact.
+The motion wire shape is supported by the store, but no motion acquisition hook
+is added in 9C. No readings are fabricated for an unavailable source.
+
+Each sample gets its UUID once on capture. Reception UTC is anchored at session
+start and advanced with Android elapsed-realtime nanoseconds, preserving order
+across wall-clock changes. The current BLE adapter supplies millisecond elapsed
+reception times; this is not sensor observation timing. Clock synchronization,
+reference/sign conventions and real device timing still need teammate verification.
+Queue rows retain owner, input mode and exact payload through restart. No row is
+deleted or acknowledged in 9C: authenticated upload/retry and acknowledgment
+handling belong to 9D. Wi-Fi has no influence on local recording.
+
+For local live integration, rebuild with `-PrecordingOwnerId=SURFER_APPLICATION_UUID`
+from a registered surfer's backend `/me` result. This public UUID is a temporary
+local configuration, not authentication; do not put Firebase credentials in it.
+Without an owner, live Start reports an error and records nothing. Mock data can
+be reviewed without a real owner, using its separate synthetic identity. The
+future uploader must match the original owner to the authenticated identity.
+Existing local recordings are never relabeled by a different build/owner.
+
+Storage/session/sample budgets, queue bounds and reserved disk space are owned by
+[Parameters](../Parameters/README.md). Capacity/write/queue failures stop capture
+with an explicit error while retaining earlier data. The worker attempts to save
+a `storage_error` end using reserved capacity; if the actual disk cannot commit,
+the open journal remains for recovery on the next launch. Do not clear app data or
+uninstall the app when pending recordings must be retained. No service key or
+private telemetry is placed in Git or Android backup.
+
 ## Verification
+
+Checkpoint 9C passed **50 JVM tests**, debug/release APK builds and compilation of
+the Android test APK locally. Lint reported **0 errors and 30 warnings** (platform,
+existing UI/style/dependency notices and test dependency version notices). The
+JVM suite uses on-disk SQLite through a test-only
+[SQLite JDBC driver](https://github.com/xerial/sqlite-jdbc/releases/tag/3.51.3.0);
+Android ships its native SQLite API, with no JDBC dependency. Tests cover atomic
+recording/outbox writes and rollback, reopen/recovery, retained UUIDs/payloads,
+raw/null/zero fields, owner/input isolation, timestamp ordering, capacity and
+reserved space, queue overload, storage failures, OFF/stale callback rejection,
+commit-driven indicator state, tap/swipe behavior and wall-clock changes.
+Five Kotlin-generated start/end/HR/Atlas/motion payloads in ignored
+`build/reports/recording-contract.json` also passed the shared JSON schemas.
+
+The Android SQLite reopen test and updated software UI/physical integration tests
+compile but were **not run**: the Pi/glasses/sensors are unavailable. True
+power-loss durability, Android service/process lifecycle, physical gesture
+mapping/debounce and sustained storage throughput remain pending. Later run
+`connectedDebugAndroidTest` for software tests, then the opt-in physical commands
+below with a configured recording owner. These local results do not supersede
+older recorded hardware failures.
+
 
 On 2026-12-08, live navigation was changed to skip unavailable sources and
 automatically leave an unavailable metrics page. All 38 unit tests passed.

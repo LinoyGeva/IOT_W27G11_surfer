@@ -10,6 +10,12 @@ also accepts color and brightness together for the future settings UI.
 | --- | --- | --- | --- |
 | `simulatorEnabled` | `false` | `true`, `false`; live sensors by default. The PU **Mock data** switch overrides it in memory; enabled means synthetic metrics on both displays and stops sensor acquisition. No simulation banner is rendered. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SIMULATOR_ENABLED` |
 | `speedUnit` | `km/h` | `km/h` or `knots`, displayed as `km/h` or `kts`. One internal speed in m/s; multiply by 3.6 or 3600/1852 for display. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SPEED_UNIT`; `main/SessionController.kt` |
+| `recordingOwnerId` | Empty | Temporary public lowercase surfer application UUID for local live recording. Empty blocks live Start; synthetic recordings use their isolated owner. Not an authentication token; replace with authenticated assignment in 9D. | `build.gradle.kts` → `BuildConfig.RECORDING_OWNER_ID` |
+| Tap debounce | 350 ms | Ignore a tap arriving within this interval after a tap/swipe; long tap never controls recording. Physical SDK delivery still requires testing. | `main/SessionController.kt` → `TAP_DEBOUNCE_MILLIS` |
+| Local sample/session capacity | 100,000 samples / 1,000 sessions | Bounds retained local data; reaching either stops/refuses capture without deleting pending rows. Rebuild to change. | `main/RecordingStore.kt` constructor defaults |
+| Local sample payload budget | 64 MiB | Sum of retained sample JSON bytes, excluding database/index overhead and start/end intents. Stop intents remain permitted at the sample budget. | `main/RecordingStore.kt` → `maxSampleBytes` |
+| Disk reserve | 8 MiB | Refuse Start/new samples below this free-space threshold; Stop/recovery can use the reserve. External disk failure can still prevent a journal commit. | `main/RecordingWorker.kt` → `RESERVED_BYTES` |
+| Queued disk samples | 256 | Bounds in-flight sample work; overflow stops recording and retains committed data. Control writes retain queue space. | `main/RecordingWorker.kt` → `maxQueuedSamples` |
 | `hudColor` | `#FFBF00` (amber) | Opaque `#RRGGBB` color for metric numbers, labels and icons on both displays. Session and battery status retain their own colors. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.HUD_COLOR`; `maverick/HudAppearanceConfig.kt` |
 | `hudBrightness` | `200` | Integer 1–255, applied through the glasses SDK when ready, including reconnects. PU preview reflects color; brightness must be judged on the glasses. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.HUD_BRIGHTNESS`; `maverick/MaverickDisplay.kt` |
 | HR / Atlas address | Unassigned | Explicit selection from the PU BLE scan; saved locally per hub. Different addresses required. Changing one reconnects only that source during a live session. | `main/SensorSelection.kt`; `main/SessionActivity.kt` |
@@ -33,7 +39,7 @@ source is unavailable. The Course–Heading Offset page and formula are document
 Sailing heel and trim oscillate across zero over a 12-second period; their
 amplitudes are 17 and 5.5 degrees. Synthetic provenance remains explicit in source
 code, accessibility descriptions, mock controls and test evidence, without a HUD banner.
-End confirmation expires after 8,000 ms. These constants live in
+Android Back confirmation expires after 8,000 ms; tap/Stop does not require it. These constants live in
 `main/SessionActivity.kt` and `SessionController.END_CONFIRMATION_MILLIS` and require
 a rebuild to change. See the [hub guide](../raspberry_pi_hub/README.md) for controls
 and verification.
@@ -44,7 +50,7 @@ Other configuration remains pending:
 | --- | --- |
 | Devices | Multi-rider assignment and device ownership across hubs |
 | Telemetry | Persistence/upload sample contract and device-origin timestamps |
-| Storage and sync | Queue capacity, retention, upload interval and public endpoint |
+| Storage and sync | Acknowledged-data retention, authentication, upload interval and public endpoint; current local capacity limits are above |
 | Motion | Calibration, sampling rate and analysis window |
 
 For each parameter, record its name, purpose, value/default, units, source location and whether a change requires restart or rebuild. Secrets are documented separately through the component templates.

@@ -18,8 +18,9 @@ coordination are tracked in the [backend guide](../cloud/README.md).
 Controller integration proceeds in separate review checkpoints defined by the
 [integration contract](../contracts/controller-integration.md#incremental-implementation-and-acceptance).
 Checkpoint 9A records the handoff and payload schemas. Checkpoint 9B implements
-authenticated start/end/sample ingestion in the demo emulators, tested with
-synthetic records. Hardware is unavailable; Pi recording/synchronization and
+authenticated start/end/sample ingestion in the demo emulators. Checkpoint 9C
+adds Pi tap-controlled recording and a durable local outbox, verified with JVM
+and on-disk SQLite checks. Hardware is unavailable; Pi synchronization and
 physical/Wi-Fi verification remain later checkpoints. Keep web/UI work as a
 separate continuing workstream.
 

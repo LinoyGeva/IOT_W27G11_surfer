@@ -30,6 +30,7 @@ class SessionUiTest {
     private fun softwareUiIntent() = Intent(instrumentation.targetContext, SessionActivity::class.java)
         .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_GLASSES, false)
         .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_SENSORS, false)
+        .putExtra(SessionActivity.EXTRA_AUTO_GENERATE_MOCK, false)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     @Before fun grantGlassesPermissions() {
@@ -41,95 +42,40 @@ class SessionUiTest {
     @Test fun sessionControlsSdkTouchMappingAndSimulationStaySynchronized() {
         val activity = instrumentation.startActivitySync(softwareUiIntent()) as SessionActivity
         try {
-            main {
-                assertFalse(activity.controller.state.active)
-                activity.controller.setSimulatorEnabled(true)
-                click(activity, "Start Session")
-                assertTrue(activity.controller.state.active)
-                assertEquals(MetricsPage.HEART_RATE, activity.controller.state.page)
-            }
-            screenshot("heart-rate")
+            main { activity.controller.setSimulatorEnabled(true); click(activity, "Start Session") }
+            awaitRecording(activity, true)
             val initial = activity.controller.state
-            // Inject actual SDK enums through the production Screen.onTouch override.
-            lateinit var sdkScreen: SessionHudScreen
             main {
-                sdkScreen = Evs.instance().screens().getTopmostScreen() as SessionHudScreen
-                assertEquals(HudScene.frame(activity.controller.state), sdkScreen.latestFrame)
-                click(activity, "Next page")
-                assertEquals(MetricsPage.COURSE_SPEED, activity.controller.state.page)
-                sdkScreen.onTouch(TouchDirection.tap)
-                assertEquals(MetricsPage.COURSE_SPEED, activity.controller.state.page)
-                sdkScreen.onTouch(TouchDirection.forward)
-                assertEquals(MetricsPage.SPEED_HEEL_TRIM, activity.controller.state.page)
-                sdkScreen.onTouch(TouchDirection.backward)
-                assertEquals(MetricsPage.COURSE_HEADING_OFFSET, activity.controller.state.page)
-                sdkScreen.onTouch(TouchDirection.forward)
-                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
-                assertEquals(HudScene.statusMarks(activity.controller.state), sdkScreen.latestFrame!!.marks)
-                sdkScreen.onTouch(TouchDirection.forward)
-                assertEquals(MetricsPage.HEART_RATE, activity.controller.state.page)
-                assertEquals(initial.sessionNumber, activity.controller.state.sessionNumber)
-                assertEquals(initial.startedAtMillis, activity.controller.state.startedAtMillis)
-                activity.onBackPressedDispatcher.onBackPressed()
+                val screen = Evs.instance().screens().getTopmostScreen() as SessionHudScreen
+                assertNotNull(initial.recordingId)
+                assertTrue(screen.latestFrame!!.marks.any { it is HudSessionDot })
+                repeat(MetricsPage.entries.size) { index ->
+                    screen.onTouch(if (index % 2 == 0) TouchDirection.forward else TouchDirection.backward)
+                    assertEquals(initial.recordingId, activity.controller.state.recordingId)
+                    assertEquals(initial.startedAtMillis, activity.controller.state.startedAtMillis)
+                }
+                activity.controller.setSimulatorEnabled(false)
+                assertTrue(activity.controller.state.simulatorEnabled)
                 assertTrue(activity.controller.state.active)
-                assertNotNull(activity.controller.state.endRequestedAtMillis)
-                activity.controller.cancelEnd()
-                descendants(activity.window.decorView).filterIsInstance<Switch>().single().isChecked = true
-                descendants(activity.window.decorView).filterIsInstance<Spinner>().single().setSelection(1)
                 activity.runtime.scenario = SimulationScenario.WIDE
                 activity.controller.acceptMock(activity.runtime.simulator.sample(0, SimulationScenario.WIDE))
-                assertEquals(HudScene.frame(activity.controller.state), sdkScreen.latestFrame)
             }
-            screenshot("wide-heart-rate")
-            main { click(activity, "Next page") }
-            screenshot("wide-course-speed")
-            main { click(activity, "Next page") }
-            screenshot("wide-speed-heel-trim")
-            main { click(activity, "Next page") }
-            screenshot("wide-course-heading-offset")
-            main { click(activity, "Next page") }
-            screenshot("blank-active-session")
+            screenshot("synthetic-recording-wide")
+            Thread.sleep(SessionController.TAP_DEBOUNCE_MILLIS + 20)
+            main { (Evs.instance().screens().getTopmostScreen() as SessionHudScreen).onTouch(TouchDirection.tap) }
+            awaitRecording(activity, false)
             main {
-                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
-                assertTrue(activity.controller.state.active)
-                assertEquals(initial.sessionNumber, activity.controller.state.sessionNumber)
-                assertEquals(HudScene.statusMarks(activity.controller.state), sdkScreen.latestFrame!!.marks)
-                repeat(3) { activity.controller.nextPage() }
-                assertEquals(MetricsPage.SPEED_HEEL_TRIM, activity.controller.state.page)
-                descendants(activity.window.decorView).filterIsInstance<Switch>().single().isChecked = false
-                assertEquals(UiMetrics(), activity.controller.state.metrics)
+                assertNull(activity.controller.state.recordingId)
+                assertTrue(HudScene.frame(activity.controller.state).marks.none { it is HudSessionDot })
+                activity.controller.setSimulatorEnabled(false)
                 assertFalse(activity.controller.state.simulatorEnabled)
-                assertEquals(HudScene.frame(activity.controller.state),
-                    descendants(activity.window.decorView).filterIsInstance<HudPreviewView>().single().frame)
-                assertEquals(HudScene.frame(activity.controller.state), sdkScreen.latestFrame)
             }
-            Thread.sleep(1_200)
-            main {
-                assertEquals(UiMetrics(), activity.controller.state.metrics)
-                val preview = descendants(activity.window.decorView).filterIsInstance<HudPreviewView>().single()
-                assertFalse("Preview is stale: ${preview.frame.description}; state=${activity.controller.state}",
-                    preview.frame.description.contains("Simulation"))
-                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
-            }
-            screenshot("missing-speed-heel-trim")
-            main {
-                click(activity, "End Session…")
-                assertTrue(activity.controller.state.active)
-            }
-            screenshot("missing-and-end-confirmation")
-            // Cancel and confirm with the same SDK paths used by real side input.
-            main {
-                sdkScreen.onTouch(TouchDirection.tap)
-                assertTrue(activity.controller.state.active)
-                assertNull(activity.controller.state.endRequestedAtMillis)
-                sdkScreen.onTouch(TouchDirection.longTap)
-                assertTrue(activity.controller.state.active)
-                sdkScreen.onTouch(TouchDirection.forward)
-                assertFalse(activity.controller.state.active)
-                assertNull(activity.controller.state.startedAtMillis)
-            }
-            screenshot("ready-simulator-disabled")
-        } finally { main { activity.finish() } }
+            screenshot("recording-stopped-locally")
+        } finally {
+            main { activity.controller.stop() }
+            awaitRecording(activity, false)
+            main { activity.finish() }
+        }
     }
 
     @Test fun stockFontLabelsFitAtNativeResolution() {
@@ -157,7 +103,7 @@ class SessionUiTest {
         // Synthetic adapter snapshots. Both automatic Bluetooth paths are disabled.
         ActivityScenario.launch<SessionActivity>(softwareUiIntent()).use { scenario ->
             fun show(metrics: UiMetrics) = scenario.onActivity { activity ->
-                activity.controller.acceptLive(metrics, "Synthetic source fixture", activity.controller.state.inputGeneration)
+                activity.controller.acceptMock(metrics)
                 if (activity.controller.state.sensors.atlas) {
                     repeat(MetricsPage.entries.size) {
                         if (activity.controller.state.page != MetricsPage.COURSE_HEADING_OFFSET) activity.controller.nextPage()
@@ -170,10 +116,10 @@ class SessionUiTest {
                 assertEquals(frame, descendants(activity.window.decorView).filterIsInstance<HudPreviewView>().single().frame)
             }
             scenario.onActivity { activity ->
-                activity.controller.setSimulatorEnabled(false)
+                activity.controller.setSimulatorEnabled(true)
                 activity.controller.start(SystemClock.elapsedRealtime())
-                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
             }
+            awaitScenario(scenario, true)
             val metrics = UiMetrics(72.0, 5.0, 10.0, -5.0, 3.0, 355.0)
             show(metrics)
             scenario.onActivity {
@@ -196,6 +142,8 @@ class SessionUiTest {
             screenshot("synthetic-course-heading-opposite")
             show(metrics.copy(courseDegrees = 5.0, headingDegrees = 5.0))
             screenshot("synthetic-course-heading-zero")
+            scenario.onActivity { it.controller.stop() }
+            awaitScenario(scenario, false)
         }
     }
 
@@ -203,21 +151,35 @@ class SessionUiTest {
         ActivityScenario.launch<SessionActivity>(softwareUiIntent()).use { scenario ->
             var before: SessionUiState? = null
             scenario.onActivity { activity ->
+                activity.controller.setSimulatorEnabled(true)
                 activity.controller.start(SystemClock.elapsedRealtime())
+            }
+            awaitScenario(scenario, true)
+            scenario.onActivity { activity ->
                 activity.controller.nextPage()
-                activity.controller.setSimulatorEnabled(false)
                 before = activity.controller.state
             }
             scenario.recreate()
-            scenario.onActivity { activity -> assertEquals(before, activity.controller.state) }
+            scenario.onActivity { activity ->
+                assertEquals(before!!.recordingId, activity.controller.state.recordingId)
+                assertEquals(before!!.startedAtMillis, activity.controller.state.startedAtMillis)
+                assertEquals(before!!.page, activity.controller.state.page)
+                assertEquals(before!!.simulatorEnabled, activity.controller.state.simulatorEnabled)
+            }
+            scenario.onActivity { it.controller.stop() }
+            awaitScenario(scenario, false)
         }
     }
 
     @Test fun puEndDialogRequiresExplicitConfirmation() {
         ActivityScenario.launch<SessionActivity>(softwareUiIntent()).use { scenario ->
             scenario.onActivity { activity ->
+                activity.controller.setSimulatorEnabled(true)
                 click(activity, "Start Session")
-                click(activity, "End Session…")
+            }
+            awaitScenario(scenario, true)
+            scenario.onActivity { activity ->
+                activity.onBackPressedDispatcher.onBackPressed()
                 assertTrue(activity.controller.state.active)
             }
             scenario.onActivity { it.endDialog!!.getButton(AlertDialog.BUTTON_NEGATIVE).performClick() }
@@ -225,15 +187,30 @@ class SessionUiTest {
             scenario.onActivity { activity ->
                 assertTrue(activity.controller.state.active)
                 assertNull(activity.controller.state.endRequestedAtMillis)
-                click(activity, "End Session…")
+                activity.onBackPressedDispatcher.onBackPressed()
             }
             scenario.onActivity { it.endDialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-            instrumentation.waitForIdleSync()
+            awaitScenario(scenario, false)
             scenario.onActivity { activity ->
                 assertFalse(activity.controller.state.active)
                 assertEquals(MetricsPage.HEART_RATE, activity.controller.state.page)
             }
         }
+    }
+
+    private fun awaitRecording(activity: SessionActivity, active: Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        var ready = false
+        while (!ready && SystemClock.elapsedRealtime() < deadline) {
+            main { ready = !activity.controller.state.recordingBusy && activity.controller.state.active == active }
+            if (!ready) Thread.sleep(20)
+        }
+        assertTrue("Recording did not settle: ${activity.controller.state}", ready)
+    }
+    private fun awaitScenario(scenario: ActivityScenario<SessionActivity>, active: Boolean) {
+        var activity: SessionActivity? = null
+        scenario.onActivity { activity = it }
+        awaitRecording(activity!!, active)
     }
 
     private fun click(activity: Activity, text: String) {

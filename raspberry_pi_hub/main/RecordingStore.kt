@@ -1,0 +1,136 @@
+package org.aerovision.hub
+
+import org.json.JSONObject
+import java.io.Closeable
+import java.time.Instant
+import java.util.UUID
+
+/** Small SQL boundary shared by Android SQLite and the real SQLite JVM tests. */
+interface RecordingDatabase : Closeable {
+    fun execute(sql: String, vararg args: Any?)
+    fun query(sql: String, vararg args: String): List<List<String?>>
+    fun <T> transaction(action: () -> T): T
+}
+
+enum class RecordingMode { LIVE, SYNTHETIC }
+data class LocalRecording(val sessionId: String, val ownerId: String, val mode: RecordingMode,
+                          val startedAt: Instant, val monotonicStartNanos: Long)
+data class PendingRecord(val operationId: String, val sessionId: String, val ownerId: String,
+                         val mode: RecordingMode, val kind: String, val payload: String)
+data class RecordingStats(val sessions: Long, val pending: Long, val sampleBytes: Long)
+
+/** All access belongs to the recorder's one worker. No network or UI dependency. */
+class RecordingStore(private val database: RecordingDatabase,
+                     private val maxSamples: Long = 100_000,
+                     private val maxSampleBytes: Long = 64L * 1024 * 1024,
+                     private val maxSessions: Long = 1_000) : Closeable {
+    init {
+        database.execute("""CREATE TABLE IF NOT EXISTS recordings (
+            session_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, input_mode TEXT NOT NULL,
+            started_at TEXT NOT NULL, ended_at TEXT, latest_at TEXT, end_reason TEXT)""")
+        database.execute("""CREATE TABLE IF NOT EXISTS recording_outbox (
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT UNIQUE NOT NULL,
+            session_id TEXT NOT NULL REFERENCES recordings(session_id), kind TEXT NOT NULL,
+            payload TEXT NOT NULL, sample_bytes INTEGER NOT NULL DEFAULT 0)""")
+        database.execute("""CREATE TABLE IF NOT EXISTS recording_usage (
+            id INTEGER PRIMARY KEY CHECK(id=1), samples INTEGER NOT NULL, bytes INTEGER NOT NULL)""")
+        database.execute("INSERT OR IGNORE INTO recording_usage VALUES (1,0,0)")
+    }
+
+    fun start(ownerId: String, mode: RecordingMode, at: Instant, monotonicNanos: Long): LocalRecording {
+        require(UUID.fromString(ownerId).toString() == ownerId) { "A configured surfer UUID is required" }
+        val session = LocalRecording(UUID.randomUUID().toString(), ownerId, mode, at, monotonicNanos)
+        database.transaction {
+            check(database.query("SELECT COUNT(*) FROM recordings").single().single()!!.toLong() < maxSessions) {
+                "Local session capacity reached; pending data is retained"
+            }
+            check(database.query("SELECT session_id FROM recordings WHERE ended_at IS NULL").isEmpty()) {
+                "Recover the interrupted recording before starting another"
+            }
+            database.execute("INSERT INTO recordings(session_id,owner_id,input_mode,started_at) VALUES (?,?,?,?)",
+                session.sessionId, ownerId, mode.name, at.toString())
+            enqueue(session.sessionId, "start", JSONObject().put("contract_version", 1)
+                .put("session_id", session.sessionId).put("started_at", at.toString()).toString())
+        }
+        return session
+    }
+
+    fun append(session: LocalRecording, stream: String, receivedAt: Instant, fields: Map<String, Any?>): String {
+        require(stream in listOf("atlas", "heart_rate", "motion"))
+        require(fields.keys.none { it in listOf("sample_id", "session_id", "received_at", "uploaded_at") })
+        val sampleId = UUID.randomUUID().toString()
+        val payload = JSONObject().put("sample_id", sampleId).put("session_id", session.sessionId)
+            .put("received_at", receivedAt.toString())
+        fields.forEach { (key, value) -> payload.put(key, value ?: JSONObject.NULL) }
+        val text = payload.toString()
+        val size = text.toByteArray(Charsets.UTF_8).size
+        require(size <= 120 * 1024) { "Sample exceeds the upload request budget" }
+        database.transaction {
+            val saved = database.query("SELECT owner_id,input_mode,started_at,ended_at,latest_at FROM recordings WHERE session_id=?",
+                session.sessionId).single()
+            check(saved[0] == session.ownerId && saved[1] == session.mode.name && saved[3] == null) {
+                "The recording is closed or its owner/input mode changed"
+            }
+            require(!receivedAt.isBefore(Instant.parse(saved[2]))) { "Sample precedes recording start" }
+            val usage = database.query("SELECT samples,bytes FROM recording_usage WHERE id=1").single()
+            check(usage[0]!!.toLong() < maxSamples && usage[1]!!.toLong() + size <= maxSampleBytes) {
+                "Local sample capacity reached; recording stopped and pending data retained"
+            }
+            enqueue(session.sessionId, stream, text, sampleId, size)
+            database.execute("UPDATE recording_usage SET samples=samples+1,bytes=bytes+? WHERE id=1", size)
+            val latest = saved[4]?.let(Instant::parse)
+            if (latest == null || receivedAt.isAfter(latest))
+                database.execute("UPDATE recordings SET latest_at=? WHERE session_id=?", receivedAt.toString(), session.sessionId)
+        }
+        return sampleId
+    }
+
+    fun stop(sessionId: String, at: Instant, reason: String = "user_stop") = database.transaction {
+        require(reason in listOf("user_stop", "process_interrupted", "storage_error"))
+        val saved = database.query("SELECT started_at,ended_at,latest_at,end_reason FROM recordings WHERE session_id=?", sessionId).single()
+        if (saved[1] != null) {
+            check(Instant.parse(saved[1]) == at && saved[3] == reason) { "Recording end is immutable" }
+        } else {
+            require(!at.isBefore(Instant.parse(saved[2] ?: saved[0]))) { "End precedes durable capture" }
+            closeRecording(sessionId, at, reason)
+        }
+    }
+
+    /** Runs once on worker startup; never silently resumes capture. */
+    fun recover(): Int = database.transaction {
+        val interrupted = database.query("SELECT session_id,started_at,latest_at FROM recordings WHERE ended_at IS NULL")
+        interrupted.forEach { row -> closeRecording(row[0]!!, Instant.parse(row[2] ?: row[1]), "process_interrupted") }
+        interrupted.size
+    }
+
+    fun failRecording(sessionId: String) = database.transaction {
+        val row = database.query("SELECT started_at,ended_at,latest_at FROM recordings WHERE session_id=?", sessionId).single()
+        if (row[1] == null) closeRecording(sessionId, Instant.parse(row[2] ?: row[0]), "storage_error")
+    }
+
+    fun pending(limit: Int = 100): List<PendingRecord> {
+        require(limit in 1..1000)
+        return database.query("""SELECT q.operation_id,q.session_id,s.owner_id,s.input_mode,q.kind,q.payload
+            FROM recording_outbox q JOIN recordings s ON q.session_id=s.session_id
+            ORDER BY q.sequence LIMIT ?""", limit.toString()).map { row ->
+            PendingRecord(row[0]!!, row[1]!!, row[2]!!, RecordingMode.valueOf(row[3]!!), row[4]!!, row[5]!!)
+        }
+    }
+
+    fun stats() = RecordingStats(
+        database.query("SELECT COUNT(*) FROM recordings").single().single()!!.toLong(),
+        database.query("SELECT COUNT(*) FROM recording_outbox").single().single()!!.toLong(),
+        database.query("SELECT bytes FROM recording_usage WHERE id=1").single().single()!!.toLong())
+
+    private fun closeRecording(id: String, at: Instant, reason: String) {
+        database.execute("UPDATE recordings SET ended_at=?,end_reason=? WHERE session_id=?", at.toString(), reason, id)
+        enqueue(id, "end", JSONObject().put("contract_version", 1).put("session_id", id)
+            .put("ended_at", at.toString()).put("reason", reason).toString())
+    }
+    private fun enqueue(sessionId: String, kind: String, payload: String,
+                        operationId: String = UUID.randomUUID().toString(), bytes: Int = 0) {
+        database.execute("INSERT INTO recording_outbox(operation_id,session_id,kind,payload,sample_bytes) VALUES (?,?,?,?,?)",
+            operationId, sessionId, kind, payload, bytes)
+    }
+    override fun close() = database.close()
+}

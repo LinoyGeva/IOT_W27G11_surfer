@@ -1,0 +1,112 @@
+package org.aerovision.hub
+
+import java.io.Closeable
+import java.time.Instant
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+interface RecordingActions {
+    fun start(mode: RecordingMode, done: (Result<LocalRecording>) -> Unit)
+    fun stop(sessionId: String, done: (Result<Unit>) -> Unit)
+    fun capture(sessionId: String, stream: String, fields: Map<String, Any?>, monotonicNanos: Long)
+}
+
+/** Ordered local disk work. Bounded sample backlog; control writes retain queue space. */
+class RecordingWorker(private val open: () -> RecordingStore,
+                      private val owner: () -> String,
+                      private val dispatch: (() -> Unit) -> Unit,
+                      private val onFailure: (String) -> Unit,
+                      private val wallClock: () -> Instant = Instant::now,
+                      private val monotonicClock: () -> Long = System::nanoTime,
+                      private val freeBytes: () -> Long = { Long.MAX_VALUE },
+                      private val maxQueuedSamples: Int = 256) : RecordingActions, Closeable {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val queuedSamples = AtomicInteger()
+    private var store: RecordingStore? = null
+    private var active: LocalRecording? = null
+    @Volatile private var acceptingId: String? = null
+    @Volatile private var fault: String? = null
+
+    init {
+        executor.execute {
+            try { store = open().also { it.recover() } }
+            catch (_: Exception) { fail("Local recording storage is unavailable; existing data is retained.") }
+        }
+    }
+
+    override fun start(mode: RecordingMode, done: (Result<LocalRecording>) -> Unit) {
+        val at = wallClock()
+        val mono = monotonicClock()
+        executor.execute {
+            val result = runCatching {
+                check(fault == null) { fault ?: "Recording unavailable" }
+                check(active == null) { "A recording is already active" }
+                requireSpace()
+                val ownerId = if (mode == RecordingMode.SYNTHETIC) SYNTHETIC_OWNER else owner()
+                check(ownerId.isNotEmpty()) { "Configure a surfer before starting a live recording" }
+                store!!.start(ownerId, mode, at, mono).also { active = it; acceptingId = it.sessionId }
+            }
+            dispatch { done(result) }
+        }
+    }
+
+    override fun stop(sessionId: String, done: (Result<Unit>) -> Unit) {
+        acceptingId = null // Reject new callbacks; already queued samples finish before Stop.
+        val stopNanos = monotonicClock()
+        executor.execute {
+            val result = runCatching {
+                val session = active ?: error(fault ?: "No recording is active")
+                check(session.sessionId == sessionId)
+                store!!.stop(sessionId, receptionTime(session, stopNanos))
+                active = null
+            }
+            if (result.isFailure) fail("Unable to save recording stop; data is retained for recovery.")
+            dispatch { done(result) }
+        }
+    }
+
+    override fun capture(sessionId: String, stream: String, fields: Map<String, Any?>, monotonicNanos: Long) {
+        if (acceptingId != sessionId) return
+        if (queuedSamples.incrementAndGet() > maxQueuedSamples) {
+            queuedSamples.decrementAndGet()
+            acceptingId = null
+            executor.execute { fail("Local recording could not keep up; capture stopped and data retained.") }
+            return
+        }
+        executor.execute {
+            try {
+                val session = active
+                if (session != null && session.sessionId == sessionId) {
+                    requireSpace()
+                    store!!.append(session, stream, receptionTime(session, monotonicNanos), fields)
+                }
+            } catch (_: Exception) {
+                fail("Unable to save sensor data; recording stopped and pending data retained.")
+            } finally { queuedSamples.decrementAndGet() }
+        }
+    }
+
+    private fun requireSpace() = check(freeBytes() >= RESERVED_BYTES) {
+        "Local storage is nearly full; pending data is retained"
+    }
+    private fun receptionTime(session: LocalRecording, nanos: Long): Instant {
+        require(nanos >= session.monotonicStartNanos) { "Callback predates this recording" }
+        return session.startedAt.plusNanos(nanos - session.monotonicStartNanos)
+    }
+    private fun fail(message: String) {
+        acceptingId = null
+        fault = message
+        active?.let { session -> runCatching { store?.failRecording(session.sessionId) } }
+        active = null
+        dispatch { onFailure(message) }
+    }
+    override fun close() {
+        acceptingId = null
+        executor.execute { store?.close() }
+        executor.shutdown()
+    }
+    companion object {
+        const val SYNTHETIC_OWNER = "00000000-0000-4000-8000-000000000999"
+        const val RESERVED_BYTES = 8L * 1024 * 1024
+    }
+}

@@ -44,6 +44,7 @@ class GlassesSessionTest {
                 assertEquals(BuildConfig.HUD_BRIGHTNESS, sdk.display().getBrightness().toInt())
                 assertEquals(sdk.glasses().batteryPercentage(), activity.controller.state.glassesBattery.percentage)
                 assertEquals(sdk.glasses().isChargerConnected(), activity.controller.state.glassesBattery.charging)
+                activity.controller.setSimulatorEnabled(true)
                 activity.controller.start(SystemClock.elapsedRealtime())
                 val screen = sdk.screens().getTopmostScreen() as SessionHudScreen
                 assertEquals(org.aerovision.hub.maverick.HudScene.frame(activity.controller.state), screen.latestFrame)
@@ -52,8 +53,13 @@ class GlassesSessionTest {
                 assertEquals(400f, screen.getHeight())
                 android.util.Log.i("AeroVisionStatusTest", "color=${BuildConfig.HUD_COLOR}; brightness=${sdk.display().getBrightness()}; battery=${activity.controller.state.glassesBattery}")
             }
+            awaitRecording(activity, true)
             UiEvidence.screenshot("glasses-configured-appearance-live-battery")
-        } finally { instrumentation.runOnMainSync { activity.finish() } }
+        } finally {
+            instrumentation.runOnMainSync { activity.controller.stop() }
+            awaitRecording(activity, false)
+            instrumentation.runOnMainSync { activity.finish() }
+        }
     }
 
     @Test fun connectedGlassesRenderAllPagesAndRemainReady() {
@@ -83,6 +89,7 @@ class GlassesSessionTest {
                 activity.controller.start(SystemClock.elapsedRealtime())
                 activity.controller.acceptMock(activity.runtime.simulator.sample(0, SimulationScenario.WIDE))
             }
+            awaitRecording(activity, true)
             val session = activity.controller.state
             repeat(MetricsPage.entries.size) {
                 Thread.sleep(1_500)
@@ -116,7 +123,10 @@ class GlassesSessionTest {
             assertEquals(setOf(AttitudeDirection.LEFT, AttitudeDirection.RIGHT), heelDirections)
             assertEquals(setOf(AttitudeDirection.DOWN, AttitudeDirection.UP), trimDirections)
             instrumentation.runOnMainSync { repeat(MetricsPage.entries.size - 2) { activity.controller.nextPage() } }
-            instrumentation.runOnMainSync { activity.controller.setSimulatorEnabled(false) }
+            instrumentation.runOnMainSync {
+                activity.runtime.scenario = SimulationScenario.MISSING
+                activity.controller.acceptMock(UiMetrics())
+            }
             repeat(MetricsPage.entries.size) {
                 UiEvidence.screenshot("glasses-missing-${it + 1}")
                 instrumentation.runOnMainSync {
@@ -125,14 +135,25 @@ class GlassesSessionTest {
                 }
             }
             instrumentation.runOnMainSync {
-                assertEquals(MetricsPage.BLANK, activity.controller.state.page)
+                assertEquals(session.recordingId, activity.controller.state.recordingId)
                 val screen = Evs.instance().screens().getTopmostScreen() as SessionHudScreen
-                screen.onTouch(TouchDirection.longTap)
-                assertTrue(activity.controller.state.active)
-                screen.onTouch(TouchDirection.forward)
-                assertFalse(activity.controller.state.active)
+                screen.onTouch(TouchDirection.tap)
                 assertTrue(Evs.instance().isReady())
             }
-        } finally { instrumentation.runOnMainSync { activity.finish() } }
+        } finally {
+            instrumentation.runOnMainSync { activity.controller.stop() }
+            awaitRecording(activity, false)
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+    private fun awaitRecording(activity: SessionActivity, active: Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val deadline = SystemClock.elapsedRealtime() + 5_000
+        var ready = false
+        while (!ready && SystemClock.elapsedRealtime() < deadline) {
+            instrumentation.runOnMainSync { ready = !activity.controller.state.recordingBusy && activity.controller.state.active == active }
+            if (!ready) Thread.sleep(20)
+        }
+        assertTrue("Recording did not settle: ${activity.controller.state}", ready)
     }
 }

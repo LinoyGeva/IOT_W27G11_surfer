@@ -59,7 +59,7 @@ class HudStatusTest {
         repeat(MetricsPage.entries.size) {
             val frame = HudScene.frame(controller.state)
             assertEquals(battery, controller.state.glassesBattery)
-            assertEquals(listOf(HudSessionDot()) + HudScene.batteryMarks(battery), frame.marks.take(4))
+            assertEquals(HudScene.batteryMarks(battery), frame.marks.take(HudScene.batteryMarks(battery).size))
             assertTrue(frame.description.contains("Glasses battery 35 percent"))
             controller.nextPage()
         }

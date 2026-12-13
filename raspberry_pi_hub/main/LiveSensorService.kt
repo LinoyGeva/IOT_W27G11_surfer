@@ -11,7 +11,7 @@ import org.aerovision.hub.garmin_hrm.GarminHrm
 import org.aerovision.hub.vakaros_atlas.VakarosAtlas
 import java.time.Instant
 
-/** Acquires both live sources through screen sleep/Activity recreation. No disk recording. */
+/** Acquires original sensor events; local recording is owned by the application worker. */
 class LiveSensorService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val controller get() = (application as HubApplication).controller
@@ -37,6 +37,7 @@ class LiveSensorService : Service() {
         }, telemetry::clearHeartRate) { sample, received ->
             if (accepting()) {
                 telemetry.heartRate(sample, received)
+                controller.capture("heart_rate", RecordedSamples.heartRate(sample), received * 1_000_000, generation)
                 log("source=hr address=$hrAddress mono_ms=$received bpm=${sample.bpm} contact=${sample.contactDetected}")
             }
         }
@@ -46,13 +47,14 @@ class LiveSensorService : Service() {
         }, telemetry::clearAtlas) { sample, received ->
             if (accepting()) {
                 telemetry.atlas(sample, received)
+                controller.capture("atlas", RecordedSamples.atlas(sample), received * 1_000_000, generation)
                 log("source=atlas address=$atlasAddress mono_ms=$received sog_mps=${sample.sogMetersPerSecond} cog_deg=${sample.cogDegrees} hdg_deg=${sample.headingCandidateDegrees} heading_reference=unverified heel_raw=${sample.heelRaw} trim_raw=${sample.trimRaw}")
             }
         }
     }
 
     private fun accepting(): Boolean = controller.state.let {
-        it.active && !it.simulatorEnabled && generation == it.inputGeneration
+        it.active && !it.recordingBusy && !it.simulatorEnabled && generation == it.inputGeneration
     }
 
     override fun onBind(intent: Intent): IBinder? = null
@@ -83,7 +85,7 @@ class LiveSensorService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             val state = controller.state
-            if (!state.active || state.simulatorEnabled) {
+            if (!state.active || state.recordingBusy || state.simulatorEnabled) {
                 stopSelf()
                 return
             }
