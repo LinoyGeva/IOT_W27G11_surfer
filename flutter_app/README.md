@@ -45,8 +45,8 @@ editable only by their owner and may be cleared to restore the default title.
 
 Copy session link produces `?screen=live|history&session=<uuid>`. Opening it after
 sign-in performs an authorized read; unavailable sessions disclose no details.
-Private telemetry is not stored in browser storage. The session picker feeds live viewing; historical playback remains Phase 6.
-It does not generate measurements.
+Private telemetry is not stored in browser storage. The session picker feeds live
+and historical viewing. It does not generate measurements.
 See [synthetic review accounts](../cloud/README.md#synthetic-review-data).
 
 Phase 4 adds **Open view** to Live selection. Its initial layout shows
@@ -74,8 +74,8 @@ Use the [synthetic telemetry producer](../cloud/README.md#synthetic-telemetry-re
 for review; real Pi ingestion remains disconnected.
 
 Phase 5 adds one shared **Edit screen** workflow for every permitted context.
-Live renders saved widgets against authorized data; History and admin Logs offer
-clearly labeled layout previews until their data-viewing phases. Settings → Saved
+Live and History render saved widgets against authorized data; admin Logs offer
+clearly labeled layout previews until Phase 8. Settings → Saved
 layouts → Edit can also open any permitted context. Defaults include four cards,
 a chart, values table and data status; admin defaults include log table/details.
 Explicitly saved empty layouts remain empty.
@@ -103,6 +103,28 @@ settings. Logical selection slots never persist private session UUIDs and missin
 slots stay unbound. Identical chart queries share one bounded cache entry; a widget
 failure remains local. Returning to Live reloads its saved layout, including resets
 made in Settings.
+
+Phase 6 adds **Open view** to History for coaches, administrators and surfers.
+It provides one shared playback cursor, Play/Pause, timeline seek, 0.25/0.5/1/2/4x
+rates, ten-second jumps, focused sample steps, Go to time, segment bounds, Loop
+and Reset range. All widgets use the committed cursor together; loading a new
+position shows placeholders instead of values from another time. A new seek can
+supersede a pending request. Charts have a shared cursor marker and preserve gaps.
+
+Go to time and segment inputs accept `YYYY-MM-DD HH:mm:ss` in the saved display
+timezone, or an ISO timestamp with explicit `Z`/UTC offset. Invalid calendar dates
+and bounds are rejected. Browser timezone conversion rejects nonexistent DST
+times and asks for an explicit offset for ambiguous times. Native test/runtime
+fallback supports UTC or explicit offsets; this application targets the web.
+
+Change selection retains playback time when reopening, clamping only if needed.
+Focus and original logical source slots stay separate; removing a surfer never
+redirects its widgets. Edit screen uses separate single/multi history layouts.
+Settings updates preserve playback time. Segment loops require explicit positive
+bounds; playback pauses at the active endpoint by default. No interpolation,
+analysis, maps or recording controls are added. Backend timing, recovery and
+[synthetic review commands](../cloud/README.md#synthetic-playback-review) are
+maintained in the backend guide. Admin log data remains Phase 8.
 
 ## Run and verify
 
@@ -134,7 +156,7 @@ The backend permits these localhost development origins only in the emulator.
 The verified review path is the release build through Firebase Hosting; the
 hot-reload command has not been exercised in this phase.
 
-Seventy synthetic client tests verify account and Settings rendering at 390, 834
+Ninety-four synthetic client tests verify account and Settings rendering at 390, 834
 and 1440 px, public roles, consent, role navigation, focus trapping/return, menu
 close controls, theme/unit cancellation, failed writes, conflict reload/review,
 unsaved-change prompts and layout reset confirmation. Session checks cover
@@ -149,12 +171,16 @@ Layout tests cover deterministic geometry/derivation, breakpoint preservation,
 duplicate/configure/remove/undo, defaults, local Cancel, failed/conflicting saves,
 review/reload, actual drag placement, Escape, discard prompts, role-filtered
 catalogs at all three widths, isolated widget errors, stable empty source slots,
-and independent/deduplicated chart windows.
+and independent/deduplicated chart windows. Playback tests cover atomic shared
+cursors, stale seeks, monotonic rates, in-flight pause/rate changes, endpoint
+clamping, segments/loop, overlap changes, bounded chart caching, buffered-data
+refresh, revocation, watcher cleanup, timezone/DST validation, date dialog errors
+and narrow/wide controls.
 Server security is
 exercised separately by the backend emulator suite. Browser rendering of sign-in
 and the connected Groups/email-verification state was observed locally in Phase 1.
 The native refresh/close warning has not been manually verified in Phase 2.
-Phase 5 passed client checks and a release web build. Native Chrome automation
+Phase 6 passed client checks and a release web build. Native Chrome automation
 previously timed out, so browser-level layout interactions, native close/refresh warnings and full-screen
 behavior remain manual review steps.
 This is not evidence of production deployment, hardware integration or sustained

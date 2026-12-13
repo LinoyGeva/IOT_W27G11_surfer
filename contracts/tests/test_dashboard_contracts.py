@@ -122,6 +122,17 @@ class DashboardContractsTest(unittest.TestCase):
         self.assert_valid("Session", dict(session, ended_at="2026-12-09T09:00:00Z"))
         self.assert_invalid("Session", dict(session, sharing_revision=-1))
 
+    def test_history_queries_share_uuid_and_timestamp_contracts(self):
+        query = {"session_ids": SESSION_ID, "at": TIME}
+        self.assert_valid("HistoryQuery", query)
+        self.assert_valid("HistoryQuery", {"session_ids": SESSION_ID})
+        self.assert_invalid("HistoryQuery", dict(query, at="10:00"))
+        self.assert_invalid("HistoryQuery", dict(query, cursor="untyped"))
+        step = dict(query, focus=SESSION_ID, direction="next")
+        self.assert_valid("HistoryStepQuery", step)
+        self.assert_invalid("HistoryStepQuery", dict(step, direction="forward"))
+        self.assert_invalid("HistoryStepQuery", dict(step, focus="other"))
+
     def test_atlas_preserves_zero_and_explicit_null(self):
         sample = {
             "sample_id": SAMPLE_ID, "session_id": SESSION_ID, "received_at": TIME,

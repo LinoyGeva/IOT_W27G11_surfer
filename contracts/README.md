@@ -79,5 +79,12 @@ and gap markers; their declared units are storage units. Numeric cards use the
 independent latest original stream samples, never aggregated chart values.
 Every read and live invalidation enforces current authorization, including all
 sessions in a multi-surfer request.
+Historical playback uses `HistoryQuery`/`HistorySnapshot` and
+`HistoryStepQuery`/`HistoryStepResult`. Snapshots share latest-stream models;
+`availability: stale` explicitly suppresses historical numbers beyond stream age
+limits. Cursor authorization, ended state, full-date positive overlap and
+inclusive range checks belong to the backend. Equal-time samples resolve by ID;
+steps advance distinct sample instants. See the
+[playback guide](../cloud/README.md#historical-playback).
 Endpoint models for later phases will
 be added with their implementation rather than treated as already complete.

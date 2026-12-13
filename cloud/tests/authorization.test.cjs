@@ -1939,3 +1939,249 @@ test("all permitted telemetry widget types, including the empty Map, survive dat
     "focus",
   );
 });
+
+const historyAt = Date.UTC(2026, 11, 12, 23, 59, 0);
+const iso = (offset) => new Date(historyAt + offset).toISOString();
+async function endedFixture() {
+  const fixture = await telemetryFixture();
+  await db.doc(`sessions/${fixture.id}`).update({
+    started_at: Timestamp.fromMillis(historyAt),
+    ended_at: Timestamp.fromMillis(historyAt + 120000),
+  });
+  return fixture;
+}
+const historyQuery = (ids, offset) =>
+  `session_ids=${ids.join(",")}${offset === undefined ? "" : `&at=${iso(offset)}`}`;
+
+test("history snapshots enforce full-date positive overlap across all surfers", async () => {
+  const { coach, created, id } = await endedFixture();
+  const other = await account(),
+    third = await account();
+  await approve(coach, other, created.group_id);
+  await approve(coach, third, created.group_id);
+  const second = await seedSession(other, true),
+    last = await seedSession(third, true);
+  await db.doc(`sessions/${second}`).update({
+    started_at: Timestamp.fromMillis(historyAt + 20000),
+    ended_at: Timestamp.fromMillis(historyAt + 90000),
+  });
+  await db.doc(`sessions/${last}`).update({
+    started_at: Timestamp.fromMillis(historyAt + 60000),
+    ended_at: Timestamp.fromMillis(historyAt + 180000),
+  });
+  const path = `/history/snapshot?${historyQuery([id, second, last])}`;
+  const result = await api(coach, "GET", path);
+  assert.equal(result.common_start, iso(60000));
+  assert.equal(result.common_end, iso(90000));
+  assert.equal(result.as_of, iso(60000));
+  assert.equal(result.items.length, 3);
+  await db
+    .doc(`sessions/${last}`)
+    .update({ started_at: Timestamp.fromMillis(historyAt + 90000) });
+  assert.equal(
+    (await api(coach, "GET", path, undefined, 422)).code,
+    "NO_COMMON_RANGE",
+  );
+  await db.doc(`sessions/${last}`).update({
+    started_at: Timestamp.fromMillis(historyAt + 86400000),
+    ended_at: Timestamp.fromMillis(historyAt + 86460000),
+  });
+  await api(coach, "GET", path, undefined, 422);
+});
+
+test("history preserves null, zero, deterministic ties and endpoint samples without future fill", async () => {
+  const { owner, id } = await endedFixture();
+  const low = "00000000-0000-4000-8000-000000000001",
+    high = "00000000-0000-4000-8000-000000000002";
+  await sample(id, "atlas", historyAt + 1000, { sog_mps: 3 });
+  await sample(id, "atlas", historyAt + 2000, { sog_mps: 8 }, low);
+  await sample(id, "atlas", historyAt + 2000, { sog_mps: 0 }, high);
+  await sample(id, "atlas", historyAt + 3000, { sog_mps: null });
+  await sample(id, "atlas", historyAt + 120000, { sog_mps: 7 });
+  const get = async (offset) =>
+    (await api(owner, "GET", `/history/snapshot?${historyQuery([id], offset)}`))
+      .items[0].latest;
+  assert.equal((await get(0)).metrics.speed.sample_id, null);
+  const tie = await get(2000);
+  assert.equal(tie.metrics.speed.value, 0);
+  assert.equal(tie.metrics.speed.sample_id, high);
+  assert.equal((await get(3000)).metrics.speed.availability, "missing");
+  assert.equal((await get(18000)).metrics.speed.availability, "missing");
+  assert.equal((await get(18001)).metrics.speed.availability, "stale");
+  assert.equal((await get(120000)).metrics.speed.value, 7);
+  await api(
+    owner,
+    "GET",
+    `/history/snapshot?${historyQuery([id], 120001)}`,
+    undefined,
+    422,
+  );
+  await api(
+    owner,
+    "GET",
+    `/history/snapshot?${historyQuery([id], -1)}`,
+    undefined,
+    422,
+  );
+});
+
+test("history age is per stream and raw motion timestamps survive playback", async () => {
+  const { owner, id } = await endedFixture();
+  await sample(id, "atlas", historyAt, { sog_mps: 9 });
+  await sample(id, "heart_rate", historyAt + 16000, { bpm: 100 });
+  await sample(id, "motion", historyAt + 17000, {
+    acc: { x: 0, y: 1, z: 2 },
+    source_timestamp_ns: "9007199254740993",
+    source_clock: "synthetic",
+  });
+  const result = await api(
+    owner,
+    "GET",
+    `/history/snapshot?${historyQuery([id], 18000)}`,
+  );
+  validate("HistorySnapshot", result);
+  const data = result.items[0].latest;
+  assert.equal(data.metrics.speed.value, null);
+  assert.equal(data.metrics.speed.availability, "stale");
+  assert.equal(data.metrics.heart_rate.value, 100);
+  assert.equal(data.metrics.acc_x.value, 0);
+  assert.equal(data.streams.motion.source_timestamp_ns, "9007199254740993");
+  assert.equal(data.streams.heart_rate.age_ms, 2000);
+});
+
+test("history queries reject open recordings, duplicate surfers, malformed inputs and private sets", async () => {
+  const { owner, coach, id } = await endedFixture();
+  const privateOwner = await account(),
+    privateId = await seedSession(privateOwner, true);
+  await api(
+    coach,
+    "GET",
+    `/history/snapshot?${historyQuery([id, privateId])}`,
+    undefined,
+    404,
+  );
+  const open = await seedSession(owner);
+  await api(
+    owner,
+    "GET",
+    `/history/snapshot?${historyQuery([open])}`,
+    undefined,
+    404,
+  );
+  const duplicate = await seedSession(owner, true);
+  await api(
+    owner,
+    "GET",
+    `/history/snapshot?${historyQuery([id, duplicate])}`,
+    undefined,
+    422,
+  );
+  for (const query of [
+    "session_ids=bad",
+    `${historyQuery([id])}&at=bad`,
+    `${historyQuery([id])}&unknown=true`,
+    historyQuery([id, id]),
+  ])
+    await api(owner, "GET", `/history/snapshot?${query}`, undefined, 422);
+  await api(
+    null,
+    "GET",
+    `/history/snapshot?${historyQuery([id])}`,
+    undefined,
+    401,
+  );
+});
+
+test("ended recordings accept later buffered data into refreshed playback and charts", async () => {
+  const { owner, id } = await endedFixture();
+  const path = `/history/snapshot?${historyQuery([id], 10000)}`;
+  assert.equal(
+    (await api(owner, "GET", path)).items[0].latest.metrics.speed.value,
+    null,
+  );
+  await sample(id, "atlas", historyAt + 8000, { sog_mps: 4 });
+  assert.equal(
+    (await api(owner, "GET", path)).items[0].latest.metrics.speed.value,
+    4,
+  );
+  await sample(id, "atlas", historyAt + 2000, { sog_mps: 99 });
+  assert.equal(
+    (await api(owner, "GET", path)).items[0].latest.metrics.speed.value,
+    4,
+  );
+  const chart = await api(
+    owner,
+    "GET",
+    `/sessions/${id}/series?metric=speed&from=${iso(0)}&to=${iso(120000)}`,
+  );
+  assert.equal(chart.scanned_samples, 2);
+});
+
+test("sample stepping uses Atlas then HR then motion, groups equal-time ties and stops at endpoints", async () => {
+  const { owner, id } = await endedFixture();
+  const step = (offset, direction = "next", extra = "") =>
+    api(
+      owner,
+      "GET",
+      `/history/step?${historyQuery([id], offset)}&focus=${id}&direction=${direction}${extra}`,
+    );
+  const empty = await step(0);
+  validate("HistoryStepResult", empty);
+  assert.equal(empty.moved, false);
+  await sample(id, "motion", historyAt + 1000);
+  assert.equal((await step(0)).stream, "motion");
+  await sample(id, "heart_rate", historyAt + 2000);
+  assert.equal((await step(0)).stream, "heart_rate");
+  await sample(id, "atlas", historyAt + 3000);
+  await sample(id, "atlas", historyAt + 3000);
+  await sample(id, "atlas", historyAt + 5000);
+  assert.equal((await step(0)).at, iso(3000));
+  assert.equal((await step(3000)).at, iso(5000));
+  assert.equal((await step(5000)).moved, false);
+  assert.equal((await step(5000, "previous")).at, iso(3000));
+  assert.equal((await step(3000, "previous")).moved, false);
+  await api(
+    owner,
+    "GET",
+    `/history/step?${historyQuery([id], 0)}&focus=${randomUUID()}&direction=next`,
+    undefined,
+    422,
+  );
+});
+
+test("shared surfer history is reauthorized on REST and every live invalidation", async () => {
+  const { coach, owner, created, id } = await endedFixture();
+  const peer = await account();
+  await approve(coach, peer, created.group_id);
+  await db
+    .doc(`sessions/${id}/group_access/${created.group_id}`)
+    .set({ group_id: created.group_id });
+  await api(peer, "GET", `/history/snapshot?${historyQuery([id])}`);
+  const response = await fetch(`${base}/history/events?${historyQuery([id])}`, {
+    headers: { Authorization: `Bearer ${peer.token}` },
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  try {
+    await event(reader, "sync_required");
+    await db.doc(`sessions/${id}/group_access/${created.group_id}`).delete();
+    await event(reader, "access_revoked");
+    await api(
+      peer,
+      "GET",
+      `/history/snapshot?${historyQuery([id])}`,
+      undefined,
+      404,
+    );
+    await api(
+      peer,
+      "GET",
+      `/history/step?${historyQuery([id], 0)}&focus=${id}&direction=next`,
+      undefined,
+      404,
+    );
+    await api(owner, "GET", `/history/snapshot?${historyQuery([id])}`);
+  } finally {
+    await reader.cancel();
+  }
+});

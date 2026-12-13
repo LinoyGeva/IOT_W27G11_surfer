@@ -7,6 +7,7 @@ import { validate, uuid, page } from "./validation";
 import * as settings from "./settings";
 import * as sessions from "./sessions";
 import * as telemetry from "./telemetry";
+import { historySnapshot, historyStep } from "./history";
 import { liveEvents } from "./telemetry-events";
 
 type Handler = (
@@ -256,6 +257,15 @@ export function createApp() {
     telemetry.snapshot(identity, telemetry.selection(req.query)),
   );
   route("get", "/live/events", liveEvents);
+  route("get", "/history/snapshot", async (req, identity) =>
+    historySnapshot(identity, req.query),
+  );
+  route("get", "/history/step", async (req, identity) =>
+    historyStep(identity, req.query),
+  );
+  route("get", "/history/events", async (req, identity, res) =>
+    liveEvents(req, identity, res, true),
+  );
   route(
     "patch",
     "/sessions/:id",

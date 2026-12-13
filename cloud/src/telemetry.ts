@@ -32,7 +32,7 @@ export const streamPolicy = Object.fromEntries(
   ]),
 );
 const streams = ["atlas", "heart_rate", "motion"] as const;
-const samples = (id: string, stream: Stream) =>
+export const samples = (id: string, stream: Stream) =>
   db.collection(`sessions/${id}/${stream}_samples`);
 const MAX_SCAN = 20000;
 
@@ -85,20 +85,20 @@ export async function authorizeLive(
   return views;
 }
 
-async function latestInTransaction(
+export async function latestInTransaction(
   tx: Transaction,
   id: string,
   now: Timestamp,
+  history = false,
 ) {
   const originals: Partial<Record<Stream, Record<string, unknown>>> = {};
   const status: Record<string, unknown> = {};
   for (const stream of streams) {
-    const rows = await tx.get(
-      samples(id, stream)
-        .orderBy("received_at", "desc")
-        .orderBy("sample_id", "desc")
-        .limit(1),
-    );
+    let query = samples(id, stream)
+      .orderBy("received_at", "desc")
+      .orderBy("sample_id", "desc");
+    if (history) query = query.where("received_at", "<=", now);
+    const rows = await tx.get(query.limit(1));
     const sample = rows.docs[0]?.data();
     const observed =
       sample?.received_at instanceof Timestamp ? sample.received_at : null;
@@ -147,6 +147,9 @@ async function latestInTransaction(
             sample_id: stream.sample_id,
             ...(stream.freshness === "timing_issue"
               ? { value: null, availability: "timing_issue" }
+              : {}),
+            ...(history && stream.freshness === "stale"
+              ? { value: null, availability: "stale" }
               : {}),
           },
         ];

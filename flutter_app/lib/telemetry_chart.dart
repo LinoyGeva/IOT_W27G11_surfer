@@ -16,12 +16,14 @@ class TelemetryChart extends StatelessWidget {
     required this.unit,
     required this.names,
     this.legend = true,
+    this.cursor,
   });
   final Map<String, Json> series;
   final Map<String, Color> colors;
   final Map<String, String> names;
   final String metric, speedUnit, unit;
   final bool legend;
+  final DateTime? cursor;
   @override
   Widget build(BuildContext context) {
     final count = series.values.fold<int>(
@@ -52,6 +54,7 @@ class TelemetryChart extends StatelessWidget {
                   speedUnit,
                   Theme.of(context).colorScheme.onSurface,
                   Theme.of(context).dividerColor,
+                  cursor,
                 ),
               ),
             ),
@@ -85,11 +88,13 @@ class _ChartPainter extends CustomPainter {
     this.speedUnit,
     this.foreground,
     this.grid,
+    this.cursor,
   );
   final Map<String, Json> series;
   final Map<String, Color> colors;
   final String metric, speedUnit;
   final Color foreground, grid;
+  final DateTime? cursor;
   double value(num n) => displayValue(n, metric, speedUnit, rawAngle: true);
   void text(Canvas canvas, String label, Offset offset) {
     final painter = TextPainter(
@@ -202,6 +207,22 @@ class _ChartPainter extends CustomPainter {
         previousTime = DateTime.parse(last['at'] as String);
       }
       if (entry.key == series.keys.first) {
+        if (cursor != null) {
+          final x =
+              plot.left +
+              (cursor!.millisecondsSinceEpoch - from) /
+                  math.max(1, to - from) *
+                  plot.width;
+          if (x >= plot.left && x <= plot.right) {
+            canvas.drawLine(
+              Offset(x, plot.top),
+              Offset(x, plot.bottom),
+              Paint()
+                ..color = foreground
+                ..strokeWidth = 1.5,
+            );
+          }
+        }
         String clock(int millis) => DateTime.fromMillisecondsSinceEpoch(
           millis,
           isUtc: true,

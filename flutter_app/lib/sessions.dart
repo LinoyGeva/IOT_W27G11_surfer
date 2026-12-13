@@ -10,6 +10,7 @@ import 'session_browser.dart';
 import 'ui.dart';
 import 'live_view.dart';
 import 'layout_preview.dart';
+import 'history_view.dart';
 
 class SessionsPage extends StatefulWidget {
   const SessionsPage({
@@ -40,6 +41,7 @@ class _SessionsPageState extends State<SessionsPage> {
   );
   StreamSubscription<void>? updates;
   List<String>? viewing;
+  DateTime? playbackCursor;
   String get timezone => widget.preferences.saved['timezone'] as String;
   @override
   void initState() {
@@ -261,6 +263,27 @@ class _SessionsPageState extends State<SessionsPage> {
   @override
   Widget build(BuildContext context) {
     if (viewing != null) {
+      if (widget.mode == 'history') {
+        return HistoryView(
+          api: widget.api,
+          ids: viewing!,
+          preferences: widget.preferences,
+          active: widget.active,
+          initialCursor: playbackCursor,
+          selectionChanged: (ids) {
+            browser.selected.removeWhere((id, _) => !ids.contains(id));
+            browser.sessions = [];
+            browser.detail = null;
+          },
+          changeSelection: (cursor) {
+            setState(() {
+              viewing = null;
+              playbackCursor = cursor;
+            });
+            unawaited(browser.refresh());
+          },
+        );
+      }
       return LiveView(
         api: widget.api,
         ids: viewing!,
@@ -455,19 +478,18 @@ class _SessionsPageState extends State<SessionsPage> {
                 ),
             ],
           ),
-          if (widget.mode == 'live')
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.icon(
-                onPressed: browser.selected.isEmpty || browser.loading
-                    ? null
-                    : () => setState(
-                        () => viewing = browser.selected.keys.toList(),
-                      ),
-                icon: const Icon(Icons.open_in_new),
-                label: const Text('Open view'),
-              ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              onPressed: browser.selected.isEmpty || browser.loading
+                  ? null
+                  : () => setState(
+                      () => viewing = browser.selected.keys.toList(),
+                    ),
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Open view'),
             ),
+          ),
           if (browser.notice != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),

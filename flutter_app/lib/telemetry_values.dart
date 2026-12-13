@@ -71,5 +71,6 @@ String availabilityLabel(Json reading) => reading['sample_id'] == null
             'missing': 'Missing in newest sample',
             'invalid': 'Invalid value',
             'timing_issue': 'Timing issue',
+            'stale': 'No recent sample at playback time',
           }[reading['availability']] ??
           'Latest recorded value';

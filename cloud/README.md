@@ -107,6 +107,9 @@ client can recover an interrupted registration.
 | `GET /sessions/{id}/series` | Bounded metric envelopes with extrema and gap markers |
 | `GET /live/snapshot` | All-or-nothing authorization for up to four surfers |
 | `GET /live/events` | Header-authenticated, permission-checked live invalidations |
+| `GET /history/snapshot` | Authorized ended-session values at one shared UTC cursor and common range |
+| `GET /history/step` | Previous/next sample instant for the focused selected surfer |
+| `GET /history/events` | Permission-checked history invalidations for buffered uploads and reconnect |
 | `GET /settings`, `PATCH /settings` | Own preferences; revision-checked display changes |
 | `GET /sharing-defaults`, `PUT /sharing-defaults` | Surfer-only approved-group defaults; same settings revision |
 | `GET /layouts`, `GET /layouts/{context}` | Own permitted contexts, saved documents, defaults and widget catalog |
@@ -184,7 +187,7 @@ filters. Membership SSE invalidations trigger fresh lists and direct checks of
 selected/detail sessions, including selections outside the current filter.
 Another valid group grant preserves the selection; revoked access clears it.
 Session details and copied URLs use the same authorized metadata endpoint.
-Live viewing is implemented below; historical playback remains Phase 6.
+Live telemetry and historical playback are implemented below.
 
 ### Synthetic review data
 
@@ -288,6 +291,82 @@ up to four surfers and choose **Open view**. Review Compare/Split, focus, units,
 Freeze/Back to live, the saved chart window and independent stream status. Nothing
 in this workflow connects real uploads or deploys to the Firebase project.
 
+## Historical playback
+
+Phase 6 uses `GET /history/snapshot?session_ids=UUID,UUID&at=<RFC3339>`.
+The cursor is optional for initialization and defaults to the common start. All
+1–4 selected sessions must be ended, authorized and owned by different surfers.
+The backend checks the whole selection in one transaction before reading samples.
+Coaches/admins need approved common coach membership; surfers can read their own
+ended recordings and currently shared ended recordings. Open surfer sessions stay
+hidden by the existing metadata privacy rule.
+
+`common_start` is the latest full start instant; `common_end` is the earliest
+full end instant across every selection. A positive overlap is mandatory;
+a meeting point or different-date recordings with no overlap are rejected.
+Cursor bounds are inclusive. Each item wraps the same session metadata and
+latest-stream shape used by Live, but reads only samples at or before the cursor.
+Equal timestamps choose the largest `sample_id`. Null never searches backward;
+zero stays numeric. Stream ages are measured against playback time and readings
+older than the supplied `stale_ms` become `value: null, availability: stale`.
+The shared schema describes `HistoryQuery`, `HistorySnapshot`, `HistoryStepQuery`
+and `HistoryStepResult`. No stored session or controller sample format changes.
+
+`GET /history/step` additionally requires `at`, `focus=<selected session UUID>`
+and `direction=previous|next`. It selects Atlas if that stream exists within the
+common range, otherwise HR, then motion. It does not switch streams inside a gap.
+Equal-time records form one cursor instant, resolved by ID in snapshots; stepping
+moves to the next/previous distinct instant. With no candidate it stays put.
+
+The Flutter view has one elapsed-monotonic-time clock for all widgets. A seek
+pauses, shows the requested time and publishes the returned snapshot and charts
+together. A newer seek, rate change during a tick, pause or view closure prevents
+older responses from repositioning playback. Selection changes preserve the UTC
+cursor while it stays in the new overlap, otherwise clamp to its nearest endpoint.
+The last removal returns to the picker. Segment bounds must be positive and within
+the common range; looping is available only for an explicit segment. Endpoints
+pause by default. Playback never controls the recording or interpolates values.
+
+History charts reuse the bounded series API. Each widget's 1/5/15-minute setting
+selects a fixed window aligned to the common start, clipped at the common end,
+with a shared cursor marker. Future recorded chart points may be visible; numeric
+widgets never use them. Equal queries share a cache entry; only the current window
+per widget/source is retained. Chart density limits show a local error rather than
+silently dropping data. The Map remains an empty block.
+
+`GET /history/events?session_ids=...` authenticates every connection and every
+2-second invalidation. Reconnect, invalidation, manual refresh and 5-second polling
+recheck access and reload the cursor snapshot and current chart windows, including
+buffered records accepted after `ended_at`. Inaccessible sessions and cached
+measurements are cleared. Hiding/closing the view stops playback and subscriptions.
+Existing sample indexes in both received-time/ID orders support all new queries;
+the deny-all client Firestore rules remain unchanged.
+
+### Synthetic playback review
+
+After `seed:demo`, from `cloud/` with the interactive emulators running:
+
+```sh
+GCLOUD_PROJECT=demo-aerovision FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8280 npm run seed:history
+```
+
+This command refuses other projects/hosts and writes only deterministic samples
+under the four reserved synthetic ended recordings. IDs survive retries; existing
+samples, session names and sharing edits are preserved. It supplies Atlas, HR and
+raw motion, an initial zero, a null at +80 seconds and a 50-second sample gap.
+On the existing review fixtures it creates 4,284 samples; a second run preserves
+them all without duplication. No timer or real controller upload is started.
+
+At **http://127.0.0.1:5050/?screen=history**, sign in with a
+[synthetic review account](#synthetic-review-data). Select the Noa, Amir and Dana
+morning recordings as the coach, then **Open view**. Try seek, ten-second jumps,
+sample steps, rate changes, a segment with Loop, and Edit screen. Noa can review
+her private recording and use Shared with me for permitted peers. API checks
+through local Hosting verified overlap, zero/null/gap readings, sample stepping,
+charts and surfer isolation. Flutter tests exercise playback and narrow/wide
+rendering; browser gestures, full screen and browser-native warnings still need
+manual review. Nothing in this phase deploys or connects Pi ingestion.
+
 ## Settings persistence
 
 `GET /settings` creates missing settings once, with an optional `timezone` query
@@ -341,13 +420,13 @@ Invalid placement preserves the last valid grid. Save failures preserve the draf
 a 409 offers explicit Reload saved layout or Review and retry against the reviewed
 revision. Cancel restores the saved document. Layout writes create server audit
 records. Settings can open any permitted layout for editing, including History
-and admin log previews before those data features are implemented.
+and admin log layout previews.
 
 Live charts use each widget's metric/window/source settings, deduplicating equal
 requests within a refresh. Source slots retain their original view assignments;
 unavailable slots show “Select a surfer” and never redirect to another surfer.
 Widget unit overrides are labeled. The Map block remains empty and loads no tiles.
-Historical playback remains Phase 6 and log queries remain Phase 8.
+History uses the same widgets against the shared playback cursor; log queries remain Phase 8.
 
 ## Trusted admin provisioning
 
@@ -420,7 +499,7 @@ their own `demo-aerovision-test` project on separate ports (Auth 9199, Firestore
 never the interactive review accounts. The generated test config reuses the real
 rules, indexes and Hosting rewrites. All fixtures are synthetic.
 
-The 41 emulator tests cover registration restrictions, authentication, verified
+The 48 emulator tests cover registration restrictions, authentication, verified
 consent, invitation scope/expiry, pending-member isolation, multi-group access,
 stale and concurrent mutations, Head Coach transfer, recoverable sharing cleanup,
 trusted admin provisioning, pagination/privacy, SSE via Hosting with access
@@ -436,7 +515,10 @@ all-or-nothing authorization, ended sessions, and SSE reconnect/revocation throu
 Hosting. Layout checks add all-role persistence/re-login, account isolation,
 context restrictions, invalid sources/units/geometry, conflicting saves, empty
 layouts, default-vs-explicit preferences and persistence of every telemetry widget,
-including the empty Map. These are synthetic checks, not controller-ingestion evidence. Admin
+including the empty Map. History checks cover full-date overlap across all selections,
+zero-duration rejection, inclusive endpoints, no future fill, equal-time ID ties,
+per-stream age limits, motion timestamps, later buffered uploads, sample stepping
+and shared-surfer REST/SSE revocation. These are synthetic checks, not controller-ingestion evidence. Admin
 tests sign in again after provisioning to respect refresh-token revocation. Flutter checks and
 their coverage are documented in the [client guide](../flutter_app/README.md).
 
