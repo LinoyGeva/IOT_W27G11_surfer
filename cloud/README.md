@@ -669,7 +669,11 @@ must enforce references and transactional invariants.
 
 **Real uploads remain disconnected.** No session/sample/log upload routes are
 implemented. The colleague owns the Pi implementation and its ingestion
-integration. The agreed requirements for that future boundary are:
+integration. The [controller integration contract](../contracts/controller-integration.md)
+now owns the proposed start/end/batch operations, durable recording and offline
+recovery handoff. Checkpoint 9A adds schemas/examples only; authentication must
+be settled before backend upload routes are enabled. The agreed requirements
+for that future boundary are:
 
 - Preserve stable session, sample and log IDs on retries. Accept identical
   content once and reject conflicting content under an existing ID.

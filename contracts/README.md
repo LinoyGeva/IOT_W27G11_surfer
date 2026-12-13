@@ -9,6 +9,17 @@ fragment such as `dashboard.schema.json#/$defs/AtlasSample` to validate a model.
 Authentication and Firestore integration decisions live in the
 [backend guide](../cloud/README.md).
 
+The separate [controller integration contract](controller-integration.md) records
+the tap-to-record decision, durable local capture, offline synchronization,
+proposed defaults and staged implementation. Its proposed
+[wire schema](controller.schema.json) references the existing sensor definitions;
+the [synthetic exchange](fixtures/controller-offline.json) demonstrates stopping
+offline and acknowledging buffered records afterward. These are handoff artifacts,
+not an enabled upload API or an implemented Pi recorder. The contract test loader
+resolves both schemas locally without network access. Runtime ownership,
+timestamp ordering, duplicate IDs and complete receipt membership still require
+the planned backend/Pi checks.
+
 The schema defines account/profile inputs, groups, memberships, session records,
 three sample streams and API errors. It validates shapes only; membership state
 transitions, session time ordering, ownership and permissions require server-side

@@ -15,6 +15,13 @@ for user review and feedback before continuing. Phase 0 contract checks are in
 the [contracts guide](../contracts/README.md); backend readiness and controller
 coordination are tracked in the [backend guide](../cloud/README.md).
 
+Controller integration proceeds in separate review checkpoints defined by the
+[integration contract](../contracts/controller-integration.md#incremental-implementation-and-acceptance).
+Checkpoint 9A contains only the proposed handoff, payload schemas and synthetic
+contract checks. Backend ingestion, Pi recording and physical/Wi-Fi verification
+follow after the open decisions are resolved. Keep web/UI work as a separate
+continuing workstream.
+
 ## Configuration
 
 Document public settings in [Parameters](../Parameters/README.md). Component secrets templates use `SECRETS.example.*`; local copies use `SECRETS.local.*` and are ignored by Git. Configuration loading remains to be implemented. Client applications must not contain backend administrator credentials.

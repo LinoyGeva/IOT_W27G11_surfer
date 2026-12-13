@@ -16,13 +16,18 @@ application, verified locally with Firebase Emulators and synthetic fixtures. Se
 [contracts](contracts/README.md) and collection mapping remain proposed until
 controller agreement; real uploads and production deployment are disconnected.
 
+Integration checkpoint 9A is prepared on a separate branch: the proposed
+[controller contract](contracts/controller-integration.md) defines tap-controlled
+recording, local persistence and upload recovery for the next backend/Pi phases.
+The current Pi behavior is unchanged. Dashboard UI improvements remain planned.
+
 ## Project guide
 
 | Document | Purpose |
 | --- | --- |
 | [Architecture](Documentation/ARCHITECTURE.md) | Components, source directories and device integration |
 | [Development](Documentation/DEVELOPMENT.md) | Implementation sequence, configuration and verification |
-| [Dashboard contracts](contracts/README.md) | Proposed shared models, metric registry and executable contract checks |
+| [Dashboard and controller contracts](contracts/README.md) | Proposed shared models, integration handoff, metric registry and executable contract checks |
 | [Sensor understanding](sensor_understanding/README.md) | Per-sensor bench tools, protocol notes and investigation evidence |
 | [Course submission](Documentation/COURSE_SUBMISSION.md) | Required deliverables and unresolved course details |
 | [Project proposal](<agent_docs/project proposal.pdf>) | Original proposal; available locally in the ignored agent_docs directory |
@@ -69,7 +74,7 @@ Planned quantities for one rider; equipment availability remains to be confirmed
 | Maverick SDK and device firmware | SDK 2.6.2; firmware reported by SDK: 124; handshake, IMU read, visible HUD write and Pi HUD preview verified; [bench limitations](<Unit Tests/maverick/README.md>) |
 | Flutter web client | Flutter 3.50.0, Dart 3.14.0; analyzer, 120 client tests and release web build passed; [client guide](flutter_app/README.md) |
 | Firebase backend | Node.js 22.24.0, TypeScript 7.0.2, Admin SDK 14.6.0, Functions SDK 7.4.0, CLI 15.38.1, Firestore emulator 1.22.0, JBR 25.0.3; 70 emulator tests passed; [backend guide](cloud/README.md#verification) |
-| Dashboard contract checks | Python 3.9.6, jsonschema 4.25.1; 17 synthetic contract checks passed; [command and limitations](contracts/README.md#verification) |
+| Dashboard/controller contract checks | Python 3.9.6, jsonschema 4.25.1; 24 synthetic contract checks passed; [command and limitations](contracts/README.md#verification) |
 
 Record versions after successful builds and device tests.
 

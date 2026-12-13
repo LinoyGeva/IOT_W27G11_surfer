@@ -6,6 +6,12 @@ explicit simulator remains available. Database, upload and session recording are
 not implemented. The PU is the
 Android Pi screen; the coach Flutter client remains a separate component.
 
+The next recording/upload implementation is specified by the proposed
+[controller integration contract](../contracts/controller-integration.md).
+It includes the newer tap-to-start/stop decision. The controls documented below
+describe the current code; checkpoint 9A does not change its gestures, indicator,
+persistence or upload behavior.
+
 `main/` owns session state, live-source freshness, shared BLE lifecycle, the
 foreground receiver, simulation and the PU Activity. `garmin_hrm/` owns the SIG
 heart-rate decoder/adapter; `vakaros_atlas/` owns the Atlas decoder/adapter.

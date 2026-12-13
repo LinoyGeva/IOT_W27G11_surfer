@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aerovision.local/contracts/controller.schema.json",
+  "title": "Proposed controller integration v1",
+  "description": "Review draft. Select a definition by fragment. No upload route is enabled by this schema. Ownership, time ordering, byte limits and receipt membership require runtime checks.",
+  "$defs": {
+    "SessionStart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_version", "session_id", "started_at"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "started_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"}
+      }
+    },
+    "SessionEnd": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_version", "session_id", "ended_at", "reason"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "ended_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"},
+        "reason": {"enum": ["user_stop", "process_interrupted", "storage_error"]}
+      }
+    },
+    "SessionAck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_version", "session_id", "operation", "accepted_at"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "operation": {"enum": ["start", "end"]},
+        "accepted_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"}
+      }
+    },
+    "SampleBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_version", "batch_id", "session_id", "stream", "samples"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "batch_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "stream": {"enum": ["atlas", "heart_rate", "motion"]},
+        "samples": {"type": "array", "minItems": 1, "maxItems": 50}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"stream": {"const": "atlas"}}},
+          "then": {"properties": {"samples": {"items": {"$ref": "dashboard.schema.json#/$defs/AtlasSample"}}}}
+        },
+        {
+          "if": {"properties": {"stream": {"const": "heart_rate"}}},
+          "then": {"properties": {"samples": {"items": {"$ref": "dashboard.schema.json#/$defs/HeartRateSample"}}}}
+        },
+        {
+          "if": {"properties": {"stream": {"const": "motion"}}},
+          "then": {"properties": {"samples": {"items": {"$ref": "dashboard.schema.json#/$defs/MotionSample"}}}}
+        }
+      ]
+    },
+    "SampleIds": {
+      "type": "array", "maxItems": 50, "uniqueItems": true,
+      "items": {"$ref": "dashboard.schema.json#/$defs/Uuid"}
+    },
+    "SampleBatchAck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_version", "batch_id", "session_id", "stream", "accepted_at", "accepted_ids", "existing_ids"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "batch_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "stream": {"enum": ["atlas", "heart_rate", "motion"]},
+        "accepted_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"},
+        "accepted_ids": {"$ref": "#/$defs/SampleIds"},
+        "existing_ids": {"$ref": "#/$defs/SampleIds"}
+      },
+      "anyOf": [
+        {"properties": {"accepted_ids": {"minItems": 1}}},
+        {"properties": {"existing_ids": {"minItems": 1}}}
+      ]
+    }
+  }
+}
