@@ -23,16 +23,12 @@ import androidx.lifecycle.ViewModelProvider
 import com.everysight.evskit.android.internal.ui.preview.PreviewView
 import org.aerovision.hub.maverick.*
 
-/** Kept in memory across Activity recreation; never serialized or stored on disk. */
+/** Display state belongs to the Activity; durable recording belongs to the Application. */
 class SessionRuntime(application: Application) : AndroidViewModel(application) {
     val controller = (application as HubApplication).controller
     val simulator = SessionSimulator()
     var scenario = SimulationScenario.SAILING
     var permissionsRequested = false
-    override fun onCleared() {
-        controller.reset()
-        getApplication<Application>().stopService(Intent(getApplication(), LiveSensorService::class.java))
-    }
 }
 
 class SessionActivity : ComponentActivity() {
@@ -40,6 +36,7 @@ class SessionActivity : ComponentActivity() {
         // Software UI tests isolate Bluetooth I/O; regular launches always auto-connect.
         internal const val EXTRA_AUTO_CONNECT_GLASSES = "org.aerovision.hub.AUTO_CONNECT_GLASSES"
         internal const val EXTRA_AUTO_CONNECT_SENSORS = "org.aerovision.hub.AUTO_CONNECT_SENSORS"
+        internal const val EXTRA_AUTO_GENERATE_MOCK = "org.aerovision.hub.AUTO_GENERATE_MOCK"
     }
     lateinit var runtime: SessionRuntime
         private set
@@ -56,6 +53,10 @@ class SessionActivity : ComponentActivity() {
     private lateinit var mockControls: LinearLayout
     private lateinit var simulatorSwitch: Switch
     private lateinit var sensorStatus: TextView
+    private lateinit var syncStatus: TextView
+    private lateinit var signIn: Button
+    private lateinit var signOut: Button
+    private val hub get() = application as HubApplication
     private lateinit var selection: SensorSelection
     private lateinit var sensorPicker: SensorPicker
     private var sensorServiceRequested = false
@@ -80,8 +81,9 @@ class SessionActivity : ComponentActivity() {
     private val mockTick = object : Runnable {
         override fun run() {
             val state = controller.state
-            if (foreground && state.active && state.simulatorEnabled) {
-                controller.acceptMock(runtime.simulator.sample(now() - (state.startedAtMillis ?: now()), runtime.scenario))
+            if (foreground && state.active && state.simulatorEnabled && intent.getBooleanExtra(EXTRA_AUTO_GENERATE_MOCK, true)) {
+                controller.acceptMock(runtime.simulator.sample(now() - (state.startedAtMillis ?: now()), runtime.scenario),
+                    SystemClock.elapsedRealtimeNanos())
                 scheduleMock()
             }
         }
@@ -96,6 +98,7 @@ class SessionActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, sessionBack)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
+        hub.synchronization?.onChange = ::renderSync
         glasses = MaverickDisplay(this,
             { input -> runOnUiThread { controller.sideInput(input, now()) } },
             onBatteryChanged = { controller.updateGlassesBattery(it) },
@@ -175,12 +178,28 @@ class SessionActivity : ComponentActivity() {
             sensorServiceRequested = false
             withBluetoothPermission { ensureSensors() }
         })
+        syncStatus = label("Local recording", 13f).apply {
+            minLines = 4; maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        displayPanel.addView(syncStatus)
+        signIn = button("Sign in surfer") { showSignIn() }
+        signOut = button("Sign out surfer") {
+            if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
+                controller.setAccountBusy(true)
+                hub.synchronization?.signOut { controller.setAccountBusy(false); renderSync() }
+            }
+        }
+        displayPanel.addView(signIn)
+        displayPanel.addView(signOut)
+        displayPanel.addView(button("Retry held uploads") { hub.synchronization?.retryHeld() }.apply {
+            visibility = if (hub.synchronization == null) View.GONE else View.VISIBLE
+        })
 
         summary = label("Ready", 21f).apply { setTypeface(typeface, Typeface.BOLD) }
         controls.addView(summary)
         start = button("Start Session") { controller.start(now()) }
         next = button("Next page") { controller.nextPage() }
-        end = button("End Session…") { controller.requestEnd(now()) }
+        end = button("Stop recording") { controller.stop() }
         controls.addView(start)
         controls.addView(next)
         controls.addView(end)
@@ -218,14 +237,21 @@ class SessionActivity : ComponentActivity() {
         offlinePreview.frame = frame
         livePreview.contentDescription = frame.description
         glasses.submit(frame)
-        summary.text = if (state.active) "Session ${state.sessionNumber} · ${state.page.title}\n${state.page.requirement}" else "Ready to sail"
+        summary.text = when {
+            state.recordingError != null -> state.recordingError
+            state.recordingBusy -> "Saving recording…"
+            state.active -> "Recording locally · ${state.page.title}\n${state.page.requirement}"
+            else -> "Ready to record · local data retained for synchronization"
+        }
         start.visibility = if (state.active) View.GONE else View.VISIBLE
         next.visibility = if (state.active) View.VISIBLE else View.GONE
         end.visibility = if (state.active) View.VISIBLE else View.GONE
-        next.isEnabled = state.endRequestedAtMillis == null
-        end.isEnabled = state.endRequestedAtMillis == null
+        start.isEnabled = !state.recordingBusy && !state.accountBusy
+        next.isEnabled = !state.recordingBusy && state.endRequestedAtMillis == null
+        end.isEnabled = !state.recordingBusy
         mockControls.visibility = if (state.simulatorEnabled) View.VISIBLE else View.GONE
         simulatorSwitch.isChecked = state.simulatorEnabled
+        simulatorSwitch.isEnabled = !state.active && !state.recordingBusy
         val assignments = "HR band: ${selection.address(SensorKind.HR) ?: "not selected"}\nAtlas: ${selection.address(SensorKind.ATLAS) ?: "not selected"}"
         sensorStatus.text = "$assignments\n${when {
             state.simulatorEnabled -> "Mock data · live sensors stopped"
@@ -244,6 +270,45 @@ class SessionActivity : ComponentActivity() {
             endDialog = null
         }
         scheduleMock()
+        renderSync()
+    }
+
+    private fun renderSync() {
+        if (destroyed) return
+        val sync = hub.synchronization
+        val account = hub.controllerAuth?.current
+        syncStatus.text = if (sync == null) "Local recording · synchronization is not configured" else
+            "${account?.email ?: "No surfer signed in"}\n${sync.status.message}\n${sync.status.pending} pending local records"
+        signIn.visibility = if (sync == null) View.GONE else View.VISIBLE
+        signOut.visibility = if (account == null) View.GONE else View.VISIBLE
+        val enabled = !controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy
+        signIn.isEnabled = enabled
+        signOut.isEnabled = enabled
+    }
+
+    private fun showSignIn() {
+        if (controller.state.active || controller.state.recordingBusy || controller.state.accountBusy) return
+        val sync = hub.synchronization ?: return
+        val email = EditText(this).apply {
+            hint = "Surfer email"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            isSaveEnabled = false
+        }
+        val password = EditText(this).apply {
+            hint = "Password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), 0, dp(24), 0); addView(email); addView(password) }
+        AlertDialog.Builder(this).setTitle("Sign in surfer").setView(fields)
+            .setNegativeButton("Cancel", null).setPositiveButton("Sign in") { _, _ ->
+                if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
+                    controller.setAccountBusy(true)
+                    sync.signIn(email.text.toString().trim(), password.text.toString()) { success ->
+                        controller.setAccountBusy(false)
+                        if (success) ControllerSyncJob.schedule(this)
+                        renderSync()
+                    }
+                }
+            }.setOnDismissListener { password.text.clear() }.show()
     }
 
     private fun showEndDialog() {
@@ -263,7 +328,7 @@ class SessionActivity : ComponentActivity() {
 
     private fun scheduleMock() {
         val state = controller.state
-        if (foreground && state.active && state.simulatorEnabled) {
+        if (foreground && state.active && state.simulatorEnabled && intent.getBooleanExtra(EXTRA_AUTO_GENERATE_MOCK, true)) {
             if (!handler.hasCallbacks(mockTick)) handler.postDelayed(mockTick, 1_000)
         } else handler.removeCallbacks(mockTick)
     }
@@ -305,7 +370,7 @@ class SessionActivity : ComponentActivity() {
     }
 
     private fun ensureSensors() {
-        val wanted = controller.state.active && !controller.state.simulatorEnabled
+        val wanted = controller.state.active && !controller.state.recordingBusy && !controller.state.simulatorEnabled
         if (!wanted) {
             if (sensorServiceRequested) stopService(Intent(this, LiveSensorService::class.java))
             sensorServiceRequested = false
@@ -346,6 +411,7 @@ class SessionActivity : ComponentActivity() {
     override fun onDestroy() {
         destroyed = true
         controller.onChange = {}
+        hub.synchronization?.onChange = {}
         handler.removeCallbacksAndMessages(null)
         endDialog?.dismiss()
         sensorPicker.close()

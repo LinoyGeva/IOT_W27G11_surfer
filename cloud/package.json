@@ -1,0 +1,42 @@
+{
+  "name": "aerovision-backend",
+  "private": true,
+  "version": "0.1.0",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc && node scripts/copy-contracts.cjs",
+    "build:firebase": "node scripts/build-firebase.cjs",
+    "seed:demo": "node scripts/seed-demo.cjs",
+    "seed:live": "node scripts/seed-live.cjs",
+    "emulators": "npm run build && firebase emulators:start --project demo-aerovision --config ../firebase.json --only auth,firestore,functions,hosting",
+    "controller:wifi": "node scripts/controller-wifi.cjs",
+    "test:controller-wifi": "node --test tests/controller-wifi.test.cjs",
+    "test": "npm run build && node scripts/test-emulators.cjs",
+    "test:controller": "npm run build && node scripts/test-emulators.cjs --controller",
+    "provision-admin": "node lib/provision-admin.js",
+    "seed:history": "node scripts/seed-history.cjs",
+    "seed:logs": "node scripts/seed-logs.cjs"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "express": "4.22.3",
+    "firebase-admin": "14.6.0",
+    "firebase-functions": "7.4.0"
+  },
+  "overrides": {
+    "firebase-tools": {
+      "tar": "8.0.2"
+    }
+  },
+  "devDependencies": {
+    "@types/express": "4.17.25",
+    "@types/node": "22.20.7",
+    "firebase-tools": "15.38.1",
+    "prettier": "3.10.2",
+    "typescript": "7.0.2"
+  }
+}

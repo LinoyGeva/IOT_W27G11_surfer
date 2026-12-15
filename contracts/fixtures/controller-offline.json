@@ -1,0 +1,125 @@
+{
+  "input_mode": "synthetic",
+  "description": "Proposed exchange: tap start, capture, tap stop offline; upload after Wi-Fi returns. This is not an uploader or a hardware result.",
+  "start": {
+    "contract_version": 1,
+    "session_id": "00000000-0000-4000-8000-000000000901",
+    "started_at": "2026-12-13T08:00:00Z"
+  },
+  "batches": [
+    {
+      "contract_version": 1,
+      "batch_id": "00000000-0000-4000-8000-000000000910",
+      "session_id": "00000000-0000-4000-8000-000000000901",
+      "stream": "atlas",
+      "samples": [
+        {
+          "sample_id": "00000000-0000-4000-8000-000000000911",
+          "session_id": "00000000-0000-4000-8000-000000000901",
+          "received_at": "2026-12-13T08:00:10.123456Z",
+          "trim_raw_deg": null,
+          "heel_raw_deg": -4.5,
+          "sog_mps": 0,
+          "latitude": null,
+          "longitude": null,
+          "heading_deg": 12.5,
+          "cog_deg": 12
+        }
+      ]
+    },
+    {
+      "contract_version": 1,
+      "batch_id": "00000000-0000-4000-8000-000000000920",
+      "session_id": "00000000-0000-4000-8000-000000000901",
+      "stream": "heart_rate",
+      "samples": [
+        {
+          "sample_id": "00000000-0000-4000-8000-000000000921",
+          "session_id": "00000000-0000-4000-8000-000000000901",
+          "received_at": "2026-12-13T08:00:11Z",
+          "bpm": 120,
+          "contact_detected": true,
+          "energy_expended_kj": null,
+          "rr_intervals_ms": [501.5, 498.25]
+        }
+      ]
+    },
+    {
+      "contract_version": 1,
+      "batch_id": "00000000-0000-4000-8000-000000000930",
+      "session_id": "00000000-0000-4000-8000-000000000901",
+      "stream": "motion",
+      "samples": [
+        {
+          "sample_id": "00000000-0000-4000-8000-000000000931",
+          "session_id": "00000000-0000-4000-8000-000000000901",
+          "received_at": "2026-12-13T08:00:12Z",
+          "acc": {"x": 0, "y": -0.5, "z": 9.81},
+          "gyro": null,
+          "mag": null,
+          "source_timestamp_ns": "9007199254740993",
+          "source_clock": "device_monotonic"
+        }
+      ]
+    }
+  ],
+  "end": {
+    "contract_version": 1,
+    "session_id": "00000000-0000-4000-8000-000000000901",
+    "ended_at": "2026-12-13T08:01:00Z",
+    "reason": "user_stop"
+  },
+  "start_ack": {
+    "contract_version": 1,
+    "session_id": "00000000-0000-4000-8000-000000000901",
+    "operation": "start",
+    "accepted_at": "2026-12-13T08:05:00Z"
+  },
+  "end_ack": {
+    "contract_version": 1,
+    "session_id": "00000000-0000-4000-8000-000000000901",
+    "operation": "end",
+    "accepted_at": "2026-12-13T08:05:01Z"
+  },
+  "batch_acks": [
+    {
+      "contract_version": 1,
+      "batch_id": "00000000-0000-4000-8000-000000000910",
+      "session_id": "00000000-0000-4000-8000-000000000901",
+      "stream": "atlas",
+      "accepted_at": "2026-12-13T08:05:02Z",
+      "accepted_ids": ["00000000-0000-4000-8000-000000000911"],
+      "existing_ids": []
+    },
+    {
+      "contract_version": 1,
+      "batch_id": "00000000-0000-4000-8000-000000000920",
+      "session_id": "00000000-0000-4000-8000-000000000901",
+      "stream": "heart_rate",
+      "accepted_at": "2026-12-13T08:05:03Z",
+      "accepted_ids": ["00000000-0000-4000-8000-000000000921"],
+      "existing_ids": []
+    },
+    {
+      "contract_version": 1,
+      "batch_id": "00000000-0000-4000-8000-000000000930",
+      "session_id": "00000000-0000-4000-8000-000000000901",
+      "stream": "motion",
+      "accepted_at": "2026-12-13T08:05:04Z",
+      "accepted_ids": ["00000000-0000-4000-8000-000000000931"],
+      "existing_ids": []
+    }
+  ],
+  "diagnostic_log": {
+    "log_id": "00000000-0000-4000-8000-000000000940",
+    "session_id": "00000000-0000-4000-8000-000000000901",
+    "occurred_at": "2026-12-13T08:01:00Z",
+    "producer_id": "synthetic-pi-contract",
+    "component": "STORAGE",
+    "level": "INFO",
+    "event_code": "SYNTHETIC_LOCAL_STOP",
+    "message": "Synthetic session stopped offline; samples await acknowledgment.",
+    "context": {"input_mode": "synthetic"},
+    "stack_trace": null
+  }
+}

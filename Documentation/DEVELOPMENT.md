@@ -8,11 +8,33 @@
 4. Agree on one sample contract. Implement sensor → telemetry → HUD, then local persistence, cloud ingestion and coach display.
 5. Test concurrent links and interruption/recovery before adding further features.
 
-Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub implements live sensor-to-HUD sessions; the coach and backend remain scaffolds.
+Add build, install and test commands to the relevant component README when they have been verified. Record tested versions in the root README. The hub implements live sensor-to-HUD sessions. Dashboard Phase 8 adds admin live/historical logs with authorized catch-up, bounded tables and pause/resume; production uploads remain disconnected. See the [backend guide](../cloud/README.md) for run commands and verification.
+
+Implement the dashboard in reviewable phases, committing each phase and waiting
+for user review and feedback before continuing. Phase 0 contract checks are in
+the [contracts guide](../contracts/README.md); backend readiness and controller
+coordination are tracked in the [backend guide](../cloud/README.md).
+
+Maintain the [current Firestore design](../contracts/firestore.md) with persistence
+changes. It owns document paths/fields and storage semantics; JSON schemas cover
+boundary models, while runtime code remains authoritative for enforcement.
+
+Controller integration proceeds in separate review checkpoints defined by the
+[integration contract](../contracts/controller-integration.md#incremental-implementation-and-acceptance).
+Checkpoint 9A records the handoff and payload schemas. Checkpoint 9B implements
+authenticated start/end/sample ingestion in the demo emulators. Checkpoint 9C
+adds Pi tap-controlled recording and a durable local outbox, verified with JVM
+and on-disk SQLite checks. Checkpoint 9D adds authenticated local-emulator sync,
+verified with Kotlin/Firebase replay and account-switch checks. Initial 9E native
+runtime, wearer-gesture and live sensor checks are recorded in the
+[hub verification](../raspberry_pi_hub/README.md#verification), including direct
+Wi-Fi upload without ADB and endpoint-interruption recovery. Full reconciliation,
+physical Wi-Fi loss and power interruption verification remain pending. Keep web/UI work as a
+separate continuing workstream.
 
 ## Configuration
 
-Document public settings in [Parameters](../Parameters/README.md). Component secrets templates use `SECRETS.example.*`; local copies use `SECRETS.local.*` and are ignored by Git. Configuration loading remains to be implemented. Client applications must not contain backend administrator credentials.
+Document public settings in [Parameters](../Parameters/README.md). Component secrets templates use `SECRETS.example.*`; local copies use `SECRETS.local.*` and are ignored by Git. Component guides describe the implemented configuration paths. Client applications must not contain backend administrator credentials.
 
 ## Verification
 

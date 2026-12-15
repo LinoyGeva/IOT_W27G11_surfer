@@ -1,0 +1,1444 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AeroVision dashboard contracts",
+  "description": "Implemented JSON boundary models; select a definition by fragment. These are not Firestore rules, authorization checks or a complete storage schema. See firestore.md for stored private records and known validation gaps; physical sensor interpretation still requires teammate confirmation.",
+  "$defs": {
+    "Uuid": {"type": "string", "format": "uuid"},
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Full RFC 3339 timestamp with an offset. Normalize to UTC at the storage boundary."
+    },
+    "NullableTimestamp": {"anyOf": [{"$ref": "#/$defs/Timestamp"}, {"type": "null"}]},
+    "NullableNumber": {"type": ["number", "null"]},
+    "AccountRole": {"enum": ["coach", "surfer", "admin"]},
+    "MembershipRole": {"enum": ["coach", "surfer"]},
+    "MembershipStatus": {"enum": ["pending", "approved", "rejected", "removed"]},
+    "DisplayName": {
+      "type": "string", "minLength": 1, "maxLength": 80,
+      "pattern": "^\\S", "not": {"pattern": "\\s$"}
+    },
+    "User": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user_id", "display_name", "user_type"],
+      "properties": {
+        "user_id": {"$ref": "#/$defs/Uuid"},
+        "display_name": {"$ref": "#/$defs/DisplayName"},
+        "user_type": {"$ref": "#/$defs/AccountRole"}
+      }
+    },
+    "RegistrationProfile": {
+      "description": "Application profile input after Firebase email/password registration. Identity comes from a verified Firebase token. Admin is never a public registration role.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display_name", "user_type"],
+      "properties": {
+        "display_name": {"$ref": "#/$defs/DisplayName"},
+        "user_type": {"enum": ["coach", "surfer"]}
+      }
+    },
+    "ProfileUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["display_name"],
+      "properties": {"display_name": {"$ref": "#/$defs/DisplayName"}}
+    },
+    "Group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group_id", "group_name", "head_coach_user_id"],
+      "properties": {
+        "group_id": {"$ref": "#/$defs/Uuid"},
+        "group_name": {"type": "string", "minLength": 1},
+        "head_coach_user_id": {"$ref": "#/$defs/Uuid"}
+      }
+    },
+    "Membership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user_id", "group_id", "user_type", "membership_status", "requested_at", "reviewed_at", "reviewed_by", "revision"],
+      "properties": {
+        "user_id": {"$ref": "#/$defs/Uuid"},
+        "group_id": {"$ref": "#/$defs/Uuid"},
+        "user_type": {"$ref": "#/$defs/MembershipRole"},
+        "membership_status": {"$ref": "#/$defs/MembershipStatus"},
+        "requested_at": {"$ref": "#/$defs/Timestamp"},
+        "reviewed_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "reviewed_by": {"anyOf": [{"$ref": "#/$defs/Uuid"}, {"type": "null"}]},
+        "revision": {"type": "integer", "minimum": 1}
+      }
+    },
+    "LiveSessionIds": {"type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true, "items": {"$ref": "#/$defs/Uuid"}},
+    "LiveQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_ids"],
+      "properties": {"session_ids": {"type": "string", "minLength": 36, "maxLength": 147}}
+    },
+    "HistorySnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "as_of",
+        "common_start",
+        "common_end",
+        "stream_policy",
+        "items"
+      ],
+      "properties": {
+        "as_of": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "common_start": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "common_end": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "stream_policy": {"$ref": "#/$defs/StreamPolicies"},
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "metadata",
+              "latest"
+            ],
+            "properties": {
+              "metadata": {
+                "$ref": "#/$defs/SessionMetadata"
+              },
+              "latest": {
+                "$ref": "#/$defs/LatestSnapshot"
+              }
+            }
+          }
+        }
+      }
+    },
+    "HistoryStepResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "stream",
+        "moved"
+      ],
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "stream": {
+          "enum": [
+            "atlas",
+            "heart_rate",
+            "motion",
+            null
+          ]
+        },
+        "moved": {
+          "type": "boolean"
+        }
+      }
+    },
+    "StreamPolicies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "atlas",
+        "heart_rate",
+        "motion"
+      ],
+      "properties": {
+        "atlas": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fresh_ms",
+            "stale_ms",
+            "future_tolerance_ms"
+          ],
+          "properties": {
+            "fresh_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "future_tolerance_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "heart_rate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fresh_ms",
+            "stale_ms",
+            "future_tolerance_ms"
+          ],
+          "properties": {
+            "fresh_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "future_tolerance_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "motion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fresh_ms",
+            "stale_ms",
+            "future_tolerance_ms"
+          ],
+          "properties": {
+            "fresh_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "future_tolerance_ms": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "HistoryManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "common_start",
+        "common_end",
+        "stream_policy",
+        "metrics",
+        "items"
+      ],
+      "properties": {
+        "common_start": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "common_end": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "stream_policy": {
+          "$ref": "#/$defs/StreamPolicies"
+        },
+        "metrics": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "stream",
+              "field",
+              "label",
+              "storage_unit"
+            ],
+            "properties": {
+              "stream": {
+                "enum": [
+                  "atlas",
+                  "heart_rate",
+                  "motion"
+                ]
+              },
+              "field": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "storage_unit": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "metadata",
+              "data_version"
+            ],
+            "properties": {
+              "metadata": {
+                "$ref": "#/$defs/SessionMetadata"
+              },
+              "data_version": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "HistoryQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_ids"
+      ],
+      "properties": {
+        "session_ids": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 147
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "HistoryStepQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_ids",
+        "at",
+        "focus",
+        "direction"
+      ],
+      "properties": {
+        "session_ids": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 147
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "focus": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "direction": {
+          "enum": [
+            "previous",
+            "next"
+          ]
+        }
+      }
+    },
+    "SamplesQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stream", "from", "to"],
+      "properties": {
+        "stream": {"enum": ["atlas", "heart_rate", "motion"]},
+        "from": {"$ref": "#/$defs/Timestamp"},
+        "to": {"$ref": "#/$defs/Timestamp"},
+        "limit": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 4},
+        "cursor": {"type": "string", "maxLength": 1024}
+      }
+    },
+    "SeriesQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "from", "to"],
+      "properties": {
+        "metric": {"type": "string", "maxLength": 40},
+        "from": {"$ref": "#/$defs/Timestamp"},
+        "to": {"$ref": "#/$defs/Timestamp"},
+        "max_points": {"type": "string", "pattern": "^[0-9]+$", "maxLength": 4}
+      }
+    },
+    "SampleCursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filter", "after"],
+      "properties": {
+        "filter": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "after": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [{"type": "integer"}, {"type": "integer", "minimum": 0, "maximum": 999999999}, {"$ref": "#/$defs/Uuid"}],
+          "items": false
+        }
+      }
+    },
+    "LatestMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "observed_at", "sample_id", "availability"],
+      "properties": {
+        "value": {"type": ["number", "null"]},
+        "unit": {"type": "string"},
+        "observed_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "sample_id": {"anyOf": [{"$ref": "#/$defs/Uuid"}, {"type": "null"}]},
+        "availability": {"enum": ["available", "missing", "invalid", "timing_issue", "stale"]}
+      }
+    },
+    "StreamStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "observed_at", "age_ms", "freshness"],
+      "properties": {
+        "sample_id": {"anyOf": [{"$ref": "#/$defs/Uuid"}, {"type": "null"}]},
+        "observed_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "age_ms": {"type": ["number", "null"]},
+        "freshness": {"enum": ["never", "fresh", "delayed", "stale", "timing_issue"]},
+        "source_timestamp_ns": {"type": ["string", "null"]},
+        "source_clock": {"type": ["string", "null"]}
+      }
+    },
+    "LatestSnapshot": {
+      "type": "object",
+      "required": ["as_of", "streams", "metrics"],
+      "properties": {
+        "as_of": {"$ref": "#/$defs/Timestamp"},
+        "streams": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["atlas", "heart_rate", "motion"],
+          "properties": {
+            "atlas": {"$ref": "#/$defs/StreamStatus"},
+            "heart_rate": {"$ref": "#/$defs/StreamStatus"},
+            "motion": {"$ref": "#/$defs/StreamStatus"}
+          }
+        },
+        "metrics": {"type": "object", "additionalProperties": {"$ref": "#/$defs/LatestMetric"}}
+      }
+    },
+    "SessionRename": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "display_name"
+      ],
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DisplayName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SessionFilters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "live",
+            "history"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "authorized",
+            "own",
+            "shared"
+          ]
+        },
+        "group_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "surfer_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "from": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "to": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "recent": {
+          "const": "true"
+        }
+      }
+    },
+    "GroupBadge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_id",
+        "group_name"
+      ],
+      "properties": {
+        "group_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "group_name": {
+          "type": "string"
+        }
+      }
+    },
+    "SessionMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "owner",
+        "matching_groups",
+        "capabilities",
+        "upload_health"
+      ],
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/Session"
+        },
+        "owner": {
+          "$ref": "#/$defs/User"
+        },
+        "matching_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GroupBadge"
+          }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "can_rename",
+            "can_view_live",
+            "can_view_history"
+          ],
+          "properties": {
+            "can_rename": {
+              "type": "boolean"
+            },
+            "can_view_live": {
+              "type": "boolean"
+            },
+            "can_view_history": {
+              "type": "boolean"
+            }
+          }
+        },
+        "upload_health": {
+          "enum": [
+            "never",
+            "recent",
+            "delayed",
+            "stale",
+            "timing_issue"
+          ]
+        }
+      }
+    },
+    "Session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "user_id", "started_at", "ended_at", "last_received_at", "display_name", "sharing_revision"],
+      "properties": {
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "user_id": {"$ref": "#/$defs/Uuid"},
+        "started_at": {"$ref": "#/$defs/Timestamp"},
+        "ended_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "last_received_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "display_name": {"type": ["string", "null"]},
+        "sharing_revision": {"type": "integer", "minimum": 0}
+      }
+    },
+    "AtlasSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "session_id", "received_at", "trim_raw_deg", "heel_raw_deg", "sog_mps", "latitude", "longitude", "heading_deg", "cog_deg"],
+      "properties": {
+        "sample_id": {"$ref": "#/$defs/Uuid"},
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "received_at": {"$ref": "#/$defs/Timestamp"},
+        "trim_raw_deg": {"$ref": "#/$defs/NullableNumber"},
+        "heel_raw_deg": {"$ref": "#/$defs/NullableNumber"},
+        "sog_mps": {"$ref": "#/$defs/NullableNumber"},
+        "latitude": {"type": ["number", "null"], "minimum": -90, "maximum": 90},
+        "longitude": {"type": ["number", "null"], "minimum": -180, "maximum": 180},
+        "heading_deg": {"$ref": "#/$defs/NullableNumber"},
+        "cog_deg": {"type": ["integer", "null"]}
+      }
+    },
+    "HeartRateSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "session_id", "received_at", "bpm", "contact_detected", "energy_expended_kj", "rr_intervals_ms"],
+      "properties": {
+        "sample_id": {"$ref": "#/$defs/Uuid"},
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "received_at": {"$ref": "#/$defs/Timestamp"},
+        "bpm": {"type": "integer"},
+        "contact_detected": {"type": ["boolean", "null"]},
+        "energy_expended_kj": {"type": ["integer", "null"]},
+        "rr_intervals_ms": {"type": "array", "items": {"type": "number"}}
+      }
+    },
+    "Vector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}
+    },
+    "NullableVector": {"anyOf": [{"$ref": "#/$defs/Vector"}, {"type": "null"}]},
+    "MotionSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sample_id", "session_id", "received_at", "acc", "gyro", "mag", "source_timestamp_ns", "source_clock"],
+      "properties": {
+        "sample_id": {"$ref": "#/$defs/Uuid"},
+        "session_id": {"$ref": "#/$defs/Uuid"},
+        "received_at": {"$ref": "#/$defs/Timestamp"},
+        "acc": {"$ref": "#/$defs/NullableVector"},
+        "gyro": {"$ref": "#/$defs/NullableVector"},
+        "mag": {"$ref": "#/$defs/NullableVector"},
+        "source_timestamp_ns": {"type": ["string", "null"], "pattern": "^(0|-?[1-9][0-9]*)$"},
+        "source_clock": {"type": ["string", "null"]}
+      }
+    },
+    "Empty": {"type": "object", "additionalProperties": false},
+    "GroupName": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^\\S", "not": {"pattern": "\\s$"}},
+    "GroupCreate": {
+      "type": "object", "additionalProperties": false, "required": ["group_name"],
+      "properties": {"group_name": {"$ref": "#/$defs/GroupName"}}
+    },
+    "InvitationToken": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
+    "JoinPreview": {
+      "type": "object", "additionalProperties": false, "required": ["invitation_token"],
+      "properties": {"invitation_token": {"$ref": "#/$defs/InvitationToken"}}
+    },
+    "MembershipRequest": {
+      "type": "object", "additionalProperties": false, "required": ["invitation_token", "consent"],
+      "properties": {"invitation_token": {"$ref": "#/$defs/InvitationToken"}, "consent": {"const": true}}
+    },
+    "ExpectedRevision": {
+      "type": "object", "additionalProperties": false, "required": ["expected_revision"],
+      "properties": {"expected_revision": {"type": "integer", "minimum": 1}}
+    },
+    "MembershipReview": {
+      "type": "object", "additionalProperties": false, "required": ["action", "expected_revision"],
+      "properties": {"action": {"enum": ["approve", "reject", "remove"]}, "expected_revision": {"type": "integer", "minimum": 1}}
+    },
+    "HeadCoachTransfer": {
+      "type": "object", "additionalProperties": false, "required": ["new_head_coach_user_id"],
+      "properties": {"new_head_coach_user_id": {"$ref": "#/$defs/Uuid"}}
+    },
+    "LogInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "log_id",
+        "session_id",
+        "occurred_at",
+        "producer_id",
+        "level",
+        "component",
+        "event_code",
+        "message",
+        "context",
+        "stack_trace"
+      ],
+      "properties": {
+        "log_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "producer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "level": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "component": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "event_code": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "context": {
+          "type": "object",
+          "maxProperties": 100
+        },
+        "stack_trace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16000
+        }
+      }
+    },
+    "SystemLog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "log_id",
+        "session_id",
+        "occurred_at",
+        "producer_id",
+        "level",
+        "component",
+        "event_code",
+        "message",
+        "context",
+        "stack_trace",
+        "uploaded_at"
+      ],
+      "properties": {
+        "log_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "producer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "level": {
+          "$ref": "#/$defs/LogLevel"
+        },
+        "component": {
+          "enum": [
+            "HUB",
+            "GARMIN_HRM",
+            "VAKAROS_ATLAS",
+            "MAVERICK",
+            "SESSION",
+            "STORAGE",
+            "CLOUD_UPLOAD",
+            "OTHER"
+          ]
+        },
+        "event_code": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "context": {
+          "type": "object",
+          "maxProperties": 102
+        },
+        "stack_trace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 16000
+        },
+        "uploaded_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "LogsQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "mode": {
+          "enum": [
+            "live",
+            "history",
+            "catchup"
+          ]
+        },
+        "time_basis": {
+          "enum": [
+            "occurred_at",
+            "uploaded_at"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "to": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "levels": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "producer_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "component": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "event_code": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "session_scope": {
+          "enum": [
+            "all",
+            "session",
+            "none"
+          ]
+        },
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "limit": {
+          "type": "string",
+          "pattern": "^[0-9]{1,3}$"
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "since": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      }
+    },
+    "LogPosition": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        {
+          "$ref": "#/$defs/Uuid"
+        }
+      ],
+      "items": false
+    },
+    "LogCursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "filter",
+        "kind",
+        "at",
+        "high",
+        "low",
+        "basis",
+        "direction"
+      ],
+      "properties": {
+        "filter": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "kind": {
+          "enum": [
+            "page",
+            "sync"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/LogPosition"
+        },
+        "high": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LogPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "enum": [
+            "occurred_at",
+            "uploaded_at"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        }
+      }
+    },
+    "LogsPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "scanned",
+        "next_cursor",
+        "sync_cursor",
+        "sync_at"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/SystemLog"
+          }
+        },
+        "scanned": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sync_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sync_at": {
+          "$ref": "#/$defs/NullableTimestamp"
+        }
+      }
+    },
+    "LogLevel": {"enum": ["DEBUG", "INFO", "WARN", "ERROR", "UNKNOWN"]},
+    "LogPreferences": {
+      "type": "object", "additionalProperties": false,
+      "required": ["visible_columns", "level_filters", "sort_field", "sort_direction", "wrap_messages"],
+      "properties": {
+        "visible_columns": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string"}},
+        "level_filters": {"type": "array", "maxItems": 5, "uniqueItems": true, "items": {"$ref": "#/$defs/LogLevel"}},
+        "sort_field": {"type": "string"}, "sort_direction": {"enum": ["asc", "desc"]}, "wrap_messages": {"type": "boolean"}
+      }
+    },
+    "DataPreferences": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema_version", "default_metrics", "precision_by_metric", "recent_window_minutes"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "default_metrics": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "maxLength": 64}},
+        "precision_by_metric": {"type": "object", "maxProperties": 64, "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 3}},
+        "recent_window_minutes": {"enum": [1, 5, 15]},
+        "log_display": {"$ref": "#/$defs/LogPreferences"}
+      }
+    },
+    "SettingsPatch": {
+      "type": "object", "additionalProperties": false, "minProperties": 2,
+      "required": ["expected_revision"],
+      "properties": {
+        "expected_revision": {"type": "integer", "minimum": 0},
+        "theme": {"enum": ["light", "dark"]}, "speed_unit": {"enum": ["mps", "knt", "kmh"]},
+        "timezone": {"type": "string", "minLength": 1, "maxLength": 100},
+        "data_preferences": {"$ref": "#/$defs/DataPreferences"}
+      }
+    },
+    "ShareGroupIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/Uuid"
+      }
+    },
+    "SessionCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "user_id",
+        "started_at"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "user_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "started_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "SharingSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        }
+      }
+    },
+    "SessionSharingWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "expected_revision"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "SharingBulkWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "preview_token",
+        "idempotency_key"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "preview_token": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/Uuid"
+        }
+      }
+    },
+    "SharingState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "group_ids",
+        "sharing_revision",
+        "ended_at"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "sharing_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ended_at": {
+          "$ref": "#/$defs/NullableTimestamp"
+        }
+      }
+    },
+    "SharingPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "groups",
+        "session_count",
+        "preview_token",
+        "idempotency_key"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/GroupBadge"
+          }
+        },
+        "session_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "preview_token": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "idempotency_key": {
+          "$ref": "#/$defs/Uuid"
+        }
+      }
+    },
+    "SharingJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group_ids",
+        "groups",
+        "session_count",
+        "job_id",
+        "user_id",
+        "status",
+        "processed",
+        "updated",
+        "skipped",
+        "message",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "group_ids": {
+          "$ref": "#/$defs/ShareGroupIds"
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/GroupBadge"
+          }
+        },
+        "session_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "job_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "user_id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "blocked"
+          ]
+        },
+        "processed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "updated": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "SharingDefaultsWrite": {
+      "type": "object", "additionalProperties": false,
+      "required": ["group_ids", "expected_settings_revision"],
+      "properties": {
+        "group_ids": {"$ref": "#/$defs/ShareGroupIds"},
+        "expected_settings_revision": {"type": "integer", "minimum": 0}
+      }
+    },
+    "LayoutWidget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "metric_card"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "metric", "source", "precision", "unit"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "metric": {"type": "string", "minLength": 1, "maxLength": 40},
+                "source": {"enum": ["focus", "slot_1", "slot_2", "slot_3", "slot_4"]},
+                "precision": {"type": "integer", "minimum": 0, "maximum": 3},
+                "unit": {"type": ["string", "null"], "maxLength": 20}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "time_chart"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "metric", "source", "window_minutes", "legend", "unit"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "metric": {"type": "string", "minLength": 1, "maxLength": 40},
+                "source": {"enum": ["selection", "focus", "slot_1", "slot_2", "slot_3", "slot_4"]},
+                "window_minutes": {"enum": [1, 5, 15]},
+                "legend": {"type": "boolean"},
+                "unit": {"type": ["string", "null"], "maxLength": 20}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "values_table"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "metrics", "source"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "metrics": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 15,
+                  "uniqueItems": true,
+                  "items": {"type": "string", "minLength": 1, "maxLength": 40}
+                },
+                "source": {"enum": ["selection", "focus", "slot_1", "slot_2", "slot_3", "slot_4"]}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "data_status"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "source"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}, "source": {"enum": ["focus", "slot_1", "slot_2", "slot_3", "slot_4"]}}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "motion_values"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "source"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}, "source": {"enum": ["focus", "slot_1", "slot_2", "slot_3", "slot_4"]}}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "map_placeholder"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}}
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "log_table"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "visible_columns", "level_filters", "sort_field", "sort_direction", "wrap_messages"],
+              "properties": {
+                "title": {"$ref": "#/$defs/DisplayName"},
+                "visible_columns": {"type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "maxLength": 40}},
+                "level_filters": {
+                  "type": "array",
+                  "maxItems": 5,
+                  "uniqueItems": true,
+                  "items": {"enum": ["DEBUG", "INFO", "WARN", "ERROR", "UNKNOWN"]}
+                },
+                "sort_field": {"type": "string", "maxLength": 40},
+                "sort_direction": {"enum": ["asc", "desc"]},
+                "wrap_messages": {"type": "boolean"}
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widget_id", "type", "settings"],
+          "properties": {
+            "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+            "type": {"const": "log_details"},
+            "settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title"],
+              "properties": {"title": {"$ref": "#/$defs/DisplayName"}}
+            }
+          }
+        }
+      ]
+    },
+    "LayoutCell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["widget_id", "x", "y", "w", "h"],
+      "properties": {
+        "widget_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+        "x": {"type": "integer", "minimum": 0, "maximum": 11},
+        "y": {"type": "integer", "minimum": 0, "maximum": 199},
+        "w": {"type": "integer", "minimum": 1, "maximum": 12},
+        "h": {"type": "integer", "minimum": 1, "maximum": 20}
+      }
+    },
+    "LayoutDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "widgets", "arrangements"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "widgets": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutWidget"}},
+        "arrangements": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "wide": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutCell"}},
+            "medium": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutCell"}},
+            "narrow": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/LayoutCell"}}
+          }
+        }
+      }
+    },
+    "LayoutWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected_revision", "document"],
+      "properties": {"expected_revision": {"type": "integer", "minimum": 0}, "document": {"$ref": "#/$defs/LayoutDocument"}}
+    },
+    "LayoutReset": {
+      "type": "object", "additionalProperties": false, "required": ["expected_revision"],
+      "properties": {"expected_revision": {"type": "integer", "minimum": 0}}
+    },
+    "ApiError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "request_id"],
+      "properties": {
+        "code": {"type": "string", "minLength": 1},
+        "message": {"type": "string", "minLength": 1},
+        "request_id": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

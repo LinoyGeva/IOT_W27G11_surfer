@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.UUID
 
 plugins {
     id("com.android.application") version "9.0.1"
@@ -33,6 +34,19 @@ val simulatorEnabled = providers.gradleProperty("simulatorEnabled").getOrElse("f
 }
 val speedUnit = providers.gradleProperty("speedUnit").getOrElse("km/h").also {
     require(it == "km/h" || it == "knots") { "speedUnit must be km/h or knots" }
+}
+// Temporary local identity until authenticated pairing/sign-in in checkpoint 9D.
+val recordingOwnerId = providers.gradleProperty("recordingOwnerId").getOrElse("").also {
+    require(it.isEmpty() || runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false)) {
+        "recordingOwnerId must be a lowercase application surfer UUID"
+    }
+}
+val controllerHost = providers.gradleProperty("controllerHost").getOrElse("").also {
+    val address = it.split('.').mapNotNull(String::toIntOrNull)
+    require(it.isEmpty() || it == "localhost" || address.size == 4 && address.joinToString(".") == it &&
+        address.all { part -> part in 0..255 } && address[0] in 1..223) {
+        "controllerHost must be localhost or a canonical unicast IPv4 emulator host, without credentials or a URL path"
+    }
 }
 val hudColor = providers.gradleProperty("hudColor").getOrElse("#FFBF00").also {
     require(it.matches(Regex("#[0-9a-fA-F]{6}"))) { "hudColor must be #RRGGBB" }
@@ -73,6 +87,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
         buildConfigField("String", "SPEED_UNIT", "\"$speedUnit\"")
+        buildConfigField("String", "RECORDING_OWNER_ID", "\"$recordingOwnerId\"")
+        buildConfigField("String", "CONTROLLER_HOST", "\"$controllerHost\"")
         buildConfigField("String", "HUD_COLOR", "\"$hudColor\"")
         buildConfigField("int", "HUD_BRIGHTNESS", hudBrightness.toString())
     }
@@ -105,6 +121,8 @@ dependencies {
     implementation("com.everysight:evskit:2.6.2")
     implementation("com.everysight:nativeevskit:2.6.2")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20220320")
+    testImplementation("org.xerial:sqlite-jdbc:3.51.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

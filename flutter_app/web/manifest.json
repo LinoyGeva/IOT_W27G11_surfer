@@ -1,0 +1,19 @@
+{
+  "name": "AeroVision",
+  "short_name": "AeroVision",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#F4F8FA",
+  "theme_color": "#086B79",
+  "description": "Training accounts and groups",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

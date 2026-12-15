@@ -34,6 +34,7 @@ class LiveIntegrationTest {
     @Test fun bothLiveSensorsReachEveryGlassesPageAndSurviveRecreationAndModeChanges() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("Use live=true with explicit hrAddress and atlasAddress", args.getString("live") == "true")
+        require(BuildConfig.RECORDING_OWNER_ID.isNotEmpty()) { "Rebuild with -PrecordingOwnerId=SURFER_UUID before the live recording test" }
         val hr = args.getString("hrAddress") ?: error("hrAddress required")
         val atlas = args.getString("atlasAddress") ?: error("atlasAddress required")
         require(BluetoothAdapter.checkBluetoothAddress(hr) && BluetoothAdapter.checkBluetoothAddress(atlas) && hr != atlas)
@@ -140,15 +141,16 @@ class LiveIntegrationTest {
 
             if (!isolationOnly) {
                 main {
+                    val before = activity!!.controller.state
                     activity!!.controller.setSimulatorEnabled(true)
-                    activity!!.runtime.scenario = SimulationScenario.MISSING
+                    assertFalse(activity!!.controller.state.simulatorEnabled)
+                    assertEquals(before.recordingId, activity!!.controller.state.recordingId)
                     activity!!.controller.acceptMock(UiMetrics())
                 }
                 Thread.sleep(1_000)
                 main {
-                    assertEquals(UiMetrics(), activity!!.controller.state.metrics)
+                    assertFalse(activity!!.controller.state.simulatorEnabled)
                     activity!!.controller.setSimulatorEnabled(false)
-                    assertEquals(UiMetrics(), activity!!.controller.state.metrics)
                 }
                 await("Live sources did not reconnect after leaving mock mode", ::fullyLive)
                 if (args.getString("bluetoothRecovery") == "true") {
@@ -168,9 +170,8 @@ class LiveIntegrationTest {
                 Log.i("AeroVisionIntegration", "RECOVERED ${controller.state.metrics}")
                 controller.requestEnd(SystemClock.elapsedRealtime())
                 controller.confirmEnd(SystemClock.elapsedRealtime())
-                assertFalse(controller.state.active)
-                assertEquals(UiMetrics(), controller.state.metrics)
             }
+            await("Recording stop did not commit") { !activity!!.controller.state.active && !activity!!.controller.state.recordingBusy }
             Thread.sleep(1_000)
             main { assertEquals(UiMetrics(), activity!!.controller.state.metrics) }
         }

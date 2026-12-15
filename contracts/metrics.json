@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "precision": {"minimum": 0, "maximum": 3},
+  "missing_value": null,
+  "default_speed_unit": "kmh",
+  "metrics": {
+    "speed": {"stream": "atlas", "field": "sog_mps", "label": "Speed", "storage_unit": "mps", "display_units": ["mps", "knt", "kmh"]},
+    "heart_rate": {"stream": "heart_rate", "field": "bpm", "label": "Heart rate", "storage_unit": "bpm", "display_units": ["bpm"]},
+    "heel": {"stream": "atlas", "field": "heel_raw_deg", "label": "Heel", "storage_unit": "deg", "display_units": ["deg"]},
+    "trim": {"stream": "atlas", "field": "trim_raw_deg", "label": "Trim", "storage_unit": "deg", "display_units": ["deg"]},
+    "heading": {"stream": "atlas", "field": "heading_deg", "label": "Heading", "storage_unit": "deg", "display_units": ["deg"]},
+    "cog": {"stream": "atlas", "field": "cog_deg", "label": "COG", "storage_unit": "deg", "display_units": ["deg"]},
+    "acc_x": {"stream": "motion", "field": "acc.x", "label": "Acceleration X", "storage_unit": "m/s²", "display_units": ["m/s²"]},
+    "acc_y": {"stream": "motion", "field": "acc.y", "label": "Acceleration Y", "storage_unit": "m/s²", "display_units": ["m/s²"]},
+    "acc_z": {"stream": "motion", "field": "acc.z", "label": "Acceleration Z", "storage_unit": "m/s²", "display_units": ["m/s²"]},
+    "gyro_x": {"stream": "motion", "field": "gyro.x", "label": "Angular velocity X", "storage_unit": "rad/s", "display_units": ["rad/s"]},
+    "gyro_y": {"stream": "motion", "field": "gyro.y", "label": "Angular velocity Y", "storage_unit": "rad/s", "display_units": ["rad/s"]},
+    "gyro_z": {"stream": "motion", "field": "gyro.z", "label": "Angular velocity Z", "storage_unit": "rad/s", "display_units": ["rad/s"]},
+    "mag_x": {"stream": "motion", "field": "mag.x", "label": "Magnetic field X", "storage_unit": "mGauss", "display_units": ["mGauss"]},
+    "mag_y": {"stream": "motion", "field": "mag.y", "label": "Magnetic field Y", "storage_unit": "mGauss", "display_units": ["mGauss"]},
+    "mag_z": {"stream": "motion", "field": "mag.z", "label": "Magnetic field Z", "storage_unit": "mGauss", "display_units": ["mGauss"]}
+  }
+}

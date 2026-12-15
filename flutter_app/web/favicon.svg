@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>AeroVision</title>
+  <rect width="64" height="64" rx="14" fill="#086b79"/>
+  <path d="M31 10v29H12zm5 3v26h17C51 27 46 19 36 13zM10 44h44l-7 9H17z" fill="#fff"/>
+</svg>

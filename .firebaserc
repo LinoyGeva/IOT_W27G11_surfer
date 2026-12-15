@@ -1,0 +1,8 @@
+{
+  "projects": {
+    "default": "demo-aerovision",
+    "aerovision": "aerovision-iot"
+  },
+  "targets": {},
+  "etags": {}
+}

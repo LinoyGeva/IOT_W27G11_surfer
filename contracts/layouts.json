@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "max_widgets": 20,
+  "max_rows": 200,
+  "max_height": 20,
+  "max_bytes": 12000,
+  "row_height": 64,
+  "gap": 12,
+  "breakpoints": {"wide": {"min_width": 1200, "columns": 12}, "medium": {"min_width": 768, "columns": 8}, "narrow": {"min_width": 0, "columns": 4}},
+  "types": {
+    "metric_card": {"label": "Metric card", "kind": "telemetry", "min_w": 2, "min_h": 2, "default_w": 3, "default_h": 2, "settings": {"title": "Speed", "metric": "speed", "source": "focus", "precision": 1, "unit": null}},
+    "time_chart": {"label": "Time chart", "kind": "telemetry", "min_w": 4, "min_h": 4, "default_w": 12, "default_h": 5, "settings": {"title": "Recent values", "metric": "speed", "source": "selection", "window_minutes": 5, "legend": true, "unit": null}},
+    "values_table": {"label": "Values table", "kind": "telemetry", "min_w": 4, "min_h": 3, "default_w": 8, "default_h": 5, "settings": {"title": "Recorded values", "metrics": ["speed", "heart_rate", "heel", "trim", "heading", "cog"], "source": "selection"}},
+    "data_status": {"label": "Data status", "kind": "telemetry", "min_w": 4, "min_h": 3, "default_w": 4, "default_h": 5, "settings": {"title": "Data status", "source": "focus"}},
+    "motion_values": {"label": "Motion values", "kind": "telemetry", "min_w": 4, "min_h": 3, "default_w": 8, "default_h": 5, "settings": {"title": "Motion values", "source": "focus"}},
+    "map_placeholder": {"label": "Map placeholder", "kind": "telemetry", "min_w": 2, "min_h": 2, "default_w": 4, "default_h": 3, "settings": {"title": "Map"}},
+    "log_table": {"label": "Log table", "kind": "logs", "min_w": 4, "min_h": 4, "default_w": 8, "default_h": 6, "settings": {"title": "Logs", "visible_columns": ["occurred_at", "uploaded_at", "level", "component", "producer_id", "event_code", "session_id", "message"], "level_filters": ["DEBUG", "INFO", "WARN", "ERROR", "UNKNOWN"], "sort_field": "uploaded_at", "sort_direction": "desc", "wrap_messages": false}},
+    "log_details": {"label": "Log details", "kind": "logs", "min_w": 4, "min_h": 3, "default_w": 4, "default_h": 6, "settings": {"title": "Log details"}}
+  },
+  "templates": {
+    "telemetry": [
+      {"widget_id": "speed-card", "type": "metric_card", "settings": {"metric": "speed", "title": "Speed"}},
+      {"widget_id": "heart-rate-card", "type": "metric_card", "settings": {"metric": "heart_rate", "title": "Heart rate"}},
+      {"widget_id": "heel-card", "type": "metric_card", "settings": {"metric": "heel", "title": "Heel"}},
+      {"widget_id": "trim-card", "type": "metric_card", "settings": {"metric": "trim", "title": "Trim"}},
+      {"widget_id": "recent-chart", "type": "time_chart", "settings": {}},
+      {"widget_id": "values", "type": "values_table", "settings": {}},
+      {"widget_id": "status", "type": "data_status", "settings": {}}
+    ],
+    "logs": [
+      {"widget_id": "log-table", "type": "log_table", "settings": {}},
+      {"widget_id": "log-details", "type": "log_details", "settings": {}}
+    ]
+  }
+}
