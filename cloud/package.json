@@ -12,6 +12,8 @@
     "seed:demo": "node scripts/seed-demo.cjs",
     "seed:live": "node scripts/seed-live.cjs",
     "emulators": "npm run build && firebase emulators:start --project demo-aerovision --config ../firebase.json --only auth,firestore,functions,hosting",
+    "controller:wifi": "node scripts/controller-wifi.cjs",
+    "test:controller-wifi": "node --test tests/controller-wifi.test.cjs",
     "test": "npm run build && node scripts/test-emulators.cjs",
     "test:controller": "npm run build && node scripts/test-emulators.cjs --controller",
     "provision-admin": "node lib/provision-admin.js",

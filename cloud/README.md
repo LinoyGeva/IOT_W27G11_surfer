@@ -63,6 +63,37 @@ account does not make physical measurements synthetic: keep measurement source
 and evidence explicit. Current hardware results and limitations belong to the
 [hub guide](../raspberry_pi_hub/README.md#verification).
 
+### Direct Wi-Fi to local emulators
+
+The Pi can upload directly over Wi-Fi without ADB forwarding or an active ADB
+connection. Keep the emulators on loopback as configured. In another terminal,
+from `cloud/`, replace both addresses with the devices' current Wi-Fi IPv4s:
+
+```sh
+npm run controller:wifi -- MAC_WIFI_IPV4 PI_WIFI_IPV4
+```
+
+The development gateway binds ports 5001 and 9099 only on the Mac's specified
+network interface and accepts only the specified Pi's source IP. It forwards
+demo controller start/end/sample requests, verified-account lookup, password
+sign-in and token refresh to the loopback emulators. Firestore, account creation
+and emulator administration stay inaccessible through this gateway. Request
+bodies and credentials are not logged. Test these boundaries with
+`npm run test:controller-wifi`.
+
+Build/install the debug hub with `-PcontrollerHost=MAC_WIFI_IPV4`, then sign in
+again: credentials are scoped to the endpoint. No ADB port forwarding is needed;
+ADB may be disconnected after installation. Restart the gateway/rebuild the
+debug app if the relevant IP addresses change. The two devices need a network
+that permits direct communication; Wi-Fi client isolation can block this path.
+
+This local emulator setup still needs the Mac as its server. The intended
+production connection is Pi → Wi-Fi/internet → authenticated HTTPS Cloud
+Functions, independent of the Mac and ADB. Production device authentication,
+HTTPS configuration and deployment remain a separate review; release uploads
+are still disabled. Current physical evidence belongs to the
+[hub verification](../raspberry_pi_hub/README.md#verification).
+
 ## Real-project build
 
 The public Web SDK configuration has been saved as Flutter defines in
@@ -91,7 +122,7 @@ firebase deploy --project aerovision --config .firebase-deploy.generated.json --
 
 This publishes the app/backend and applies the repository's deny-all direct-client
 rules to the project database. Review the effect on any existing clients with the
-controller teammate first. Real Pi upload routes remain disconnected. A successful
+controller teammate first. Production Pi upload routes remain disconnected. A successful
 release build proves compilation, not deployed authentication, IAM or database
 access.
 
@@ -383,7 +414,7 @@ from the status controls.
 unchanged data versions do not download samples again. Changed recordings reload
 in the background without interrupting the current cursor. Versions depend on the
 session start/end and agreed server-acceptance `last_received_at`: accepting buffered
-samples must update that timestamp with the stored data. Actual controller uploads
+samples must update that timestamp with the stored data. Production controller uploads
 remain disconnected pending contract confirmation. **Refresh records** forces a
 complete reload, including synthetic writes that do not advance acceptance metadata.
 Revocation clears loaded samples, charts and details. Hiding/closing stops playback
@@ -437,7 +468,7 @@ replace only the default list and advance `user_settings.revision` and
 `updated_at` together. Membership cleanup uses the same settings document so
 concurrent writers cannot restore removed access. Existing sessions are untouched
 by these preference writes. The internal creation service and explicit session/bulk
-operations are described below; controller uploads remain disconnected.
+operations are described below; production controller uploads remain disconnected.
 
 ## Session sharing
 
@@ -620,7 +651,7 @@ context keys/Bearer values, assigns a server acceptance timestamp and stores a
 private `_ingest_fingerprint`. Identical retries preserve upload time; conflicting
 content under an existing ID is rejected. Application audits also use server
 upload timestamps. There is no public log-upload route, deletion or remote action.
-Real controller uploads remain disconnected.
+Controller log uploads remain disconnected.
 
 ### Synthetic log review
 

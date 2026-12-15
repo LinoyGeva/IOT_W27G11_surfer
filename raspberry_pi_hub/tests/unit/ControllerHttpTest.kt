@@ -8,6 +8,13 @@ import java.io.IOException
 import java.net.InetSocketAddress
 
 class ControllerHttpTest {
+    @Test fun explicitlyConfiguredCampusWifiHostUsesTheSameDemoOnlyRoutes() {
+        val endpoint = ControllerEndpoints.local("132.68.34.87")
+        assertEquals("http://132.68.34.87:5001/demo-aerovision/europe-west1/api/api/v1", endpoint.api)
+        for (host in listOf("0.0.0.0", "224.0.0.1", "255.255.255.255", "132.068.34.87", "example.com", "132.68.34.87/path"))
+            assertThrows(IllegalArgumentException::class.java) { ControllerEndpoints.local(host) }
+    }
+
     @Test fun transportUsesHeaderAuthRespectsRetryAfterAndNeverFollowsRedirects() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var redirected = false

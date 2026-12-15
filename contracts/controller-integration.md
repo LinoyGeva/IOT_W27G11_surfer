@@ -211,8 +211,9 @@ results and remaining limits.
    recorded in the hub guide; native background job scheduling and actual Wi-Fi
    timing remain pending device verification.
 5. **9E — in progress, real end-to-end review:** initial native storage,
-   wearer-gesture and local live sensor checks passed; real upload reconciliation
-   and interruption/load checks remain pending. Wearer gestures and physical sensor readings
+   wearer-gesture, local live sensor and direct Wi-Fi upload checks are recorded
+   in the hub guide. Full reconciliation and physical interruption/load checks
+   remain pending. Wearer gestures and physical sensor readings
    reach the existing dashboard; compare local/cloud counts, gaps and identifiers.
    Exercise four-surfer live views/logs and prolonged interruptions with measured
    queue sizes and latency. Production deployment requires its separate review.

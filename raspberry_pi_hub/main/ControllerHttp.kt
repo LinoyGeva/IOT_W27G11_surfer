@@ -16,9 +16,10 @@ data class ControllerEndpoints(val api: String, val auth: String) {
         require(backend.fragment == null && login.fragment == null && login.path.isNullOrEmpty())
         require(backend.path in listOf("/demo-aerovision/europe-west1/api/api/v1", "/demo-aerovision-test/europe-west1/api/api/v1"))
         val address = backend.host.split('.').mapNotNull(String::toIntOrNull)
-        require(backend.host == "localhost" || address.size == 4 && address.joinToString(".") == backend.host && address.all { it in 0..255 } &&
-            (address[0] == 127 || address[0] == 10 || address.take(2) == listOf(192, 168) ||
-                address[0] == 172 && address[1] in 16..31))
+        // Campus Wi-Fi may assign public-range addresses. This explicitly configured
+        // debug endpoint still accepts only demo emulator paths, never production.
+        require(backend.host == "localhost" || address.size == 4 && address.joinToString(".") == backend.host &&
+            address.all { it in 0..255 } && address[0] in 1..223)
     }
     companion object {
         fun local(host: String) = ControllerEndpoints("http://$host:5001/demo-aerovision/europe-west1/api/api/v1", "http://$host:9099")

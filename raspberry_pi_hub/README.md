@@ -244,13 +244,17 @@ private telemetry is placed in Git or Android backup.
 ## Emulator synchronization
 
 Rebuild/install the **debug** app with `-PcontrollerHost=10.0.2.2` for an Android
-emulator, or a canonical private IPv4 address of the development Mac for the Pi.
-`localhost`/`127.0.0.1` work with appropriate adb reverse forwarding. Start the
+emulator, or the development Mac's canonical Wi-Fi IPv4 address for the Pi.
+Campus Wi-Fi may use public-range addresses. Start the restricted
+[direct Wi-Fi gateway](../cloud/README.md#direct-wi-fi-to-local-emulators)
+for a physical Pi; it requires no ADB forwarding or ongoing debugging connection.
+`localhost`/`127.0.0.1` remain an optional ADB reverse shortcut. Start the
 [Firebase Emulators](../cloud/README.md#run-locally) on that development machine.
-Auth/Functions must be reachable at their configured local ports; a real device
-may need emulator binding/firewall configuration, which has not been tested here.
+Auth/Functions must be reachable at their configured local ports through the
+gateway, while the emulators themselves remain bound to loopback.
 The default host is empty (sync disabled), and release builds never enable sync.
-Only the two demo project paths and local/private hosts are accepted. Cleartext
+Only the two demo project paths and explicitly configured localhost/unicast IPv4
+hosts are accepted. Cleartext
 networking is enabled only by the debug manifest for these local emulators.
 Production still requires the separate device-authentication/deployment review.
 
@@ -392,6 +396,37 @@ credentials in the [review guide](../cloud/README.md#synthetic-review-data).
 Select this session and open the live view. Tap the glasses once to stop when
 finished. This verifies Pi upload and authorized live API readback, not browser
 rendering, complete local/cloud reconciliation or interruption recovery.
+
+### Direct Wi-Fi review — 2026-12-15
+
+Rebuilt the debug app with the Mac's Wi-Fi IPv4 address and updated it in place
+after Stop. No data was cleared. The restricted development gateway served the
+app's existing Auth/Functions ports while every Firebase Emulator stayed on
+loopback. Campus addresses are public-range, so debug host validation now allows
+explicit canonical unicast IPv4 addresses; production routes remain excluded.
+The build and **65 JVM tests passed** (one opt-in emulator test skipped), plus
+**4 gateway tests** covering request/auth preservation, peer isolation, blocked
+administration/signup/non-controller routes and payload bounds.
+
+Removed all ADB port forwards, signed in as the same local Noa fixture account,
+then disconnected the ADB device transport completely. With `adb devices` empty,
+the wearer started a new recording. Successive authorized coach snapshots showed
+fresh HR and Atlas with advancing sample IDs in the same session. This recording
+is named **LIVE Pi — direct Wi-Fi**; the test account's display name remains
+**Synthetic Noa**, while its measurements are real.
+
+Stopped only the Wi-Fi gateway for approximately 30 seconds; the session stayed
+open and dashboard readings became stale. Restored it without reconnecting ADB.
+After retry/backlog catch-up, both streams became fresh in the same session.
+Readback of an interior outage window contained **71 Atlas and 25 HR samples**,
+each with a unique ID. Private backend receipts confirmed every one was accepted
+after the restoration request. This checks upload-endpoint interruption and
+buffered delivery, not physical Wi-Fi loss, power loss, exhaustive local/cloud
+count reconciliation or a guaranteed recovery time. ADB remained disconnected
+through the final checks. The Mac is still required to host these development
+emulators; the future deployed HTTPS backend removes that dependency.
+The review data was exported to ignored `local_data/emulator-review-wifi/`;
+this is a snapshot, while ongoing recordings continue updating the running emulator.
 
 
 On 2026-12-08, live navigation was changed to skip unavailable sources and

@@ -43,9 +43,9 @@ val recordingOwnerId = providers.gradleProperty("recordingOwnerId").getOrElse(""
 }
 val controllerHost = providers.gradleProperty("controllerHost").getOrElse("").also {
     val address = it.split('.').mapNotNull(String::toIntOrNull)
-    require(it.isEmpty() || it == "localhost" || address.size == 4 && address.joinToString(".") == it && address.all { part -> part in 0..255 } &&
-        (address[0] in listOf(127, 10) || address.take(2) == listOf(192,168) || address[0] == 172 && address[1] in 16..31)) {
-        "controllerHost must be localhost or a private emulator IP, without credentials or a URL path"
+    require(it.isEmpty() || it == "localhost" || address.size == 4 && address.joinToString(".") == it &&
+        address.all { part -> part in 0..255 } && address[0] in 1..223) {
+        "controllerHost must be localhost or a canonical unicast IPv4 emulator host, without credentials or a URL path"
     }
 }
 val hudColor = providers.gradleProperty("hudColor").getOrElse("#FFBF00").also {
