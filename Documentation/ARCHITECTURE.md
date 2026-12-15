@@ -12,7 +12,7 @@ flowchart LR
     CLOUD --> COACH[Coach application]
 ```
 
-The hub is one Android application running directly on the Pi. It owns acquisition, processing, local persistence, display and upload. This is the team's selected deployment; compatibility of the Android image, Bluetooth and Maverick SDK still requires physical testing.
+The hub is one Android application running directly on the Pi. It owns acquisition, processing, local persistence, display and upload. Initial Android, Bluetooth, SDK and direct Wi-Fi checks are recorded in the [hub verification](../raspberry_pi_hub/README.md#verification); sustained operation and physical interruption testing remain pending.
 
 ## Implementation directories
 
@@ -41,6 +41,8 @@ No extra package hierarchy is needed in the repository layout.
 
 The Flutter web dashboard for coaches, surfers and administrators lives
 in `flutter_app/`, backend code in `cloud/`, and shared payload definitions in
-`contracts/`. See the [backend guide](../cloud/README.md) for confirmed providers
-and the proposed persistence boundary. Add subdivisions when implementation
+`contracts/`. The [current database design](../contracts/firestore.md) owns the
+implemented storage boundary; the [backend guide](../cloud/README.md) owns run and
+deployment commands. Both Pi and browser use the authenticated backend; only
+trusted backend code accesses Firestore. Add subdivisions when implementation
 requires them.

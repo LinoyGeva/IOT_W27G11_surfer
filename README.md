@@ -6,21 +6,25 @@ AeroVision provides windsurfing telemetry through a heads-up display and a coach
 
 **Stage:** [native Android live integration](raspberry_pi_hub/README.md) of the
 Garmin HR band, Vakaros Atlas and Maverick HUD, with an explicit optional simulator.
-Local recording and emulator synchronization are implemented; real Pi uploads remain unverified. Team members:
+Local recording and emulator synchronization are implemented, with bounded
+physical Pi checks recorded in the hub guide. Team members:
 pending confirmation.
 
 Dashboard Phase 8 adds admin live/historical logs, filters, stable table/details
 views and recoverable pause/resume to the Flutter web/Firebase
 application, verified locally with Firebase Emulators and synthetic fixtures. See the
 [local run instructions](cloud/README.md#run-locally). The telemetry
-[contracts](contracts/README.md) and collection mapping remain proposed until
-controller agreement; real uploads and production deployment are disconnected.
+[contracts](contracts/README.md) document implemented formats and the
+[current database design](contracts/firestore.md). Physical sensor interpretation
+still needs teammate confirmation; production uploads/deployment remain disabled.
 
 Integration checkpoint 9D adds authenticated, recoverable uploads from the local
 SQLite queue to Firebase Emulators, following the [controller contract](contracts/controller-integration.md).
-Kotlin-to-Firebase checks use synthetic accounts/data; hardware is currently
-unavailable. Production uploads remain disabled. Dashboard UI improvements remain
-planned on the preserved dashboard branch.
+Kotlin-to-Firebase checks use synthetic accounts/data. Checkpoint 9E adds initial
+native runtime, wearer gestures and real HR/Atlas uploads over direct Wi-Fi with
+ADB disconnected; verification limits belong to the
+[hub evidence](raspberry_pi_hub/README.md#verification). Dashboard UI improvements
+remain planned on the preserved dashboard branch.
 
 ## Project guide
 
@@ -28,7 +32,8 @@ planned on the preserved dashboard branch.
 | --- | --- |
 | [Architecture](Documentation/ARCHITECTURE.md) | Components, source directories and device integration |
 | [Development](Documentation/DEVELOPMENT.md) | Implementation sequence, configuration and verification |
-| [Dashboard and controller contracts](contracts/README.md) | Proposed shared models, integration handoff, metric registry and executable contract checks |
+| [Firestore database design](contracts/firestore.md) | Implemented paths, stored fields, writers, receipts/jobs and known gaps |
+| [Dashboard and controller contracts](contracts/README.md) | Boundary models, integration behavior, metric registry and executable contract checks |
 | [Sensor understanding](sensor_understanding/README.md) | Per-sensor bench tools, protocol notes and investigation evidence |
 | [Course submission](Documentation/COURSE_SUBMISSION.md) | Required deliverables and unresolved course details |
 | [Project proposal](<agent_docs/project proposal.pdf>) | Original proposal; available locally in the ignored agent_docs directory |

@@ -1,17 +1,25 @@
 # Data contracts
 
+The [current Firestore database design](firestore.md) is the canonical storage
+reference: actual document paths/fields, backend writers, identity mapping,
+sharing initialization, private receipts/jobs, read behavior and known gaps.
+It is audited against the implementation, not a proposal for a separate
+controller-owned database. Indexes/rules remain in their linked Firebase files.
+
 The dashboard JSON models live in
 [dashboard.schema.json](dashboard.schema.json) and a shared
 [metric registry](metrics.json). Account, group, Settings and session-browsing API inputs validate against
-this schema. Telemetry models remain proposed until the controller teammate
-confirms them; there is no connected Pi ingestion. Use a schema
+this schema. Telemetry field shapes are implemented; their physical interpretation
+still requires controller-teammate confirmation. Local Pi ingestion is implemented and
+verified with real HR/Atlas over direct Wi-Fi to the demo emulators, without ADB.
+Production uploads remain disabled. Use a schema
 fragment such as `dashboard.schema.json#/$defs/AtlasSample` to validate a model.
 Authentication and Firestore integration decisions live in the
 [backend guide](../cloud/README.md).
 
 The separate [controller integration contract](controller-integration.md) records
 the tap-to-record decision, durable local capture, offline synchronization,
-proposed defaults and staged implementation. Its proposed
+implemented defaults, remaining decisions and staged verification. Its
 [wire schema](controller.schema.json) references the existing sensor definitions;
 the [synthetic exchange](fixtures/controller-offline.json) demonstrates stopping
 offline and acknowledging buffered records afterward. Checkpoint 9B validates these
@@ -21,10 +29,13 @@ persisted requests and receipt-checked consumption. Kotlin-generated synthetic
 start/end/sample payloads are checked against these same schemas.
 Production upload routes remain absent. The contract test loader
 resolves both schemas locally without network access. Runtime ownership,
-timestamp ordering, duplicate IDs and complete receipt membership still require
-the planned backend/Pi checks.
+timestamp ordering, duplicate IDs and complete receipt membership are enforced
+and tested in backend/Pi code, not by JSON Schema alone. Current evidence and
+remaining physical tests are linked from the controller contract.
 
-The schema defines account/profile inputs, groups, memberships, session records,
+These JSON schemas cover boundary models and are not a complete physical
+Firestore schema; private receipts and workflow fields are documented in the DB
+design. The schema defines account/profile inputs, groups, memberships, session records,
 three sample streams and API errors. It validates shapes only; membership state
 transitions, session time ordering, ownership and permissions require server-side
 checks. Registration never accepts an admin role or caller-selected user UUID.
@@ -75,7 +86,8 @@ Session sharing uses `SessionSharingWrite`/`SharingState`, `SharingSelection`,
 UUID-only `ShareGroupIds` shape; an empty list is valid. Preview and commit bind an
 explicit group selection to completed targets and revisions, with idempotent job
 submission. Public job models exclude target internals. `SessionCreate` is an
-internal-only immutable creation input, never a public uploader endpoint. Sharing
+internal-only immutable creation input; the demo uploader instead accepts
+`SessionStart` and resolves the owner from authentication. Sharing
 initialization, authorization, conflict and cleanup semantics are maintained in the
 [backend sharing guide](../cloud/README.md#session-sharing).
 

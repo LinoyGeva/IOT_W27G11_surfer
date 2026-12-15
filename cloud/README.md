@@ -297,9 +297,9 @@ Every stream uses the latest `(received_at, sample_id)` record, never a search f
 a previous non-null field. A new null is missing; zero stays numeric. Invalid
 numbers become unavailable and future-dated observations show a timing issue.
 Freshness is independent of recording state, upload health and app connectivity.
-Server-supplied per-stream defaults are fresh through 5 seconds, delayed through
-15 seconds, stale thereafter, with a 5-second future tolerance. These still need
-calibration against the confirmed controller sampling rates.
+The [current DB reader policy](../contracts/firestore.md#current-validation-and-reader-limits)
+owns freshness thresholds, future tolerance and current motion/stale-value
+behavior. These still need calibration against confirmed sensor sampling rates.
 
 Raw samples require `stream=atlas|heart_rate|motion`, `from`, `to` and optionally
 `limit`/`cursor`. Bounds are inclusive, range length is at most 24 hours, default
@@ -495,9 +495,11 @@ version or an explicit reviewed retry. Defaults remain independent of each list.
 The trusted integration function
 [`createSessionWithSharing`](src/sharing.ts) accepts `SessionCreate`: application
 `session_id`, surfer `user_id` and full UTC/offset `started_at`. It is deliberately
-not exposed as a public REST endpoint. The future uploader must resolve trusted
-controller identity/application UUID mapping before invoking it. No real Pi upload
-is connected in this phase; the teammate must confirm the proposed collection map.
+not exposed as a generic public session-creation endpoint. The implemented
+controller Start route resolves the verified surfer UUID before using the same
+transactional initializer. Storage details belong to the
+[current DB design](../contracts/firestore.md#sessions-and-sharing); the
+controller teammate still needs to confirm physical sensor interpretation.
 
 One transaction creates session metadata and copies then-current sharing defaults,
 filtered to currently approved memberships with no pending cleanup. It reads the
@@ -694,101 +696,26 @@ Cloud Functions uses its managed service identity. Keep service credential files
 outside Git and client applications; the client only receives public Firebase
 configuration and its own sign-in tokens.
 
-## Proposed collections and controller boundary
+## Firestore database design
+
+The [current database design](../contracts/firestore.md) owns the complete
+collection map, stored fields, writer responsibilities, identity mapping,
+sharing defaults, private receipts/workflows and current reader/validation
+limits. It describes implemented storage rather than the older direct-controller
+Firestore proposal. Do not maintain a second collection map here.
 
 ### Local controller ingestion
 
-Checkpoint 9B implements the [controller wire contract](../contracts/controller-integration.md#proposed-rest-operations)
-on `demo-aerovision` and `demo-aerovision-test` only. Routes require
-`FUNCTIONS_EMULATOR=true`, an allowlisted demo project and both Auth/Firestore
-emulator hosts. Other environments do not mount the routes. Production
-authentication/pairing remains open; no production upload is connected or deployed.
-The hub guide records the separate local physical Pi preview.
-The local prototype uses a verified surfer's Firebase ID token, deriving the
-application owner from the server UUID mapping on every request and retry.
+The [controller integration contract](../contracts/controller-integration.md#rest-operations)
+owns the implemented demo-only Start/End/sample API, authenticated ownership,
+immutable retries, capture bounds and acknowledgment semantics. The Pi calls
+these REST routes; it does not write Firestore directly. Controller logs and
+production controller uploads are not connected. Physical sensor interpretation
+still requires teammate agreement.
 
-Start creates the session, immutable creation receipt, initial sharing and
-controller state in one transaction. End stores the immutable original end
-instant/reason and a receipt. Samples and end serialize on the same controller
-state document; accepted samples must fall within the original capture bounds.
-Boundaries and fingerprints retain the original timestamp precision even though
-Firestore values use microseconds. Equivalent UTC offsets retry identically.
-Legacy sessions are never adopted or overwritten through these routes.
-
-One stream batch holds 1–50 samples and at most 128 KiB of JSON; other API routes
-retain their 16 KiB limit. Validate every sample before writing any of them.
-Global private sample receipts prevent UUID reuse across sessions/streams; global
-batch receipts retain the original acknowledgment if a response is lost. A
-conflict rejects the entire batch. New grouping can acknowledge existing samples
-without advancing freshness. Only new telemetry sets `last_received_at` to server
-commit time, also invalidating the existing historical manifest. Immutable
-receipts are retained with the data; pruning/retention must preserve retry safety.
-
-The controller's private state and receipts have no application query indexes;
-they are fetched by document ID. Existing sample/session indexes serve the
-dashboard. Direct Firestore access remains denied for every client role, including
-the new receipt paths. No browser or controller gets administrator credentials.
-
-Run `npm test` for the isolated emulator scenario: create offline payloads, submit
-start/end, then accept the three buffered sample streams and read them through
-the dashboard history API. Further cases cover lost-response retries, races,
-conflicts and revoked access. These are synthetic backend checks; they do not
-exercise a Pi disk, physical gestures or actual Wi-Fi interruption. Checkpoint 9D
-also passes the guarded Kotlin-to-Firebase replay harness; its run command and
-coverage live in the [hub verification guide](../raspberry_pi_hub/README.md#verification).
-
-This collection mapping remains an application proposal until the controller
-teammate confirms it. Firestore has no relational foreign keys; backend writes
-must enforce references and transactional invariants.
-
-| Document path | Contents |
-| --- | --- |
-| `auth_identities/{firebase_uid}` | Server-controlled stable application UUID mapping |
-| `users/{user_id}` | User profile |
-| `groups/{group_id}` | Name and Head Coach UUID |
-| `relations/{group_id}_{user_id}` | One membership per group/user pair and its revision |
-| `invitations/{token_hash}` | Group, issuing Head Coach and expiry |
-| `membership_cleanup/{group_id}_{user_id}` | Current sharing-cleanup job and status |
-| `cleanup_jobs/{job_id}` | Recoverable cleanup cursor |
-| `sessions/{session_id}` | One surfer's session metadata and sharing revision |
-| `session_creations/{session_id}` | Immutable internal creation retry fingerprint |
-| `sessions/{session_id}/controller_state/recording` | Private full-precision capture bounds, latest sample instant and immutable start/end receipts |
-| `controller_samples/{sample_id}` | Private global sample UUID ownership/content receipt |
-| `controller_batches/{batch_id}` | Private immutable batch fingerprint and acknowledgment |
-| `sharing_jobs/{job_id}` | Confirmed targets, progress, counts and outcome |
-| `sharing_bulk/{user_id}` | Current/last bulk job for concurrency control |
-| `users/{user_id}/sharing_requests/{request_uuid}` | Private bulk idempotency receipt |
-| `sessions/{session_id}/atlas_samples/{sample_id}` | Atlas sample, using `heading_deg` |
-| `sessions/{session_id}/heart_rate_samples/{sample_id}` | Heart-rate sample |
-| `sessions/{session_id}/motion_samples/{sample_id}` | Motion sample |
-| `sessions/{session_id}/group_access/{group_id}` | Peer-sharing entry |
-| `users/{user_id}/default_share_groups/{group_id}` | New-session sharing default |
-| `user_settings/{user_id}` | Settings and revision |
-| `users/{user_id}/layouts/{context}` | Layout and revision |
-| `system_logs/{log_id}` | Global log, including logs without a session; private ingestion fingerprint excluded from responses |
-
-**Production uploads remain disconnected.** Session/sample upload routes exist only in
-the demo emulators; no controller log upload route is implemented. The colleague owns the Pi implementation and its ingestion
-integration. The [controller integration contract](../contracts/controller-integration.md)
-now owns the proposed start/end/batch operations, durable recording and offline
-recovery handoff. Production authentication must be settled before real backend
-upload routes are enabled. The agreed requirements
-for that future boundary are:
-
-- Preserve stable session, sample and log IDs on retries. Accept identical
-  content once and reject conflicting content under an existing ID.
-- Connectivity loss does not end a session. Allow buffered uploads after
-  `ended_at` is set. Store UTC instants using native Firestore timestamps.
-- `received_at` is Pi reception time. `uploaded_at` and nondecreasing
-  `last_received_at` use server acceptance time; identical retries do not reset
-  original log upload times.
-- Initialize sharing once, transactionally with session creation. A retry must
-  never overwrite owner edits. No public session-creation route is introduced.
-- Confirm heading reference, heel/trim signs, motion event timing, clock tolerance
-  and crash recovery with the controller teammate before connection.
-- Use the shared `LogLevel` enum. Agree component names, retaining `OTHER` as the
-  fallback and preserving unfamiliar original values in context. Application
-  audit logs currently use `OTHER` and identify their original component there.
+Use the [direct Wi-Fi setup](#direct-wi-fi-to-local-emulators) for local hardware.
+The [hub guide](../raspberry_pi_hub/README.md#verification) owns native/hardware
+results and remaining limitations. Backend verification is described below.
 
 ## Verification
 

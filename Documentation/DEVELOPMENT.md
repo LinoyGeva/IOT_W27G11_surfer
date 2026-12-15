@@ -15,6 +15,10 @@ for user review and feedback before continuing. Phase 0 contract checks are in
 the [contracts guide](../contracts/README.md); backend readiness and controller
 coordination are tracked in the [backend guide](../cloud/README.md).
 
+Maintain the [current Firestore design](../contracts/firestore.md) with persistence
+changes. It owns document paths/fields and storage semantics; JSON schemas cover
+boundary models, while runtime code remains authoritative for enforcement.
+
 Controller integration proceeds in separate review checkpoints defined by the
 [integration contract](../contracts/controller-integration.md#incremental-implementation-and-acceptance).
 Checkpoint 9A records the handoff and payload schemas. Checkpoint 9B implements
@@ -30,7 +34,7 @@ separate continuing workstream.
 
 ## Configuration
 
-Document public settings in [Parameters](../Parameters/README.md). Component secrets templates use `SECRETS.example.*`; local copies use `SECRETS.local.*` and are ignored by Git. Configuration loading remains to be implemented. Client applications must not contain backend administrator credentials.
+Document public settings in [Parameters](../Parameters/README.md). Component secrets templates use `SECRETS.example.*`; local copies use `SECRETS.local.*` and are ignored by Git. Component guides describe the implemented configuration paths. Client applications must not contain backend administrator credentials.
 
 ## Verification
 

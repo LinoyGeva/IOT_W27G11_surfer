@@ -1,4 +1,4 @@
-"""Proposed wire-shape checks only; no Pi, queue or backend implementation."""
+"""Wire-shape checks only; these tests do not execute the Pi, queue or backend."""
 
 from copy import deepcopy
 from datetime import datetime

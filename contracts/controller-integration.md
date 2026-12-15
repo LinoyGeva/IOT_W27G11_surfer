@@ -1,13 +1,15 @@
-# Controller integration contract — proposed v1
+# Controller integration contract — implemented local v1
 
-Status: **v1 local prototype; initial hardware checks underway, production disconnected**. This is the shared handoff between the
-Android Pi hub and the Firebase backend. User decisions below supersede the
-older gesture/session behavior. Proposed defaults are the local implementation
-baseline after the user's instruction to proceed without hardware;
-teammate/physical verification remains pending. Payload shapes are in
+Status: **implemented for demo emulators, including direct Wi-Fi uploads without
+ADB; production disabled**. This contract describes the Android Pi hub and
+Firebase backend at implementation commit `48ff098`, reviewed on 2026-12-15.
+Remaining teammate decisions and hardware checks are identified explicitly below;
+implemented behavior is not labeled as a future proposal. Payload shapes are in
 [controller.schema.json](controller.schema.json); sensor fields remain in
 [dashboard.schema.json](dashboard.schema.json). Collection locations and access
-rules remain owned by the [backend guide](../cloud/README.md#proposed-collections-and-controller-boundary).
+rules are owned by the [current Firestore database design](firestore.md).
+Run commands belong to the [backend guide](../cloud/README.md), and hardware
+results/limitations to the [hub verification](../raspberry_pi_hub/README.md#verification).
 
 ## Confirmed behavior
 
@@ -25,7 +27,7 @@ rules remain owned by the [backend guide](../cloud/README.md#proposed-collection
 - IDs remain stable across retries. Use Firebase-backed application UUIDs for
   owners, and UUIDs for sessions, samples and logs. Use UTC timestamps.
 
-## Proposed local lifecycle
+## Local recording lifecycle
 
 | State/event | Required result |
 | --- | --- |
@@ -36,27 +38,29 @@ rules remain owned by the [backend guide](../cloud/README.md#proposed-collection
 | ON + Wi-Fi/glasses/sensor loss | Keep the recording state; other sensors continue. Show source/transport status independently. |
 | OFF + sample callback | Do not append session telemetry, including callbacks queued from an older recording generation. |
 | OFF + pending uploads | Keep syncing the stopped session; recording stays OFF. |
-| Restart | Recover the durable queue before starting workers; proposed default is recording OFF, never an automatic new session. |
+| Restart | Recover the durable queue before capture; recording stays OFF, never an automatic new session. |
 
-**Proposed default:** Start after Stop creates a new session, rather than resuming
+**Implemented:** Start after Stop creates a new session, rather than resuming
 the ended session. Stop is immediate; the former long-tap/confirmation flow must
-not intercept it. Reserve long-tap for no recording action until explicitly
-assigned. Serialize/debounce SDK gesture delivery using monotonic time; confirm
-the interval and physical gesture sequence on the glasses. A duplicated callback
-must not immediately undo a tap. A swipe must not synthesize a tap.
+not intercept it. Long-tap has no recording action. Gesture handling uses monotonic
+time and a 350 ms tap debounce after a tap or swipe; busy recording/account
+operations block side input. The wearer sequence is verified in the hub guide;
+this is not an exhaustive guarantee against every hardware duplicate gesture.
 
-Proposed crash recovery: retain the interrupted session's UUID and samples, mark
+Implemented restart recovery: retain the interrupted session's UUID and samples, mark
 it locally as interrupted, and close it at its last durable sample reception
-time (or its start time if empty). Queue an end with `process_interrupted` and
-an explanatory log. Never fabricate samples for the downtime. The next tap
-creates a new session. Confirm this policy with the Pi teammate; the last sample
-is a recovery boundary, not a measured time of power failure.
+time (or its start time if empty). Queue an end with `process_interrupted`.
+No explanatory controller log is currently queued. Never fabricate samples for
+the downtime. The next tap creates a new session. Actual power-loss verification
+remains pending; the last sample is a recovery boundary, not a measured time of
+power failure.
 
-The indicator must never stay ON after disk-write failure. Proposed storage
+The indicator must never stay ON after disk-write failure. Implemented storage
 policy: stop capture with an explicit local error, retain all unacknowledged
 records and reserved space for the stop/error journal; do not silently evict data
-or continue presenting a successful recording. Choose and test capacity/retention
-limits on the actual Pi. Do not block sensor/HUD callbacks on network requests.
+or continue presenting a successful recording. Configured budgets are owned by
+[Parameters](../Parameters/README.md); sustained capacity and physical power-loss
+checks remain pending. Sensor/HUD callbacks do not wait for network requests.
 
 ## Durable recording and synchronization
 
@@ -77,14 +81,16 @@ and explicit provenance, and are never uploaded as real rider measurements.
    batches and the end operation. End may arrive before all batches: it closes
    capture, not ingestion. An old session can finish uploading while a new one
    records.
-3. After Wi-Fi returns, attempt upload immediately; Wi-Fi alone is not proof of
-   internet access. Use bounded exponential backoff with jitter for unreachable
-   service, timeouts, 429 and 5xx; respect `Retry-After`. A bounded worker must
-   survive process restart without creating a second active upload loop.
+3. Network availability wakes the uploader and clears transient retry delays;
+   it is not proof that the backend is reachable. Unreachable service, timeouts,
+   429 and 5xx use bounded exponential backoff with jitter and persisted
+   `Retry-After` deadlines. A persisted network-constrained Android job also
+   schedules background passes. Android may defer execution; immediate delivery
+   after process restart/reboot is not a verified guarantee.
 4. Delete/mark synchronized **only the IDs explicitly acknowledged after server
    commit**, in a local transaction. A timeout after server commit means retry
    the same request. A socket write or HTTP response without a valid receipt is
-   not an acknowledgment. The 9D default consumes acknowledged local payloads
+   not an acknowledgment. The uploader consumes acknowledged local payloads
    and fully synchronized ended metadata atomically, releasing local capacity;
    the dashboard retains cloud history. Unacknowledged rows are never evicted.
 5. On 401 refresh/re-authenticate as the original owner. On 403 stop that owner's
@@ -95,12 +101,13 @@ and explicit provenance, and are never uploaded as real rider measurements.
 Persist a batch's ID, stream, ordered sample list and body before first sending
 it. Retry the exact semantic content. A changed grouping uses a new batch ID but
 keeps all original sample IDs. No duplicate IDs are allowed within a batch.
-Proposed limits: **1–50 samples in one stream, 128 KiB total request body**;
-individual logs retain the existing 32 KiB limit. Limits are enforced at runtime
+Current upload limits: **1–50 samples in one stream, 128 KiB total request body**.
+The separate trusted log helper has a 32 KiB input limit; it is not a controller
+upload route. Limits are enforced at runtime
 in addition to JSON Schema. Backlog size, available disk and upload errors must
 be inspectable on the Pi without exposing credentials.
 
-## Proposed REST operations
+## REST operations
 
 These routes are **implemented only in the local demo emulators** in checkpoint
 9B. They are absent from production and unrelated emulator projects. All use the
@@ -108,7 +115,7 @@ existing authenticated backend, never direct Firestore writes. Authentication
 must resolve to exactly one permitted surfer before a write. Payloads never
 select the owner, sharing list, authorization role or server timestamps.
 
-| Proposed operation under `/api/v1/controller` | Request definition | Acknowledgment |
+| Operation under `/api/v1/controller` | Request definition | Acknowledgment |
 | --- | --- | --- |
 | `PUT /sessions/{session_id}` | `SessionStart` | `SessionAck` with `operation=start` |
 | `PUT /sessions/{session_id}/end` | `SessionEnd` | `SessionAck` with `operation=end` |
@@ -117,10 +124,10 @@ select the owner, sharing list, authorization role or server timestamps.
 The local prototype uses the selected surfer's Firebase ID token in the existing
 Authorization header. Email verification and the current surfer role are
 required on every operation/retry; the application owner UUID comes from the
-server mapping. Coach/admin authority cannot upload. No credentials are added to
-the Pi or repository in 9B. Surfer sign-in versus dedicated device pairing remains
+server mapping. Coach/admin authority cannot upload. No service-account key is
+placed in the Pi app. Surfer sign-in versus dedicated device pairing remains
 a production decision; do not extend the emulator gate to production to bypass it.
-Checkpoint 9D implements this provisional surfer sign-in for configured debug
+Checkpoint 9D implements this development surfer sign-in for configured debug
 builds only, with private Keystore-encrypted tokens and no persisted password.
 Queued requests remain bound to their original owner across account changes.
 
@@ -165,20 +172,39 @@ are preserved by the [log registry](logs.json) normalization. Diagnostic logs ma
 exist while recording is OFF; they are distinct from session telemetry. A log
 upload failure must not prevent telemetry recording or trigger recursive logs.
 
-## Decisions still requiring teammate agreement
+## Transport and local configuration
 
-| Topic | Proposed/default or open point |
+The current physical Pi connects over ordinary Wi-Fi to the Mac's explicit IPv4
+address, through the restricted [development gateway](../cloud/README.md#direct-wi-fi-to-local-emulators).
+ADB is needed only for development installation/control, not recording or
+uploads; direct Wi-Fi operation was checked with ADB disconnected. Loopback with
+ADB reverse remains an optional development shortcut. The Mac is still the
+emulator server. The intended deployed HTTPS backend removes that dependency;
+production endpoint/device authentication and deployment are not implemented.
+
+Debug `controllerHost` is empty by default, disabling sync. Changing it requires
+a rebuild and sign-in to the new endpoint because tokens are endpoint-scoped.
+Keystore-encrypted ID/refresh tokens stay private; passwords are not saved.
+The authenticated account supplies the recording owner. With no signed-in
+account, the configured `recordingOwnerId` may permit local live recording, but
+uploads wait for sign-in as that same owner. Synthetic recording uses a separate
+local owner and is never uploaded. The [hub guide](../raspberry_pi_hub/README.md#emulator-synchronization)
+owns operational commands and retry/hold UI details.
+
+## Implementation limits and remaining review
+
+| Topic | Current implementation and remaining review |
 | --- | --- |
 | Pi authentication | Local prototype: verified surfer sign-in. Before production, confirm surfer sign-in or trusted per-device pairing/assignment, refresh/revocation, shared-Pi switching and offline ownership. No service-account key in the app. |
-| New tap after Stop | Proposed new session UUID; no resume of a closed recording. |
-| Crash/power loss | Proposed OFF at restart and interrupted end at last durable sample; verify journal recovery and retained queue. |
-| Local storage | Native SQLite retains pending data; 9D consumes acknowledged payloads transactionally and keeps cloud history. Verify real capacity/power-loss behavior and native runtime on the Pi. |
-| Gesture delivery | Confirm SDK physical tap/swipe mapping and debounce using wearer tests; older active tap/long-tap behavior changes. |
+| New tap after Stop | Implemented new session UUID; no resume of a closed recording. |
+| Crash/power loss | Implemented OFF at restart and interrupted end at last durable sample; actual power-loss testing remains pending. |
+| Local storage | Native SQLite retains pending data; acknowledged payloads are consumed transactionally while cloud history remains. Native checks and remaining sustained-capacity/power-loss verification are recorded in the hub guide. |
+| Gesture delivery | Controlled physical tap/swipe/tap passed; optical agreement and exhaustive gesture/debounce cases remain pending. |
 | Sensor fields | Confirm `heading_deg` reference/mounting, heel/trim signs, integer `cog_deg` compatibility and unavailable BPM representation. Do not silently round or rename fields to fit. |
-| Motion | Confirm per-event timing, source clock and units for vectors; nullable nanosecond clock remains a decimal string. |
+| Motion | Live acquisition is not connected. Confirm timing/source clock/units; current latest reading uses one whole event, not independent vector clocks. See the DB design's reader limits. |
 | Clock changes | 9C anchors reception UTC at Start and advances by Android elapsed realtime; verify synchronization/timing and agree future tolerance. Wall-clock changes do not reorder a recording. |
 | Logs | Agree producer identity, component registry and controller log upload permissions. |
-| Sharing while fully offline | Proposed defaults are copied at first server creation acceptance, since the Pi cannot know the authoritative list at offline tap time. Confirm expected behavior. |
+| Sharing while fully offline | Defaults are copied at first server creation acceptance, since the Pi cannot know the authoritative list at offline tap time. No createTime/versioned-default resolver exists. Confirm this behavior with the teammate. |
 
 ## Incremental implementation and acceptance
 
@@ -195,7 +221,7 @@ results and remaining limits.
 2. **9B — implemented locally:** use verified surfer authentication for the
    emulator prototype, with idempotent start/end/sample operations and receipts. Verify
    owner isolation, immutable retries/conflicts, sharing preservation, end/sample
-   races and late buffered uploads. Keep production/controller connection off.
+   races and late buffered uploads. Production remains disabled; local hardware uploads are connected.
 3. **9C — implemented locally:** tap toggle and recording sign, serialized
    capture, durable SQLite journal/outbox and restart policy. JVM tests cover
    OFF/stale rejection, swipe identity preservation, rollback, capacity/failures

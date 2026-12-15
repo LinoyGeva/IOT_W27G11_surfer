@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aerovision.local/contracts/controller.schema.json",
-  "title": "Proposed controller integration v1",
-  "description": "Review draft. Select a definition by fragment. No upload route is enabled by this schema. Ownership, time ordering, byte limits and receipt membership require runtime checks.",
+  "title": "Controller integration v1 — demo emulator implementation",
+  "description": "Implemented local REST boundary models; select a definition by fragment. This schema does not enable production uploads. Ownership, time ordering, byte limits and receipt membership are enforced separately at runtime. See controller-integration.md and firestore.md.",
   "$defs": {
     "SessionStart": {
       "type": "object",

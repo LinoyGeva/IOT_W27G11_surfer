@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AeroVision dashboard contracts",
-  "description": "Proposed JSON boundary models. Select a definition by fragment. These are not Firestore rules or authorization checks.",
+  "description": "Implemented JSON boundary models; select a definition by fragment. These are not Firestore rules, authorization checks or a complete storage schema. See firestore.md for stored private records and known validation gaps; physical sensor interpretation still requires teammate confirmation.",
   "$defs": {
     "Uuid": {"type": "string", "format": "uuid"},
     "Timestamp": {
