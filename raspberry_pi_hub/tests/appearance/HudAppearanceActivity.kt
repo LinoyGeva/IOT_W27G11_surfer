@@ -37,7 +37,8 @@ class HudAppearanceActivity : ComponentActivity() {
     internal lateinit var runtime: HudAppearanceRuntime
         private set
     internal val fixedFrame get() = HudScene.frame(SessionUiState(
-        active = true, page = MetricsPage.SPEED_HEEL_TRIM,
+        // Explicit synthetic render fixture; this activity never captures or uploads data.
+        active = true, recordingId = "synthetic-appearance-preview", page = MetricsPage.SPEED_HEEL_TRIM,
         speedUnit = SpeedUnit.fromConfiguration(BuildConfig.SPEED_UNIT),
         metrics = UiMetrics(142.0, 247.0, 10.0, -12.3, 3.5),
         glassesBattery = runtime.glassesBattery,

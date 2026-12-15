@@ -1,6 +1,6 @@
 # Controller integration contract — proposed v1
 
-Status: **v1 local prototype; hardware/production not connected**. This is the shared handoff between the
+Status: **v1 local prototype; initial hardware checks underway, production disconnected**. This is the shared handoff between the
 Android Pi hub and the Firebase backend. User decisions below supersede the
 older gesture/session behavior. Proposed defaults are the local implementation
 baseline after the user's instruction to proceed without hardware;
@@ -185,8 +185,9 @@ upload failure must not prevent telemetry recording or trigger recursive logs.
 Work on `Linoy/controller-integration`, branched from dashboard checkpoint
 `f249bc3`. `Linoy/dashboard` remains the return point for web/UI improvements;
 integrate shared changes deliberately when returning. Commit each checkpoint and
-stop for review. Software implementation status is below; hardware evidence
-remains pending.
+stop for review. Software implementation status is below; the
+[hub verification](../raspberry_pi_hub/README.md#verification) owns hardware
+results and remaining limits.
 
 1. **9A — committed:** review this contract, shared schemas and synthetic
    offline exchange. Contract tests establish payload shapes, not durability or
@@ -198,17 +199,20 @@ remains pending.
 3. **9C — implemented locally:** tap toggle and recording sign, serialized
    capture, durable SQLite journal/outbox and restart policy. JVM tests cover
    OFF/stale rejection, swipe identity preservation, rollback, capacity/failures
-   and reopen/recovery. Android SQLite/UI tests compile but hardware/runtime,
-   power-loss and Activity/service lifecycle verification are pending. The
+   and reopen/recovery. Initial native SQLite/UI checks are recorded in the hub
+   guide; power-loss and full Activity/service lifecycle verification are pending. The
    [hub guide](../raspberry_pi_hub/README.md#local-recording-and-pending-uploads)
    owns temporary owner configuration and current implementation limits.
 4. **9D — implemented locally:** authenticated emulator replay with immutable
    persisted request bodies, exact receipt validation, token refresh, account
    isolation, held requests and restart-safe retry delays. JVM and Kotlin/Firebase
    checks cover offline Stop, response loss after commit, queue reopen, uploads
-   after server end and account switching. Android Keystore, native background
-   job scheduling and actual Wi-Fi timing remain pending device verification.
-5. **9E — real end-to-end review:** wearer gestures and physical sensor readings
+   after server end and account switching. Initial Android Keystore checks are
+   recorded in the hub guide; native background job scheduling and actual Wi-Fi
+   timing remain pending device verification.
+5. **9E — in progress, real end-to-end review:** initial native storage,
+   wearer-gesture and local live sensor checks passed; real upload reconciliation
+   and interruption/load checks remain pending. Wearer gestures and physical sensor readings
    reach the existing dashboard; compare local/cloud counts, gaps and identifiers.
    Exercise four-surfer live views/logs and prolonged interruptions with measured
    queue sizes and latency. Production deployment requires its separate review.

@@ -42,6 +42,27 @@ Local emulator data is in memory and is lost when the interactive emulators stop
 Rebuilding the client requires refreshing the browser; backend changes require
 `npm run build`. The Functions emulator reloads the compiled backend.
 
+### Hardware review identity
+
+With the preserved Phase 7 review fixtures imported into the running local
+emulators, run from `cloud/`:
+
+```sh
+GCLOUD_PROJECT=demo-aerovision \
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8280 \
+node scripts/seed-hardware-review.cjs
+```
+
+This guarded helper creates a dedicated verified surfer and review group shared
+with the existing fixture coach/admin. It generates **no telemetry**. A random
+password is saved only in ignored `local_data/controller-review-account.json`
+with owner-only file permissions. Reruns preserve credentials and existing
+sharing; conflicting identities or missing credentials stop setup. A test
+account does not make physical measurements synthetic: keep measurement source
+and evidence explicit. Current hardware results and limitations belong to the
+[hub guide](../raspberry_pi_hub/README.md#verification).
+
 ## Real-project build
 
 The public Web SDK configuration has been saved as Flutter defines in
@@ -788,9 +809,9 @@ uploads after end for all streams, dashboard history reads, concurrent/repeated
 receipts, mixed existing/new batches, whole-batch rollback, native-precision
 fingerprints and equivalent offsets, inclusive bounds, sample/end races, payload
 limits, global ID conflicts, legacy-session protection, direct receipt denial,
-account disabling/role changes and historical version invalidation. Hardware is
-unavailable; disk persistence, physical gestures and real Wi-Fi recovery are not
-established by these tests.
+account disabling/role changes and historical version invalidation. These backend
+tests do not establish hardware behavior; see the
+[hub verification](../raspberry_pi_hub/README.md#verification) for device evidence.
 
 Runtime dependency audit reports zero vulnerabilities. The development-only
 Firebase CLI has upstream dependency advisories; its high-severity `tar` issue is

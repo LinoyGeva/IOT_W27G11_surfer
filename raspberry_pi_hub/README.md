@@ -7,8 +7,8 @@ and tap-to-start/stop. Checkpoint 9D adds authenticated, recoverable uploads to 
 local Firebase Emulators in configured debug builds. Production uploads remain off.
 The PU is the Android Pi screen; the coach Flutter client remains a separate
 component. The [controller contract](../contracts/controller-integration.md)
-owns the shared lifecycle and backend boundary. Hardware is currently unavailable;
-this checkpoint has local software evidence only.
+owns the shared lifecycle and backend boundary. Initial hardware checks are
+recorded under [Verification](#verification); checkpoint 9E remains in progress.
 
 `main/` owns session state, live-source freshness, shared BLE lifecycle, the
 foreground receiver, local recording/outbox, simulation and the PU Activity. `garmin_hrm/` owns the SIG
@@ -329,13 +329,55 @@ test project's data, and never logs tokens/passwords. The normal JVM suite skips
 this one test unless invoked by that guarded harness. Full backend regression
 and shared contract checks are documented in their component guides.
 
-The Android SQLite/Keystore tests and updated software UI/physical integration
-tests compile but were **not run**: the Pi/glasses/sensors are unavailable. True
-power-loss durability, Android service/process lifecycle, physical gesture
-mapping/debounce and sustained storage throughput remain pending. Later run
-`connectedDebugAndroidTest` for software tests, then the opt-in physical commands
-below with a configured recording owner. These local results do not supersede
-older recorded hardware failures.
+### Initial hardware review — 2026-12-15
+
+Tested checkpoint `814be14` with the appearance-fixture correction and wearer
+test in this checkpoint on Raspberry Pi 4, Android 14/API 34, arm64-v8a
+(build `AP1A.240405.002.B1`), using Maverick Sport SDK 2.6.2. The installed app's
+data was archived privately before updating both APKs in place. The Pi clock was
+six days behind; it was aligned to the Mac before live acquisition, with an
+immediate whole-second difference of zero. No latency measurement is claimed.
+
+- Native SQLite reopen/recovery and Keystore token round-trip: **2 tests passed**,
+  using isolated synthetic namespaces.
+- Software UI checks: **6 of 7 initially passed**. The appearance fixture lacked
+  an explicit synthetic recording ID required by the commit-driven indicator.
+  After correcting that debug fixture, its rerun and both physical glasses SDK
+  checks passed (**3 tests**): readiness, brightness, battery and all HUD pages.
+  These checks use synthetic measurements and injected touch callbacks.
+- `GlassesGestureTest`: **1 test passed**, using wearer-delivered tap → swipe →
+  tap without injected callbacks. The test observed durable Start, the SDK's
+  recording dot, a changed page with unchanged recording ID/start time, durable
+  Stop and removal of the dot. Measurements were synthetic. The first attempt
+  failed after additional taps; the wearer confirmed multiple taps before the
+  controlled rerun. This does not establish optical readability or all debounce
+  edge cases.
+- `LiveIntegrationTest` with `sourceIsolation=only`: **1 test passed** with real
+  Garmin HRM, Atlas and Maverick connected. Both feeds reached all five native
+  SDK pages; deselecting each sensor left the other live, and both recovered.
+  Recording ended locally. No real sensor samples were uploaded.
+
+The wearer check is opt-in after installing the debug and test APKs:
+
+```sh
+adb -s DEVICE shell am instrument -w -r -e wearerGestures true \
+  -e class org.aerovision.hub.GlassesGestureTest \
+  org.aerovision.hub.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+At `WEARER_STEP: TAP_START`, tap once, pause three seconds, swipe once, pause
+three seconds, then tap once to stop. The test waits up to two minutes per stage.
+Synthetic recordings stay local and cannot upload. The emulator-only
+[review identity helper](../cloud/README.md#hardware-review-identity) generates
+no measurements. Local raw diagnostics and recordings remain ignored by Git.
+
+Android logs showed Wi-Fi network changes automatically disabling wireless ADB;
+no command to disable wireless debugging was sent. Actual Wi-Fi loss and power
+interruption need a reliable recovery/control path before testing. Native
+background scheduling, full Activity/service lifecycle, local/cloud identifier
+and count reconciliation, four-surfer load, sustained storage throughput and
+optical agreement remain pending. These bounded checks do not supersede older
+recorded hardware failures below.
 
 
 On 2026-12-08, live navigation was changed to skip unavailable sources and
