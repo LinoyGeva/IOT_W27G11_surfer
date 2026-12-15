@@ -12,11 +12,13 @@ if (!process.argv[2]) {
 const file = resolve(process.cwd(), process.argv[2]);
 const defines = JSON.parse(readFileSync(file, "utf8"));
 const project = defines.FIREBASE_PROJECT_ID;
+const region = defines.FUNCTIONS_REGION ?? "europe-west1";
 if (
   defines.USE_FIREBASE_EMULATORS !== false ||
   typeof project !== "string" ||
   !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) ||
   project.startsWith("demo-") ||
+  !["europe-west1", "me-west1"].includes(region) ||
   !["FIREBASE_API_KEY", "FIREBASE_APP_ID", "FIREBASE_SENDER_ID"].every(
     (key) => typeof defines[key] === "string" && defines[key].length > 0,
   )
@@ -50,6 +52,9 @@ if (result.error || result.status !== 0) {
 const config = JSON.parse(readFileSync(resolve(root, "firebase.json"), "utf8"));
 delete config.emulators;
 config.hosting.public = output;
+for (const rewrite of config.hosting.rewrites) {
+  if (rewrite.function?.functionId === "api") rewrite.function.region = region;
+}
 writeFileSync(
   resolve(root, ".firebase-deploy.generated.json"),
   JSON.stringify(config, null, 2) + "\n",

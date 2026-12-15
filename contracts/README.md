@@ -12,7 +12,8 @@ The dashboard JSON models live in
 this schema. Telemetry field shapes are implemented; their physical interpretation
 still requires controller-teammate confirmation. Local Pi ingestion is implemented and
 verified with real HR/Atlas over direct Wi-Fi to the demo emulators, without ADB.
-Production uploads remain disabled. Use a schema
+Online uploads require explicit project configuration; unconfigured builds remain
+disabled. Use a schema
 fragment such as `dashboard.schema.json#/$defs/AtlasSample` to validate a model.
 Authentication and Firestore integration decisions live in the
 [backend guide](../cloud/README.md).
@@ -27,7 +28,8 @@ wire shapes on the demo-emulator upload API. Checkpoint 9C implements the Pi's
 local recorder/outbox; 9D adds authenticated emulator synchronization with
 persisted requests and receipt-checked consumption. Kotlin-generated synthetic
 start/end/sample payloads are checked against these same schemas.
-Production upload routes remain absent. The contract test loader
+Online upload routes are separately gated as described in the controller
+contract. The contract test loader
 resolves both schemas locally without network access. Runtime ownership,
 timestamp ordering, duplicate IDs and complete receipt membership are enforced
 and tested in backend/Pi code, not by JSON Schema alone. Current evidence and

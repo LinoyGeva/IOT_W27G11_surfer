@@ -9,16 +9,23 @@ import android.net.Network
 
 /** One recording worker shared by the sensor service and recreated Activities. */
 class HubApplication : Application() {
+    private val endpoints: ControllerEndpoints? by lazy {
+        when {
+            BuildConfig.CONTROLLER_PROJECT_ID.isNotEmpty() -> ControllerEndpoints.cloud(BuildConfig.CONTROLLER_PROJECT_ID)
+            BuildConfig.DEBUG && BuildConfig.CONTROLLER_HOST.isNotEmpty() -> ControllerEndpoints.local(BuildConfig.CONTROLLER_HOST)
+            else -> null
+        }
+    }
     val controllerAuth: ControllerAuth? by lazy {
-        if (!BuildConfig.DEBUG || BuildConfig.CONTROLLER_HOST.isEmpty()) null
-        else ControllerEndpoints.local(BuildConfig.CONTROLLER_HOST).let { endpoints ->
-            ControllerAuth(endpoints, UrlControllerTransport(), AndroidControllerCredentials(this, endpoints.api))
+        endpoints?.let { endpoint ->
+            ControllerAuth(endpoint, UrlControllerTransport(), AndroidControllerCredentials(this, endpoint.api),
+                apiKey = if (endpoint.projectId == null) "demo-key" else BuildConfig.CONTROLLER_API_KEY)
         }
     }
     val synchronization: ControllerSyncRunner? by lazy {
         controllerAuth?.let { auth ->
             val main = Handler(Looper.getMainLooper())
-            ControllerSyncRunner(auth, recording::storeForSync, ControllerEndpoints.local(BuildConfig.CONTROLLER_HOST)) { main.post(it) }
+            ControllerSyncRunner(auth, recording::storeForSync, endpoints!!) { main.post(it) }
         }
     }
     override fun onCreate() {

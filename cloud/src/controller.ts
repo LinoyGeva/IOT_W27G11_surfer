@@ -29,7 +29,7 @@ type Batch = {
   samples: Sample[];
 };
 
-// No production route until controller credentials/assignment are agreed.
+// Demo emulators remain isolated from explicitly configured online uploads.
 export function controllerEmulatorEnabled(env = process.env): boolean {
   return (
     env.FUNCTIONS_EMULATOR === "true" &&
@@ -37,6 +37,19 @@ export function controllerEmulatorEnabled(env = process.env): boolean {
       env.GCLOUD_PROJECT ?? "",
     ) &&
     Boolean(env.FIRESTORE_EMULATOR_HOST && env.FIREBASE_AUTH_EMULATOR_HOST)
+  );
+}
+export function controllerUploadsEnabled(env = process.env): boolean {
+  if (controllerEmulatorEnabled(env)) return true;
+  const project = env.GCLOUD_PROJECT;
+  return (
+    !env.FUNCTIONS_EMULATOR &&
+    !env.FIRESTORE_EMULATOR_HOST &&
+    !env.FIREBASE_AUTH_EMULATOR_HOST &&
+    typeof project === "string" &&
+    /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) &&
+    !project.startsWith("demo-") &&
+    env.AEROVISION_CONTROLLER_PROJECT === project
   );
 }
 const point = (value: string): Position => {

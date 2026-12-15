@@ -16,14 +16,17 @@ interface ControllerCredentials {
 class ControllerAuthError : Exception("Sign in again with the original verified surfer account.")
 class ControllerUnavailable(val retryAfterMillis: Long) : java.io.IOException("Authentication temporarily unavailable")
 
-/** Firebase REST client for the local emulator only. Network calls run on the sync worker. */
+/** Firebase REST sign-in for the selected endpoint. Network calls run on the sync worker. */
 class ControllerAuth(private val endpoints: ControllerEndpoints, private val http: ControllerTransport,
                      private val credentials: ControllerCredentials,
-                     private val clock: () -> Long = System::currentTimeMillis) {
+                     private val clock: () -> Long = System::currentTimeMillis,
+                     apiKey: String = "demo-key") {
+    private val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+    init { require(apiKey.isNotBlank() && (endpoints.projectId == null || apiKey != "demo-key")) }
     @Volatile var current: ControllerAccount? = runCatching { credentials.load() }.getOrNull()
         private set
     fun signIn(email: String, password: String): ControllerAccount {
-        val result = http.send("POST", endpoints.auth + "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key",
+        val result = http.send("POST", endpoints.signInUrl(encodedKey),
             JSONObject().put("email", email).put("password", password).put("returnSecureToken", true).toString(), null, false)
         if (result.status != 200) {
             if (result.status == 429 || result.status >= 500) throw ControllerUnavailable(result.retryAfterMillis)
@@ -40,7 +43,7 @@ class ControllerAuth(private val endpoints: ControllerEndpoints, private val htt
         val saved = current ?: throw ControllerAuthError()
         if (saved.ownerId != ownerId) throw ControllerAuthError()
         if (!force && saved.expiresAt - clock() > 60_000) return saved.idToken
-        val result = http.send("POST", endpoints.auth + "/securetoken.googleapis.com/v1/token?key=demo-key",
+        val result = http.send("POST", endpoints.refreshUrl(encodedKey),
             "grant_type=refresh_token&refresh_token=${URLEncoder.encode(saved.refreshToken, "UTF-8")}", null, true)
         if (result.status != 200) {
             if (result.status == 429 || result.status >= 500) throw ControllerUnavailable(result.retryAfterMillis)

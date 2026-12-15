@@ -1,5 +1,6 @@
 import java.util.Properties
 import java.util.UUID
+import groovy.json.JsonSlurper
 
 plugins {
     id("com.android.application") version "9.0.1"
@@ -48,6 +49,26 @@ val controllerHost = providers.gradleProperty("controllerHost").getOrElse("").al
         "controllerHost must be localhost or a canonical unicast IPv4 emulator host, without credentials or a URL path"
     }
 }
+// Public Firebase client settings only; never a service-account file.
+val firebaseConfig = providers.gradleProperty("firebaseConfig").orNull?.let {
+    JsonSlurper().parse(file(it)) as Map<*, *>
+}
+val controllerProject = firebaseConfig?.get("FIREBASE_PROJECT_ID") as? String ?: ""
+val controllerApiKey = firebaseConfig?.get("FIREBASE_API_KEY") as? String ?: ""
+if (firebaseConfig != null) {
+    require(firebaseConfig["USE_FIREBASE_EMULATORS"] == false && controllerHost.isEmpty()) {
+        "Online Firebase configuration requires USE_FIREBASE_EMULATORS=false and no controllerHost"
+    }
+    require(controllerProject.matches(Regex("[a-z][a-z0-9-]{4,28}[a-z0-9]")) && !controllerProject.startsWith("demo-")) {
+        "Online Firebase configuration requires a real project ID"
+    }
+    require(controllerApiKey.matches(Regex("[A-Za-z0-9_-]+")) && controllerApiKey != "demo-key") {
+        "Online Firebase configuration requires a public Firebase Web API key"
+    }
+    require(!firebaseConfig.containsKey("private_key") && !firebaseConfig.containsKey("client_email")) {
+        "Service-account credentials must never enter the Android app"
+    }
+}
 val hudColor = providers.gradleProperty("hudColor").getOrElse("#FFBF00").also {
     require(it.matches(Regex("#[0-9a-fA-F]{6}"))) { "hudColor must be #RRGGBB" }
 }
@@ -89,6 +110,8 @@ android {
         buildConfigField("String", "SPEED_UNIT", "\"$speedUnit\"")
         buildConfigField("String", "RECORDING_OWNER_ID", "\"$recordingOwnerId\"")
         buildConfigField("String", "CONTROLLER_HOST", "\"$controllerHost\"")
+        buildConfigField("String", "CONTROLLER_PROJECT_ID", "\"$controllerProject\"")
+        buildConfigField("String", "CONTROLLER_API_KEY", "\"$controllerApiKey\"")
         buildConfigField("String", "HUD_COLOR", "\"$hudColor\"")
         buildConfigField("int", "HUD_BRIGHTNESS", hudBrightness.toString())
     }

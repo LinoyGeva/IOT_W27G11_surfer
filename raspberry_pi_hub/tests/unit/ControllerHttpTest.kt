@@ -8,6 +8,53 @@ import java.io.IOException
 import java.net.InetSocketAddress
 
 class ControllerHttpTest {
+    @Test fun onlineSignInAndRefreshUseGoogleHostsAndRevalidateTheSameSurfer() {
+        val endpoints = ControllerEndpoints.cloud("aerovision-iot")
+        val owner = "00000000-0000-4000-8000-000000000901"
+        val urls = mutableListOf<String>()
+        val network = ControllerTransport { method, url, body, token, form ->
+            urls += url
+            when {
+                url.startsWith("https://identitytoolkit.googleapis.com/") -> {
+                    assertEquals("POST", method); assertFalse(form); assertNull(token)
+                    assertEquals("synthetic-password", JSONObject(body!!).getString("password"))
+                    ControllerResponse(200, JSONObject().put("localId", "synthetic-uid").put("idToken", "synthetic-first")
+                        .put("refreshToken", "synthetic-refresh").put("expiresIn", "3600").toString())
+                }
+                url.startsWith("https://securetoken.googleapis.com/") -> {
+                    assertTrue(form); assertEquals("grant_type=refresh_token&refresh_token=synthetic-refresh", body)
+                    ControllerResponse(200, JSONObject().put("user_id", "synthetic-uid").put("id_token", "synthetic-renewed")
+                        .put("refresh_token", "synthetic-refresh-next").put("expires_in", "3600").toString())
+                }
+                else -> {
+                    assertEquals(endpoints.api + "/me", url)
+                    assertTrue(token in listOf("synthetic-first", "synthetic-renewed"))
+                    ControllerResponse(200, JSONObject().put("email_verified", true).put("email", "surfer@example.test")
+                        .put("user", JSONObject().put("user_id", owner).put("user_type", "surfer")).toString())
+                }
+            }
+        }
+        val credentials = MemoryControllerCredentials()
+        val auth = ControllerAuth(endpoints, network, credentials, apiKey = "synthetic-key")
+        auth.signIn("surfer@example.test", "synthetic-password")
+        assertEquals("synthetic-renewed", auth.token(owner, force = true))
+        assertEquals(owner, credentials.value!!.ownerId)
+        assertEquals(4, urls.size)
+        assertTrue(urls.none { it.startsWith("http:") || it.contains("127.0.0.1") })
+    }
+
+    @Test fun cloudEndpointsPinHttpsProjectHostingAndGoogleAuthentication() {
+        val endpoint = ControllerEndpoints.cloud("aerovision-iot")
+        assertEquals("https://aerovision-iot.web.app/api/v1", endpoint.api)
+        assertEquals("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=synthetic-key", endpoint.signInUrl("synthetic-key"))
+        assertEquals("https://securetoken.googleapis.com/v1/token?key=synthetic-key", endpoint.refreshUrl("synthetic-key"))
+        assertThrows(IllegalArgumentException::class.java) { ControllerEndpoints.cloud("demo-aerovision") }
+        assertThrows(IllegalArgumentException::class.java) { ControllerEndpoints.cloud("aerovision-iot.example.com") }
+        assertThrows(IllegalArgumentException::class.java) { ControllerEndpoints("http://aerovision-iot.web.app/api/v1", endpoint.auth, "aerovision-iot") }
+        assertThrows(IllegalArgumentException::class.java) { ControllerEndpoints(endpoint.api, "https://example.com", "aerovision-iot") }
+        assertThrows(IllegalArgumentException::class.java) { ControllerAuth(endpoint, ControllerTransport { _, _, _, _, _ -> error("No network") }, MemoryControllerCredentials()) }
+    }
+
     @Test fun explicitlyConfiguredCampusWifiHostUsesTheSameDemoOnlyRoutes() {
         val endpoint = ControllerEndpoints.local("132.68.34.87")
         assertEquals("http://132.68.34.87:5001/demo-aerovision/europe-west1/api/api/v1", endpoint.api)

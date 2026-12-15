@@ -53,8 +53,8 @@ export function createApp() {
       next();
     });
   }
-  const localController = controller.controllerEmulatorEnabled();
-  if (localController)
+  const controllerUploads = controller.controllerUploadsEnabled();
+  if (controllerUploads)
     app.use("/api/v1/controller", express.json({ limit: "128kb" }));
   app.use(express.json({ limit: "16kb" }));
   const router = express.Router();
@@ -84,7 +84,7 @@ export function createApp() {
   route("get", "/logs/options", async (_req, identity) =>
     logs.logOptions(identity),
   );
-  if (localController) {
+  if (controllerUploads) {
     route("put", "/controller/sessions/:id", async (req, identity) => {
       validate("Empty", req.query);
       return controller.start(identity, uuid(req.params.id), req.body);

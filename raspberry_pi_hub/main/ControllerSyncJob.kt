@@ -21,7 +21,7 @@ class ControllerSyncJob : JobService() {
     companion object {
         private const val JOB_ID = 9011
         @Synchronized fun schedule(context: Context) {
-            if (!BuildConfig.DEBUG || BuildConfig.CONTROLLER_HOST.isEmpty()) return
+            if (BuildConfig.CONTROLLER_PROJECT_ID.isEmpty() && (!BuildConfig.DEBUG || BuildConfig.CONTROLLER_HOST.isEmpty())) return
             val jobs = context.getSystemService(JobScheduler::class.java)
             if (jobs.getPendingJob(JOB_ID) == null) jobs.schedule(
                 JobInfo.Builder(JOB_ID, ComponentName(context, ControllerSyncJob::class.java))

@@ -1,6 +1,6 @@
 # Firestore database design — current implementation
 
-Reviewed on 2026-12-15 against implementation commit `48ff098`. This document
+Reviewed on 2026-12-15, including the online configuration checkpoint. This document
 owns the implemented Firestore paths, stored fields, writers and persistence
 semantics. It describes the local backend, including its current limitations;
 it is not a claim of production deployment or teammate approval of sensor
@@ -17,7 +17,7 @@ owns API usage, emulator commands and deployment instructions.
 flowchart LR
     Sensors[HR and Atlas] -->|Bluetooth| Pi[Android Pi: SQLite outbox]
     Pi -->|Authenticated REST over Wi-Fi| API[Backend: Firebase Admin SDK]
-    API --> DB[(Firestore Emulator)]
+    API --> DB[(Firestore)]
     Browser[Web dashboard] -->|Authenticated REST and SSE| API
 ```
 
@@ -27,11 +27,17 @@ come from backend code or explicitly invoked trusted setup/test tools. The
 admin clients. The Admin SDK bypasses these rules, so authorization is enforced
 by the backend on requests and live delivery.
 
-Controller routes are mounted only with `FUNCTIONS_EMULATOR=true`, project
+Demo controller routes are mounted with `FUNCTIONS_EMULATOR=true`, project
 `demo-aerovision` or `demo-aerovision-test`, and both Auth/Firestore emulator hosts.
-The hub enables uploads only in configured debug builds. Release uploads and
-production controller routes remain disabled. The direct Wi-Fi gateway is a
-development transport to the Mac's emulators, not a deployed cloud service.
+Online controller routes are disabled by default and require
+`AEROVISION_CONTROLLER_PROJECT` to match the real runtime `GCLOUD_PROJECT`, with
+no Functions/Auth/Firestore emulator flags or hosts. This gate does not relax
+verified-surfer authorization. The hub can use explicitly configured HTTPS
+Firebase Hosting/Google Auth endpoints in debug or release builds; HTTP emulator
+uploads remain debug-only. Unconfigured builds do not upload. The direct Wi-Fi
+gateway is only a development transport to the Mac's emulators. The
+[online deployment guide](../cloud/README.md#online-deployment) owns project,
+region and deployment evidence.
 
 ## Identity and storage conventions
 
@@ -39,6 +45,8 @@ development transport to the Mac's emulators, not a deployed cloud service.
   `auth_identities` maps Firebase Authentication UIDs to application user UUIDs.
   Email, password handling, verification and account disabling belong to Firebase
   Authentication; they are not fields in the `users` documents.
+  Accounts, application mappings and memberships are project-scoped; switching
+  projects does not migrate emulator identities or relabel their recordings.
 - Composite membership IDs, invitation hashes, layout contexts and fixed private
   document names are exceptions to UUID document IDs, listed below.
 - Required model fields remain present when nullable; `null` is distinct from
@@ -284,6 +292,6 @@ Synthetic fixtures and real measurements must remain distinguishable in evidence
 Older proposals that specify controller-owned direct Firestore writes,
 `session_meta`, path-only IDs, `createTime` default-sharing resolution or
 independent motion-vector lookup do not describe this implementation. Production
-device authentication, physical sensor interpretation, controller log uploads and
+device pairing policy, physical sensor interpretation, controller log uploads and
 the validation/reader gaps above remain separate work; this documentation update
 does not implement them.

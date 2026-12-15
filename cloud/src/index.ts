@@ -3,10 +3,13 @@ import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { createApp } from "./app";
 import { runSharingJob } from "./sharing";
 import { clearMembershipSharing } from "./cleanup";
+import { defineString } from "firebase-functions/params";
+
+const region = defineString("AEROVISION_REGION", { default: "europe-west1" });
 
 export const api = onRequest(
   {
-    region: "europe-west1",
+    region,
     timeoutSeconds: 60,
     maxInstances: 5,
     invoker: "public",
@@ -16,7 +19,7 @@ export const api = onRequest(
 export const membershipSharingCleanup = onDocumentCreated(
   {
     document: "cleanup_jobs/{jobId}",
-    region: "europe-west1",
+    region,
     retry: true,
     timeoutSeconds: 540,
     maxInstances: 2,
@@ -29,7 +32,7 @@ export const membershipSharingCleanup = onDocumentCreated(
 export const sessionSharingBulk = onDocumentCreated(
   {
     document: "sharing_jobs/{jobId}",
-    region: "europe-west1",
+    region,
     retry: true,
     timeoutSeconds: 540,
     maxInstances: 2,

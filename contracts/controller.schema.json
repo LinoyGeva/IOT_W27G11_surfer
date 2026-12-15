@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aerovision.local/contracts/controller.schema.json",
-  "title": "Controller integration v1 — demo emulator implementation",
-  "description": "Implemented local REST boundary models; select a definition by fragment. This schema does not enable production uploads. Ownership, time ordering, byte limits and receipt membership are enforced separately at runtime. See controller-integration.md and firestore.md.",
+  "title": "Controller integration v1",
+  "description": "REST boundary models for demo emulators and explicitly configured online projects; select a definition by fragment. This schema alone does not enable uploads. Ownership, time ordering, byte limits and receipt membership are enforced separately at runtime. See controller-integration.md and firestore.md.",
   "$defs": {
     "SessionStart": {
       "type": "object",

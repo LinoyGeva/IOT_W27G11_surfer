@@ -1,8 +1,8 @@
 # Controller integration contract — implemented local v1
 
-Status: **implemented for demo emulators, including direct Wi-Fi uploads without
-ADB; production disabled**. This contract describes the Android Pi hub and
-Firebase backend at implementation commit `48ff098`, reviewed on 2026-12-15.
+Status: **implemented for demo emulators and explicitly configured online
+projects, using Wi-Fi without an ADB transport dependency**. This contract
+describes the Android Pi hub and Firebase backend, reviewed on 2026-12-15.
 Remaining teammate decisions and hardware checks are identified explicitly below;
 implemented behavior is not labeled as a future proposal. Payload shapes are in
 [controller.schema.json](controller.schema.json); sensor fields remain in
@@ -109,8 +109,10 @@ be inspectable on the Pi without exposing credentials.
 
 ## REST operations
 
-These routes are **implemented only in the local demo emulators** in checkpoint
-9B. They are absent from production and unrelated emulator projects. All use the
+These routes were introduced in the demo emulators in checkpoint 9B. Online
+use requires the explicit project gate documented in the
+[DB boundary](firestore.md#database-boundary); it is disabled when unconfigured
+or mixed with emulator settings. All use the
 existing authenticated backend, never direct Firestore writes. Authentication
 must resolve to exactly one permitted surfer before a write. Payloads never
 select the owner, sharing list, authorization role or server timestamps.
@@ -121,14 +123,13 @@ select the owner, sharing list, authorization role or server timestamps.
 | `PUT /sessions/{session_id}/end` | `SessionEnd` | `SessionAck` with `operation=end` |
 | `POST /sessions/{session_id}/samples` | `SampleBatch` | `SampleBatchAck` |
 
-The local prototype uses the selected surfer's Firebase ID token in the existing
+The uploader uses the selected surfer's Firebase ID token in the existing
 Authorization header. Email verification and the current surfer role are
 required on every operation/retry; the application owner UUID comes from the
 server mapping. Coach/admin authority cannot upload. No service-account key is
-placed in the Pi app. Surfer sign-in versus dedicated device pairing remains
-a production decision; do not extend the emulator gate to production to bypass it.
-Checkpoint 9D implements this development surfer sign-in for configured debug
-builds only, with private Keystore-encrypted tokens and no persisted password.
+placed in the Pi app. The online trial uses verified surfer sign-in; dedicated
+device pairing/assignment remains a future policy decision. Private
+Keystore-encrypted tokens are supported in configured builds, with no persisted password.
 Queued requests remain bound to their original owner across account changes.
 
 The path/session IDs and each sample's session ID must match. A successful batch
@@ -180,9 +181,12 @@ ADB is needed only for development installation/control, not recording or
 uploads; direct Wi-Fi operation was checked with ADB disconnected. Loopback with
 ADB reverse remains an optional development shortcut. The Mac is still the
 emulator server. The intended deployed HTTPS backend removes that dependency;
-production endpoint/device authentication and deployment are not implemented.
+online configuration now connects directly to the deployed HTTPS backend and
+Google Auth. It does not use the Mac, ADB forwarding or local emulators.
 
-Debug `controllerHost` is empty by default, disabling sync. Changing it requires
+Debug `controllerHost` is empty by default. A separate `firebaseConfig` build
+property loads public online client settings; the two modes cannot be combined.
+With neither mode configured, sync is disabled. Changing the endpoint requires
 a rebuild and sign-in to the new endpoint because tokens are endpoint-scoped.
 Keystore-encrypted ID/refresh tokens stay private; passwords are not saved.
 The authenticated account supplies the recording owner. With no signed-in
@@ -195,7 +199,7 @@ owns operational commands and retry/hold UI details.
 
 | Topic | Current implementation and remaining review |
 | --- | --- |
-| Pi authentication | Local prototype: verified surfer sign-in. Before production, confirm surfer sign-in or trusted per-device pairing/assignment, refresh/revocation, shared-Pi switching and offline ownership. No service-account key in the app. |
+| Pi authentication | Emulator and online modes use verified surfer sign-in, backend UUID mapping and endpoint-scoped encrypted tokens. Dedicated per-device pairing/assignment remains future work. No service-account key in the app. |
 | New tap after Stop | Implemented new session UUID; no resume of a closed recording. |
 | Crash/power loss | Implemented OFF at restart and interrupted end at last durable sample; actual power-loss testing remains pending. |
 | Local storage | Native SQLite retains pending data; acknowledged payloads are consumed transactionally while cloud history remains. Native checks and remaining sustained-capacity/power-loss verification are recorded in the hub guide. |
@@ -221,7 +225,7 @@ results and remaining limits.
 2. **9B — implemented locally:** use verified surfer authentication for the
    emulator prototype, with idempotent start/end/sample operations and receipts. Verify
    owner isolation, immutable retries/conflicts, sharing preservation, end/sample
-   races and late buffered uploads. Production remains disabled; local hardware uploads are connected.
+   races and late buffered uploads. Online opt-in is introduced separately in 9F.
 3. **9C — implemented locally:** tap toggle and recording sign, serialized
    capture, durable SQLite journal/outbox and restart policy. JVM tests cover
    OFF/stale rejection, swipe identity preservation, rollback, capacity/failures
@@ -243,6 +247,12 @@ results and remaining limits.
    reach the existing dashboard; compare local/cloud counts, gaps and identifiers.
    Exercise four-surfer live views/logs and prolonged interruptions with measured
    queue sizes and latency. Production deployment requires its separate review.
+6. **9F — online configuration:** explicit project-bound backend uploads, pinned
+   HTTPS hub endpoints, Google Auth and configurable function region. The
+   [backend guide](../cloud/README.md#online-deployment) records deployment status;
+   the [hub verification](../raspberry_pi_hub/README.md#verification) owns actual
+   hardware readback and remaining checks. Deployment alone does not prove live
+   sensor delivery or browser rendering.
 
 The [synthetic exchange](fixtures/controller-offline.json) shows creation,
 samples, stop while offline, then server acknowledgments after reconnection. It
