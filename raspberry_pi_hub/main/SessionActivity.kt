@@ -53,6 +53,10 @@ class SessionActivity : ComponentActivity() {
     private lateinit var mockControls: LinearLayout
     private lateinit var simulatorSwitch: Switch
     private lateinit var sensorStatus: TextView
+    private lateinit var syncStatus: TextView
+    private lateinit var signIn: Button
+    private lateinit var signOut: Button
+    private val hub get() = application as HubApplication
     private lateinit var selection: SensorSelection
     private lateinit var sensorPicker: SensorPicker
     private var sensorServiceRequested = false
@@ -94,6 +98,7 @@ class SessionActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, sessionBack)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
+        hub.synchronization?.onChange = ::renderSync
         glasses = MaverickDisplay(this,
             { input -> runOnUiThread { controller.sideInput(input, now()) } },
             onBatteryChanged = { controller.updateGlassesBattery(it) },
@@ -173,6 +178,22 @@ class SessionActivity : ComponentActivity() {
             sensorServiceRequested = false
             withBluetoothPermission { ensureSensors() }
         })
+        syncStatus = label("Local recording", 13f).apply {
+            minLines = 4; maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        displayPanel.addView(syncStatus)
+        signIn = button("Sign in surfer") { showSignIn() }
+        signOut = button("Sign out surfer") {
+            if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
+                controller.setAccountBusy(true)
+                hub.synchronization?.signOut { controller.setAccountBusy(false); renderSync() }
+            }
+        }
+        displayPanel.addView(signIn)
+        displayPanel.addView(signOut)
+        displayPanel.addView(button("Retry held uploads") { hub.synchronization?.retryHeld() }.apply {
+            visibility = if (hub.synchronization == null) View.GONE else View.VISIBLE
+        })
 
         summary = label("Ready", 21f).apply { setTypeface(typeface, Typeface.BOLD) }
         controls.addView(summary)
@@ -225,7 +246,7 @@ class SessionActivity : ComponentActivity() {
         start.visibility = if (state.active) View.GONE else View.VISIBLE
         next.visibility = if (state.active) View.VISIBLE else View.GONE
         end.visibility = if (state.active) View.VISIBLE else View.GONE
-        start.isEnabled = !state.recordingBusy
+        start.isEnabled = !state.recordingBusy && !state.accountBusy
         next.isEnabled = !state.recordingBusy && state.endRequestedAtMillis == null
         end.isEnabled = !state.recordingBusy
         mockControls.visibility = if (state.simulatorEnabled) View.VISIBLE else View.GONE
@@ -249,6 +270,45 @@ class SessionActivity : ComponentActivity() {
             endDialog = null
         }
         scheduleMock()
+        renderSync()
+    }
+
+    private fun renderSync() {
+        if (destroyed) return
+        val sync = hub.synchronization
+        val account = hub.controllerAuth?.current
+        syncStatus.text = if (sync == null) "Local recording · synchronization is not configured" else
+            "${account?.email ?: "No surfer signed in"}\n${sync.status.message}\n${sync.status.pending} pending local records"
+        signIn.visibility = if (sync == null) View.GONE else View.VISIBLE
+        signOut.visibility = if (account == null) View.GONE else View.VISIBLE
+        val enabled = !controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy
+        signIn.isEnabled = enabled
+        signOut.isEnabled = enabled
+    }
+
+    private fun showSignIn() {
+        if (controller.state.active || controller.state.recordingBusy || controller.state.accountBusy) return
+        val sync = hub.synchronization ?: return
+        val email = EditText(this).apply {
+            hint = "Surfer email"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            isSaveEnabled = false
+        }
+        val password = EditText(this).apply {
+            hint = "Password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), 0, dp(24), 0); addView(email); addView(password) }
+        AlertDialog.Builder(this).setTitle("Sign in surfer").setView(fields)
+            .setNegativeButton("Cancel", null).setPositiveButton("Sign in") { _, _ ->
+                if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
+                    controller.setAccountBusy(true)
+                    sync.signIn(email.text.toString().trim(), password.text.toString()) { success ->
+                        controller.setAccountBusy(false)
+                        if (success) ControllerSyncJob.schedule(this)
+                        renderSync()
+                    }
+                }
+            }.setOnDismissListener { password.text.clear() }.show()
     }
 
     private fun showEndDialog() {
@@ -351,6 +411,7 @@ class SessionActivity : ComponentActivity() {
     override fun onDestroy() {
         destroyed = true
         controller.onChange = {}
+        hub.synchronization?.onChange = {}
         handler.removeCallbacksAndMessages(null)
         endDialog?.dismiss()
         sensorPicker.close()

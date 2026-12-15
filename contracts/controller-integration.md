@@ -84,8 +84,9 @@ and explicit provenance, and are never uploaded as real rider measurements.
 4. Delete/mark synchronized **only the IDs explicitly acknowledged after server
    commit**, in a local transaction. A timeout after server commit means retry
    the same request. A socket write or HTTP response without a valid receipt is
-   not an acknowledgment. Retention of acknowledged local history is a separate
-   configurable policy; unacknowledged rows are never evicted silently.
+   not an acknowledgment. The 9D default consumes acknowledged local payloads
+   and fully synchronized ended metadata atomically, releasing local capacity;
+   the dashboard retains cloud history. Unacknowledged rows are never evicted.
 5. On 401 refresh/re-authenticate as the original owner. On 403 stop that owner's
    uploads and retain data. On 409/422 quarantine the conflicting/invalid request,
    report it and retain its data; avoid an infinite immediate retry loop. Other
@@ -119,6 +120,9 @@ required on every operation/retry; the application owner UUID comes from the
 server mapping. Coach/admin authority cannot upload. No credentials are added to
 the Pi or repository in 9B. Surfer sign-in versus dedicated device pairing remains
 a production decision; do not extend the emulator gate to production to bypass it.
+Checkpoint 9D implements this provisional surfer sign-in for configured debug
+builds only, with private Keystore-encrypted tokens and no persisted password.
+Queued requests remain bound to their original owner across account changes.
 
 The path/session IDs and each sample's session ID must match. A successful batch
 is atomic: all records are accepted or identical existing records, with a receipt
@@ -168,7 +172,7 @@ upload failure must not prevent telemetry recording or trigger recursive logs.
 | Pi authentication | Local prototype: verified surfer sign-in. Before production, confirm surfer sign-in or trusted per-device pairing/assignment, refresh/revocation, shared-Pi switching and offline ownership. No service-account key in the app. |
 | New tap after Stop | Proposed new session UUID; no resume of a closed recording. |
 | Crash/power loss | Proposed OFF at restart and interrupted end at last durable sample; verify journal recovery and retained queue. |
-| Local storage | 9C uses native SQLite, bounded capture work, retained-data budgets and a disk reserve; verify actual capacity/power-loss behavior on the Pi. Acknowledged retention remains pending. |
+| Local storage | Native SQLite retains pending data; 9D consumes acknowledged payloads transactionally and keeps cloud history. Verify real capacity/power-loss behavior and native runtime on the Pi. |
 | Gesture delivery | Confirm SDK physical tap/swipe mapping and debounce using wearer tests; older active tap/long-tap behavior changes. |
 | Sensor fields | Confirm `heading_deg` reference/mounting, heel/trim signs, integer `cog_deg` compatibility and unavailable BPM representation. Do not silently round or rename fields to fit. |
 | Motion | Confirm per-event timing, source clock and units for vectors; nullable nanosecond clock remains a decimal string. |
@@ -198,9 +202,12 @@ remains pending.
    power-loss and Activity/service lifecycle verification are pending. The
    [hub guide](../raspberry_pi_hub/README.md#local-recording-and-pending-uploads)
    owns temporary owner configuration and current implementation limits.
-4. **9D — Pi synchronization:** implement bounded authenticated replay; verify
-   offline start/stop, Wi-Fi reconnect during recording and after Stop, response
-   loss after commit, worker restarts, account switching and unchanged IDs/times.
+4. **9D — implemented locally:** authenticated emulator replay with immutable
+   persisted request bodies, exact receipt validation, token refresh, account
+   isolation, held requests and restart-safe retry delays. JVM and Kotlin/Firebase
+   checks cover offline Stop, response loss after commit, queue reopen, uploads
+   after server end and account switching. Android Keystore, native background
+   job scheduling and actual Wi-Fi timing remain pending device verification.
 5. **9E — real end-to-end review:** wearer gestures and physical sensor readings
    reach the existing dashboard; compare local/cloud counts, gaps and identifiers.
    Exercise four-surfer live views/logs and prolonged interruptions with measured

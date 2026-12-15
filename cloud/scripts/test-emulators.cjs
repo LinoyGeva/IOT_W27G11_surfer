@@ -19,6 +19,7 @@ config.emulators = {
   singleProjectMode: true,
 };
 const generated = resolve(root, ".firebase-test.generated.json");
+const controller = process.argv.includes("--controller");
 writeFileSync(generated, JSON.stringify(config, null, 2));
 try {
   const result = spawnSync(
@@ -32,7 +33,9 @@ try {
       generated,
       "--only",
       "auth,firestore,functions,hosting",
-      "node --test --test-concurrency=1 tests/*.test.cjs",
+      controller
+        ? "node scripts/controller-emulator-test.cjs"
+        : "node --test --test-concurrency=1 tests/*.test.cjs",
     ],
     { stdio: "inherit", cwd: resolve(__dirname, "..") },
   );

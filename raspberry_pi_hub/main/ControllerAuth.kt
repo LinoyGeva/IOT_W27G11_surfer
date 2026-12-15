@@ -1,0 +1,72 @@
+package org.aerovision.hub
+
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.UUID
+
+data class ControllerAccount(val uid: String, val ownerId: String, val email: String,
+                             val idToken: String, val refreshToken: String, val expiresAt: Long) {
+    override fun toString() = "ControllerAccount(ownerId=$ownerId)"
+}
+interface ControllerCredentials {
+    fun load(): ControllerAccount?
+    fun save(account: ControllerAccount)
+    fun clear()
+}
+class ControllerAuthError : Exception("Sign in again with the original verified surfer account.")
+class ControllerUnavailable(val retryAfterMillis: Long) : java.io.IOException("Authentication temporarily unavailable")
+
+/** Firebase REST client for the local emulator only. Network calls run on the sync worker. */
+class ControllerAuth(private val endpoints: ControllerEndpoints, private val http: ControllerTransport,
+                     private val credentials: ControllerCredentials,
+                     private val clock: () -> Long = System::currentTimeMillis) {
+    @Volatile var current: ControllerAccount? = runCatching { credentials.load() }.getOrNull()
+        private set
+    fun signIn(email: String, password: String): ControllerAccount {
+        val result = http.send("POST", endpoints.auth + "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key",
+            JSONObject().put("email", email).put("password", password).put("returnSecureToken", true).toString(), null, false)
+        if (result.status != 200) {
+            if (result.status == 429 || result.status >= 500) throw ControllerUnavailable(result.retryAfterMillis)
+            throw ControllerAuthError()
+        }
+        val data = JSONObject(result.body)
+        val verified = verify(data.getString("idToken"))
+        val account = ControllerAccount(data.getString("localId"), verified.first, verified.second,
+            data.getString("idToken"), data.getString("refreshToken"), expiry(data.getString("expiresIn")))
+        credentials.save(account); current = account
+        return account
+    }
+    fun token(ownerId: String, force: Boolean = false): String {
+        val saved = current ?: throw ControllerAuthError()
+        if (saved.ownerId != ownerId) throw ControllerAuthError()
+        if (!force && saved.expiresAt - clock() > 60_000) return saved.idToken
+        val result = http.send("POST", endpoints.auth + "/securetoken.googleapis.com/v1/token?key=demo-key",
+            "grant_type=refresh_token&refresh_token=${URLEncoder.encode(saved.refreshToken, "UTF-8")}", null, true)
+        if (result.status != 200) {
+            if (result.status == 429 || result.status >= 500) throw ControllerUnavailable(result.retryAfterMillis)
+            throw ControllerAuthError()
+        }
+        val data = JSONObject(result.body)
+        if (data.getString("user_id") != saved.uid) throw ControllerAuthError()
+        val verified = verify(data.getString("id_token"))
+        if (verified.first != ownerId) throw ControllerAuthError()
+        val refreshed = saved.copy(idToken = data.getString("id_token"), refreshToken = data.getString("refresh_token"),
+            expiresAt = expiry(data.getString("expires_in")))
+        credentials.save(refreshed); current = refreshed
+        return refreshed.idToken
+    }
+    fun signOut() { credentials.clear(); current = null }
+    private fun verify(token: String): Pair<String, String> {
+        val result = http.send("GET", endpoints.api + "/me", null, token, false)
+        if (result.status != 200) {
+            if (result.status == 429 || result.status >= 500) throw ControllerUnavailable(result.retryAfterMillis)
+            throw ControllerAuthError()
+        }
+        val data = JSONObject(result.body)
+        if (data.get("email_verified") != true || data.getJSONObject("user").getString("user_type") != "surfer") throw ControllerAuthError()
+        val id = data.getJSONObject("user").getString("user_id")
+        require(UUID.fromString(id).toString() == id)
+        return id to data.getString("email")
+    }
+    private fun expiry(seconds: String): Long = clock() + seconds.toLong().coerceIn(1, 86400) * 1000
+}

@@ -10,9 +10,14 @@ also accepts color and brightness together for the future settings UI.
 | --- | --- | --- | --- |
 | `simulatorEnabled` | `false` | `true`, `false`; live sensors by default. The PU **Mock data** switch overrides it in memory; enabled means synthetic metrics on both displays and stops sensor acquisition. No simulation banner is rendered. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SIMULATOR_ENABLED` |
 | `speedUnit` | `km/h` | `km/h` or `knots`, displayed as `km/h` or `kts`. One internal speed in m/s; multiply by 3.6 or 3600/1852 for display. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SPEED_UNIT`; `main/SessionController.kt` |
-| `recordingOwnerId` | Empty | Temporary public lowercase surfer application UUID for local live recording. Empty blocks live Start; synthetic recordings use their isolated owner. Not an authentication token; replace with authenticated assignment in 9D. | `build.gradle.kts` → `BuildConfig.RECORDING_OWNER_ID` |
+| `recordingOwnerId` | Empty | Temporary public lowercase surfer application UUID for local live recording. Fallback for capture-only builds; signed-in surfer mapping takes precedence. Empty blocks live Start if no cached signed-in owner exists. Not an authentication token. | `build.gradle.kts` → `BuildConfig.RECORDING_OWNER_ID` |
+| `controllerHost` | Empty | Debug-only local Firebase Emulator host: `10.0.2.2`, localhost/loopback or a canonical private IPv4 address. Empty disables sync. Release builds always disable it. Rebuild to change. | `build.gradle.kts` → `BuildConfig.CONTROLLER_HOST` |
+| Sync pass / poll | 4 operations / 2 s | One serial network worker; network events wake it. Persistent Android jobs provide background recovery subject to OS scheduling. | `main/ControllerSync.kt`; `ControllerSyncJob.kt` |
+| Upload batch | 50 records / 128 KiB | One stream per immutable persisted request; split at either bound. | `main/RecordingUploads.kt`; controller contract |
+| Network request limits | 10 s connect/read / 256 KiB response | Bounded HTTP requests; redirects are not followed and tokens stay in headers. | `main/ControllerHttp.kt` |
+| Sync retry | 0.75–60 s | Backoff starts at a 1 s base and doubles, with jitter 0.75–1.25 and a 60 s cap. Server Retry-After (up to 24 hours) is persisted and takes precedence. | `main/ControllerSync.kt`; `ControllerHttp.kt` |
 | Tap debounce | 350 ms | Ignore a tap arriving within this interval after a tap/swipe; long tap never controls recording. Physical SDK delivery still requires testing. | `main/SessionController.kt` → `TAP_DEBOUNCE_MILLIS` |
-| Local sample/session capacity | 100,000 samples / 1,000 sessions | Bounds retained local data; reaching either stops/refuses capture without deleting pending rows. Rebuild to change. | `main/RecordingStore.kt` constructor defaults |
+| Local sample/session capacity | 100,000 samples / 1,000 sessions | Bounds pending local data; acknowledged payloads/finished metadata are consumed atomically, freeing capacity. Reaching a bound stops/refuses capture without evicting pending rows. Rebuild to change. | `main/RecordingStore.kt` constructor defaults |
 | Local sample payload budget | 64 MiB | Sum of retained sample JSON bytes, excluding database/index overhead and start/end intents. Stop intents remain permitted at the sample budget. | `main/RecordingStore.kt` → `maxSampleBytes` |
 | Disk reserve | 8 MiB | Refuse Start/new samples below this free-space threshold; Stop/recovery can use the reserve. External disk failure can still prevent a journal commit. | `main/RecordingWorker.kt` → `RESERVED_BYTES` |
 | Queued disk samples | 256 | Bounds in-flight sample work; overflow stops recording and retains committed data. Control writes retain queue space. | `main/RecordingWorker.kt` → `maxQueuedSamples` |
@@ -50,7 +55,7 @@ Other configuration remains pending:
 | --- | --- |
 | Devices | Multi-rider assignment and device ownership across hubs |
 | Telemetry | Persistence/upload sample contract and device-origin timestamps |
-| Storage and sync | Acknowledged-data retention, authentication, upload interval and public endpoint; current local capacity limits are above |
+| Storage and sync | Production device authentication/assignment and deployment endpoint; current emulator limits/retention are in the hub guide |
 | Motion | Calibration, sampling rate and analysis window |
 
 For each parameter, record its name, purpose, value/default, units, source location and whether a change requires restart or rebuild. Secrets are documented separately through the component templates.

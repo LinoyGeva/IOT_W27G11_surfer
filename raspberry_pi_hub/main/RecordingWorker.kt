@@ -19,10 +19,11 @@ class RecordingWorker(private val open: () -> RecordingStore,
                       private val wallClock: () -> Instant = Instant::now,
                       private val monotonicClock: () -> Long = System::nanoTime,
                       private val freeBytes: () -> Long = { Long.MAX_VALUE },
-                      private val maxQueuedSamples: Int = 256) : RecordingActions, Closeable {
+                      private val maxQueuedSamples: Int = 256,
+                      private val onPending: () -> Unit = {}) : RecordingActions, Closeable {
     private val executor = Executors.newSingleThreadExecutor()
     private val queuedSamples = AtomicInteger()
-    private var store: RecordingStore? = null
+    @Volatile private var store: RecordingStore? = null
     private var active: LocalRecording? = null
     @Volatile private var acceptingId: String? = null
     @Volatile private var fault: String? = null
@@ -44,7 +45,10 @@ class RecordingWorker(private val open: () -> RecordingStore,
                 requireSpace()
                 val ownerId = if (mode == RecordingMode.SYNTHETIC) SYNTHETIC_OWNER else owner()
                 check(ownerId.isNotEmpty()) { "Configure a surfer before starting a live recording" }
-                store!!.start(ownerId, mode, at, mono).also { active = it; acceptingId = it.sessionId }
+                store!!.start(ownerId, mode, at, mono).also {
+                    active = it; acceptingId = it.sessionId
+                    if (mode == RecordingMode.LIVE) runCatching { onPending() }
+                }
             }
             dispatch { done(result) }
         }
@@ -59,6 +63,7 @@ class RecordingWorker(private val open: () -> RecordingStore,
                 check(session.sessionId == sessionId)
                 store!!.stop(sessionId, receptionTime(session, stopNanos))
                 active = null
+                if (session.mode == RecordingMode.LIVE) runCatching { onPending() }
             }
             if (result.isFailure) fail("Unable to save recording stop; data is retained for recovery.")
             dispatch { done(result) }
@@ -79,6 +84,7 @@ class RecordingWorker(private val open: () -> RecordingStore,
                 if (session != null && session.sessionId == sessionId) {
                     requireSpace()
                     store!!.append(session, stream, receptionTime(session, monotonicNanos), fields)
+                    if (session.mode == RecordingMode.LIVE) runCatching { onPending() }
                 }
             } catch (_: Exception) {
                 fail("Unable to save sensor data; recording stopped and pending data retained.")
@@ -105,6 +111,7 @@ class RecordingWorker(private val open: () -> RecordingStore,
         executor.execute { store?.close() }
         executor.shutdown()
     }
+    fun storeForSync(): RecordingStore? = store
     companion object {
         const val SYNTHETIC_OWNER = "00000000-0000-4000-8000-000000000999"
         const val RESERVED_BYTES = 8L * 1024 * 1024

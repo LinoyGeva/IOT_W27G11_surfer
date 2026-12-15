@@ -55,6 +55,7 @@ data class SessionUiState(
     val active: Boolean = false,
     val recordingId: String? = null,
     val recordingBusy: Boolean = false,
+    val accountBusy: Boolean = false,
     val recordingError: String? = null,
     val sessionNumber: Int = 0,
     val startedAtMillis: Long? = null,
@@ -113,7 +114,7 @@ class SessionController(
     }
 
     fun start(nowMillis: Long) {
-        if (state.active || state.recordingBusy) return
+        if (state.active || state.recordingBusy || state.accountBusy) return
         val mode = if (state.simulatorEnabled) RecordingMode.SYNTHETIC else RecordingMode.LIVE
         if (recording != null) {
             update(state.copy(recordingBusy = true, recordingError = null))
@@ -190,7 +191,7 @@ class SessionController(
     }
 
     fun sideInput(input: SideInput, nowMillis: Long) {
-        if (state.recordingBusy) return
+        if (state.recordingBusy || state.accountBusy) return
         if (input != SideInput.TAP) expireEndConfirmation(nowMillis)
         when (input) {
             SideInput.TAP -> {
@@ -215,6 +216,10 @@ class SessionController(
         }
         if (enabled != state.simulatorEnabled) update(state.copy(simulatorEnabled = enabled, metrics = UiMetrics(),
             sensors = SensorAvailability(), inputGeneration = state.inputGeneration + 1))
+    }
+    fun setAccountBusy(busy: Boolean) {
+        check(!busy || !state.active && !state.recordingBusy)
+        update(state.copy(accountBusy = busy))
     }
 
     // The sole synthetic input boundary. Late ticks cannot repopulate disabled/ended sessions.

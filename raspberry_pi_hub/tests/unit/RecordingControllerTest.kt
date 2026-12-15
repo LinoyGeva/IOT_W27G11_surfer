@@ -7,6 +7,17 @@ import org.junit.Test
 import java.time.Instant
 
 class RecordingControllerTest {
+    @Test fun accountChangesBlockStartAndCannotBeginWhileRecording() {
+        val controller = SessionController()
+        controller.setAccountBusy(true)
+        controller.start(0)
+        controller.sideInput(SideInput.TAP, 1000)
+        assertFalse(controller.state.active)
+        controller.setAccountBusy(false)
+        controller.start(2000)
+        assertTrue(controller.state.active)
+        assertThrows(IllegalStateException::class.java) { controller.setAccountBusy(true) }
+    }
     private class Actions : RecordingActions {
         lateinit var started: (Result<LocalRecording>) -> Unit
         lateinit var stopped: (Result<Unit>) -> Unit

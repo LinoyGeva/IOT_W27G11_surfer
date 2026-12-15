@@ -20,8 +20,10 @@ Controller integration proceeds in separate review checkpoints defined by the
 Checkpoint 9A records the handoff and payload schemas. Checkpoint 9B implements
 authenticated start/end/sample ingestion in the demo emulators. Checkpoint 9C
 adds Pi tap-controlled recording and a durable local outbox, verified with JVM
-and on-disk SQLite checks. Hardware is unavailable; Pi synchronization and
-physical/Wi-Fi verification remain later checkpoints. Keep web/UI work as a
+and on-disk SQLite checks. Checkpoint 9D adds authenticated local-emulator sync,
+verified with Kotlin/Firebase replay and account-switch checks. Hardware is
+unavailable; native runtime, physical gestures and real Wi-Fi verification remain
+later checkpoints. Keep web/UI work as a
 separate continuing workstream.
 
 ## Configuration

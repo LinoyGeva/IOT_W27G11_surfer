@@ -3,7 +3,8 @@
 The native Android application integrates **live Garmin HRM + Vakaros Atlas data
 with the Maverick HUD**, extending the session UI from `ab0c7f1` with a fifth metrics page. An optional
 explicit simulator remains available. Checkpoint 9C adds durable local recording
-and tap-to-start/stop. Upload/authentication workers are not implemented yet.
+and tap-to-start/stop. Checkpoint 9D adds authenticated, recoverable uploads to the
+local Firebase Emulators in configured debug builds. Production uploads remain off.
 The PU is the Android Pi screen; the coach Flutter client remains a separate
 component. The [controller contract](../contracts/controller-integration.md)
 owns the shared lifecycle and backend boundary. Hardware is currently unavailable;
@@ -218,17 +219,19 @@ start and advanced with Android elapsed-realtime nanoseconds, preserving order
 across wall-clock changes. The current BLE adapter supplies millisecond elapsed
 reception times; this is not sensor observation timing. Clock synchronization,
 reference/sign conventions and real device timing still need teammate verification.
-Queue rows retain owner, input mode and exact payload through restart. No row is
-deleted or acknowledged in 9C: authenticated upload/retry and acknowledgment
-handling belong to 9D. Wi-Fi has no influence on local recording.
+Queue rows retain owner, input mode and exact payload through restart. The 9D
+uploader clears only fully acknowledged operations, in one local transaction.
+Wi-Fi has no influence on local recording; synchronization is described below.
 
-For local live integration, rebuild with `-PrecordingOwnerId=SURFER_APPLICATION_UUID`
-from a registered surfer's backend `/me` result. This public UUID is a temporary
-local configuration, not authentication; do not put Firebase credentials in it.
-Without an owner, live Start reports an error and records nothing. Mock data can
-be reviewed without a real owner, using its separate synthetic identity. The
-future uploader must match the original owner to the authenticated identity.
-Existing local recordings are never relabeled by a different build/owner.
+With local synchronization configured, sign in to a verified surfer account
+created through the emulator dashboard. Its server-mapped application UUID owns
+new live recordings and remains cached for offline recording. Account changes
+are allowed only while recording is OFF; existing queued records keep their
+original owner. `-PrecordingOwnerId=SURFER_APPLICATION_UUID` remains an optional
+public fallback for capture-only builds, not authentication or upload authority.
+Without a signed-in or explicitly configured owner, live Start reports an error
+and records nothing. Mock recordings retain their separate synthetic identity
+and are never selected for upload.
 
 Storage/session/sample budgets, queue bounds and reserved disk space are owned by
 [Parameters](../Parameters/README.md). Capacity/write/queue failures stop capture
@@ -238,11 +241,63 @@ the open journal remains for recovery on the next launch. Do not clear app data 
 uninstall the app when pending recordings must be retained. No service key or
 private telemetry is placed in Git or Android backup.
 
+## Emulator synchronization
+
+Rebuild/install the **debug** app with `-PcontrollerHost=10.0.2.2` for an Android
+emulator, or a canonical private IPv4 address of the development Mac for the Pi.
+`localhost`/`127.0.0.1` work with appropriate adb reverse forwarding. Start the
+[Firebase Emulators](../cloud/README.md#run-locally) on that development machine.
+Auth/Functions must be reachable at their configured local ports; a real device
+may need emulator binding/firewall configuration, which has not been tested here.
+The default host is empty (sync disabled), and release builds never enable sync.
+Only the two demo project paths and local/private hosts are accepted. Cleartext
+networking is enabled only by the debug manifest for these local emulators.
+Production still requires the separate device-authentication/deployment review.
+
+Use **Sign in surfer**, then record normally. The worker verifies email/role and
+the backend owner mapping before caching the account. Passwords are not retained;
+ID/refresh tokens use private [Android Keystore](https://developer.android.com/privacy-and-security/keystore)
+AES-GCM storage scoped to the configured endpoint. Refresh uses the
+[Firebase Auth REST API](https://firebase.google.com/docs/reference/rest/auth)
+and revalidates the same surfer. No admin key is used. A lost/unreadable credential
+requires sign-in again, while queued recording data stays intact. Sign out stops
+that identity's uploads without clearing its queue. Switching surfers uploads
+only the newly signed-in surfer's records.
+
+`RecordingUploads` persists each immutable request body and its ordered record
+membership before the first HTTP attempt. Single-stream batches respect both the
+record count and byte limits. Start is acknowledged before samples; buffered
+samples remain valid after a stopped session. HTTP runs on a separate serial
+worker without holding recording locks. Every successful response must match the
+request's session/operation or batch/stream and acknowledge exactly all submitted
+IDs, without omission, overlap or duplicates. Malformed responses retain the
+original request for retry. Timeout/lost responses retry unchanged IDs and bodies.
+
+After a valid server receipt, one SQLite transaction consumes those outbox rows,
+releases their sample budget and discards the request. Fully synchronized ended
+session metadata is also removed; open capture metadata stays until Stop. There
+is no deletion before valid acknowledgment, and local acknowledgment rollback
+keeps the original intent. The backend retains its immutable retry receipts.
+This is the default local retention policy: pending data is retained until sync;
+acknowledged history is available through the dashboard.
+
+Network availability wakes the worker; a periodic fallback drains bounded passes.
+Android JobScheduler also persists a network-constrained job so pending data can
+resume after process restart/reboot. Android can defer jobs; physical reconnect,
+background timing and power behavior require later device verification. Network
+errors/5xx/429 use bounded exponential backoff with jitter. Retry-After deadlines
+are persisted and survive restarts/network changes. Revoked/forbidden credentials
+hold that owner's uploads for sign-in. Conflicting/invalid requests hold their
+session while other sessions can continue. **Retry held uploads** explicitly
+retries unchanged data for the signed-in owner after review; it does not edit or
+delete samples. The PU shows account, synchronization state and pending count in
+reserved space. Capture errors remain separate from network/authentication status.
+
 ## Verification
 
-Checkpoint 9C passed **50 JVM tests**, debug/release APK builds and compilation of
-the Android test APK locally. Lint reported **0 errors and 30 warnings** (platform,
-existing UI/style/dependency notices and test dependency version notices). The
+Checkpoint 9D passed **64 local JVM tests**, debug/release APK builds and
+compilation of the Android test APK. Lint reported **0 errors and 33 warnings**
+(platform/UI/style/dependency notices). The
 JVM suite uses on-disk SQLite through a test-only
 [SQLite JDBC driver](https://github.com/xerial/sqlite-jdbc/releases/tag/3.51.3.0);
 Android ships its native SQLite API, with no JDBC dependency. Tests cover atomic
@@ -253,8 +308,29 @@ commit-driven indicator state, tap/swipe behavior and wall-clock changes.
 Five Kotlin-generated start/end/HR/Atlas/motion payloads in ignored
 `build/reports/recording-contract.json` also passed the shared JSON schemas.
 
-The Android SQLite reopen test and updated software UI/physical integration tests
-compile but were **not run**: the Pi/glasses/sensors are unavailable. True
+Sync tests additionally cover lost responses, durable request bodies, malformed
+receipts, acknowledgment rollback, payload splitting, account/synthetic isolation,
+refresh and reauthorization, persistent Retry-After, held-session recovery,
+header-only auth, redirect refusal, bounded responses and capture during HTTP.
+
+With `JAVA_HOME`, `ANDROID_HOME` and `GRADLE_USER_HOME` set as in Build and run,
+run from the repository root:
+
+```sh
+npm --prefix cloud run test:controller
+```
+
+This opt-in Kotlin/Firebase integration test passed against the isolated
+`demo-aerovision-test` Auth/Functions/Firestore stack. It uses disposable synthetic
+accounts and a temporary SQLite queue, tests actual sign-in/refresh, offline
+capture/Stop, uploads after server end, response loss after real server commit,
+queue reopen, full history readback and account switching. It resets only the
+test project's data, and never logs tokens/passwords. The normal JVM suite skips
+this one test unless invoked by that guarded harness. Full backend regression
+and shared contract checks are documented in their component guides.
+
+The Android SQLite/Keystore tests and updated software UI/physical integration
+tests compile but were **not run**: the Pi/glasses/sensors are unavailable. True
 power-loss durability, Android service/process lifecycle, physical gesture
 mapping/debounce and sustained storage throughput remain pending. Later run
 `connectedDebugAndroidTest` for software tests, then the opt-in physical commands

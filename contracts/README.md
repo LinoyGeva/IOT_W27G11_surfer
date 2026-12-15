@@ -16,7 +16,8 @@ proposed defaults and staged implementation. Its proposed
 the [synthetic exchange](fixtures/controller-offline.json) demonstrates stopping
 offline and acknowledging buffered records afterward. Checkpoint 9B validates these
 wire shapes on the demo-emulator upload API. Checkpoint 9C implements the Pi's
-local recorder/outbox; its upload worker is pending. Kotlin-generated synthetic
+local recorder/outbox; 9D adds authenticated emulator synchronization with
+persisted requests and receipt-checked consumption. Kotlin-generated synthetic
 start/end/sample payloads are checked against these same schemas.
 Production upload routes remain absent. The contract test loader
 resolves both schemas locally without network access. Runtime ownership,

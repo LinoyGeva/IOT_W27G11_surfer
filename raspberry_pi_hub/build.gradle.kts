@@ -41,6 +41,13 @@ val recordingOwnerId = providers.gradleProperty("recordingOwnerId").getOrElse(""
         "recordingOwnerId must be a lowercase application surfer UUID"
     }
 }
+val controllerHost = providers.gradleProperty("controllerHost").getOrElse("").also {
+    val address = it.split('.').mapNotNull(String::toIntOrNull)
+    require(it.isEmpty() || it == "localhost" || address.size == 4 && address.joinToString(".") == it && address.all { part -> part in 0..255 } &&
+        (address[0] in listOf(127, 10) || address.take(2) == listOf(192,168) || address[0] == 172 && address[1] in 16..31)) {
+        "controllerHost must be localhost or a private emulator IP, without credentials or a URL path"
+    }
+}
 val hudColor = providers.gradleProperty("hudColor").getOrElse("#FFBF00").also {
     require(it.matches(Regex("#[0-9a-fA-F]{6}"))) { "hudColor must be #RRGGBB" }
 }
@@ -81,6 +88,7 @@ android {
         buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
         buildConfigField("String", "SPEED_UNIT", "\"$speedUnit\"")
         buildConfigField("String", "RECORDING_OWNER_ID", "\"$recordingOwnerId\"")
+        buildConfigField("String", "CONTROLLER_HOST", "\"$controllerHost\"")
         buildConfigField("String", "HUD_COLOR", "\"$hudColor\"")
         buildConfigField("int", "HUD_BRIGHTNESS", hudBrightness.toString())
     }

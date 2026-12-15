@@ -679,7 +679,9 @@ Run `npm test` for the isolated emulator scenario: create offline payloads, subm
 start/end, then accept the three buffered sample streams and read them through
 the dashboard history API. Further cases cover lost-response retries, races,
 conflicts and revoked access. These are synthetic backend checks; they do not
-exercise a Pi disk, physical gestures or actual Wi-Fi interruption.
+exercise a Pi disk, physical gestures or actual Wi-Fi interruption. Checkpoint 9D
+also passes the guarded Kotlin-to-Firebase replay harness; its run command and
+coverage live in the [hub verification guide](../raspberry_pi_hub/README.md#verification).
 
 This collection mapping remains an application proposal until the controller
 teammate confirms it. Firestore has no relational foreign keys; backend writes

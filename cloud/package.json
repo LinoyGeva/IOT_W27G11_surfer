@@ -13,6 +13,7 @@
     "seed:live": "node scripts/seed-live.cjs",
     "emulators": "npm run build && firebase emulators:start --project demo-aerovision --config ../firebase.json --only auth,firestore,functions,hosting",
     "test": "npm run build && node scripts/test-emulators.cjs",
+    "test:controller": "npm run build && node scripts/test-emulators.cjs --controller",
     "provision-admin": "node lib/provision-admin.js",
     "seed:history": "node scripts/seed-history.cjs",
     "seed:logs": "node scripts/seed-logs.cjs"

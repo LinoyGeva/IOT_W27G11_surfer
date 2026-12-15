@@ -20,7 +20,7 @@ data class PendingRecord(val operationId: String, val sessionId: String, val own
 data class RecordingStats(val sessions: Long, val pending: Long, val sampleBytes: Long)
 
 /** All access belongs to the recorder's one worker. No network or UI dependency. */
-class RecordingStore(private val database: RecordingDatabase,
+class RecordingStore(internal val database: RecordingDatabase,
                      private val maxSamples: Long = 100_000,
                      private val maxSampleBytes: Long = 64L * 1024 * 1024,
                      private val maxSessions: Long = 1_000) : Closeable {
@@ -35,9 +35,10 @@ class RecordingStore(private val database: RecordingDatabase,
         database.execute("""CREATE TABLE IF NOT EXISTS recording_usage (
             id INTEGER PRIMARY KEY CHECK(id=1), samples INTEGER NOT NULL, bytes INTEGER NOT NULL)""")
         database.execute("INSERT OR IGNORE INTO recording_usage VALUES (1,0,0)")
+        RecordingUploads.createTables(database)
     }
 
-    fun start(ownerId: String, mode: RecordingMode, at: Instant, monotonicNanos: Long): LocalRecording {
+    @Synchronized fun start(ownerId: String, mode: RecordingMode, at: Instant, monotonicNanos: Long): LocalRecording {
         require(UUID.fromString(ownerId).toString() == ownerId) { "A configured surfer UUID is required" }
         val session = LocalRecording(UUID.randomUUID().toString(), ownerId, mode, at, monotonicNanos)
         database.transaction {
@@ -55,7 +56,7 @@ class RecordingStore(private val database: RecordingDatabase,
         return session
     }
 
-    fun append(session: LocalRecording, stream: String, receivedAt: Instant, fields: Map<String, Any?>): String {
+    @Synchronized fun append(session: LocalRecording, stream: String, receivedAt: Instant, fields: Map<String, Any?>): String {
         require(stream in listOf("atlas", "heart_rate", "motion"))
         require(fields.keys.none { it in listOf("sample_id", "session_id", "received_at", "uploaded_at") })
         val sampleId = UUID.randomUUID().toString()
@@ -85,7 +86,7 @@ class RecordingStore(private val database: RecordingDatabase,
         return sampleId
     }
 
-    fun stop(sessionId: String, at: Instant, reason: String = "user_stop") = database.transaction {
+    @Synchronized fun stop(sessionId: String, at: Instant, reason: String = "user_stop") = database.transaction {
         require(reason in listOf("user_stop", "process_interrupted", "storage_error"))
         val saved = database.query("SELECT started_at,ended_at,latest_at,end_reason FROM recordings WHERE session_id=?", sessionId).single()
         if (saved[1] != null) {
@@ -97,18 +98,18 @@ class RecordingStore(private val database: RecordingDatabase,
     }
 
     /** Runs once on worker startup; never silently resumes capture. */
-    fun recover(): Int = database.transaction {
+    @Synchronized fun recover(): Int = database.transaction {
         val interrupted = database.query("SELECT session_id,started_at,latest_at FROM recordings WHERE ended_at IS NULL")
         interrupted.forEach { row -> closeRecording(row[0]!!, Instant.parse(row[2] ?: row[1]), "process_interrupted") }
         interrupted.size
     }
 
-    fun failRecording(sessionId: String) = database.transaction {
+    @Synchronized fun failRecording(sessionId: String) = database.transaction {
         val row = database.query("SELECT started_at,ended_at,latest_at FROM recordings WHERE session_id=?", sessionId).single()
         if (row[1] == null) closeRecording(sessionId, Instant.parse(row[2] ?: row[0]), "storage_error")
     }
 
-    fun pending(limit: Int = 100): List<PendingRecord> {
+    @Synchronized fun pending(limit: Int = 100): List<PendingRecord> {
         require(limit in 1..1000)
         return database.query("""SELECT q.operation_id,q.session_id,s.owner_id,s.input_mode,q.kind,q.payload
             FROM recording_outbox q JOIN recordings s ON q.session_id=s.session_id
@@ -117,7 +118,7 @@ class RecordingStore(private val database: RecordingDatabase,
         }
     }
 
-    fun stats() = RecordingStats(
+    @Synchronized fun stats() = RecordingStats(
         database.query("SELECT COUNT(*) FROM recordings").single().single()!!.toLong(),
         database.query("SELECT COUNT(*) FROM recording_outbox").single().single()!!.toLong(),
         database.query("SELECT bytes FROM recording_usage WHERE id=1").single().single()!!.toLong())
@@ -132,5 +133,5 @@ class RecordingStore(private val database: RecordingDatabase,
         database.execute("INSERT INTO recording_outbox(operation_id,session_id,kind,payload,sample_bytes) VALUES (?,?,?,?,?)",
             operationId, sessionId, kind, payload, bytes)
     }
-    override fun close() = database.close()
+    @Synchronized override fun close() = database.close()
 }
