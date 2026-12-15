@@ -379,6 +379,20 @@ and count reconciliation, four-surfer load, sustained storage throughput and
 optical agreement remain pending. These bounded checks do not supersede older
 recorded hardware failures below.
 
+Following the user's request for a live web preview, the Pi was observed signed
+in as the existing local Noa fixture account. That identity was retained while
+recording; earlier hardware-review-owner recordings remain queued for their own
+account. A new physical-tap-started recording, **LIVE Pi — hardware review**,
+reached the local demo backend. The coach's session list and live snapshot both
+returned HTTP 200; successive snapshots showed fresh HR and Atlas streams with
+advancing sample IDs. The account display name remains **Synthetic Noa**, but
+these measurements are real sensor input. Motion has no live acquisition hookup.
+The preview is at `http://127.0.0.1:5050/?screen=live` using the local coach
+credentials in the [review guide](../cloud/README.md#synthetic-review-data).
+Select this session and open the live view. Tap the glasses once to stop when
+finished. This verifies Pi upload and authorized live API readback, not browser
+rendering, complete local/cloud reconciliation or interruption recovery.
+
 
 On 2026-12-08, live navigation was changed to skip unavailable sources and
 automatically leave an unavailable metrics page. All 38 unit tests passed.

@@ -249,8 +249,9 @@ Review at **http://127.0.0.1:5050/?screen=history**:
 | `admin@example.test` | Admin log layouts and the same group-scoped live surfers |
 
 All use the **local-only** password `Synthetic-review-123!`. These are disposable
-synthetic accounts, not production credentials. Live session selection is also
-available to the coach; no real sensor feed is connected.
+synthetic accounts, not production credentials. These fixtures generate no real
+sensor feed. The separate physical Pi preview and its measurement provenance
+are recorded in the [hub verification](../raspberry_pi_hub/README.md#verification).
 
 ## Live telemetry
 
@@ -670,7 +671,8 @@ Checkpoint 9B implements the [controller wire contract](../contracts/controller-
 on `demo-aerovision` and `demo-aerovision-test` only. Routes require
 `FUNCTIONS_EMULATOR=true`, an allowlisted demo project and both Auth/Firestore
 emulator hosts. Other environments do not mount the routes. Production
-authentication/pairing remains open; no real upload is connected or deployed.
+authentication/pairing remains open; no production upload is connected or deployed.
+The hub guide records the separate local physical Pi preview.
 The local prototype uses a verified surfer's Firebase ID token, deriving the
 application owner from the server UUID mapping on every request and retry.
 
@@ -734,7 +736,7 @@ must enforce references and transactional invariants.
 | `users/{user_id}/layouts/{context}` | Layout and revision |
 | `system_logs/{log_id}` | Global log, including logs without a session; private ingestion fingerprint excluded from responses |
 
-**Real uploads remain disconnected.** Session/sample upload routes exist only in
+**Production uploads remain disconnected.** Session/sample upload routes exist only in
 the demo emulators; no controller log upload route is implemented. The colleague owns the Pi implementation and its ingestion
 integration. The [controller integration contract](../contracts/controller-integration.md)
 now owns the proposed start/end/batch operations, durable recording and offline
