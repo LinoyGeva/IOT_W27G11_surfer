@@ -13,7 +13,7 @@ interface ControllerCredentials {
     fun save(account: ControllerAccount)
     fun clear()
 }
-class ControllerAuthError : Exception("Sign in again with the original verified surfer account.")
+class ControllerAuthError(message: String = "Sign in again with the original verified surfer account.") : Exception(message)
 class ControllerUnavailable(val retryAfterMillis: Long) : java.io.IOException("Authentication temporarily unavailable")
 
 /** Firebase REST sign-in for the selected endpoint. Network calls run on the sync worker. */
@@ -30,7 +30,7 @@ class ControllerAuth(private val endpoints: ControllerEndpoints, private val htt
             JSONObject().put("email", email).put("password", password).put("returnSecureToken", true).toString(), null, false)
         if (result.status != 200) {
             if (result.status == 429 || result.status >= 500) throw ControllerUnavailable(result.retryAfterMillis)
-            throw ControllerAuthError()
+            throw ControllerAuthError("Email or password does not match, or the account is unavailable.")
         }
         val data = JSONObject(result.body)
         val verified = verify(data.getString("idToken"))
@@ -63,10 +63,13 @@ class ControllerAuth(private val endpoints: ControllerEndpoints, private val htt
         val result = http.send("GET", endpoints.api + "/me", null, token, false)
         if (result.status != 200) {
             if (result.status == 429 || result.status >= 500) throw ControllerUnavailable(result.retryAfterMillis)
-            throw ControllerAuthError()
+            throw ControllerAuthError("Use a verified surfer account registered in this project.")
         }
         val data = JSONObject(result.body)
-        if (data.get("email_verified") != true || data.getJSONObject("user").getString("user_type") != "surfer") throw ControllerAuthError()
+        if (data.get("email_verified") != true)
+            throw ControllerAuthError("Verify your email in the dashboard before connecting.")
+        if (data.getJSONObject("user").getString("user_type") != "surfer")
+            throw ControllerAuthError("This account is not a surfer. Sign in with a surfer account.")
         val id = data.getJSONObject("user").getString("user_id")
         require(UUID.fromString(id).toString() == id)
         return id to data.getString("email")

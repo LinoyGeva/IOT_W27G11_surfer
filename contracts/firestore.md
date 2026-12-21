@@ -97,7 +97,7 @@ Source: [sharing.ts](../cloud/src/sharing.ts),
 | `session_id` | UUID string | Immutable session identity, created by the backend |
 | `user_id` | UUID string | Immutable owner; must resolve to a surfer |
 | `started_at` | Timestamp | Immutable Pi capture start |
-| `ended_at` | Timestamp or null | Null when open; immutable once accepted by controller End |
+| `ended_at` | Timestamp or null | Null when open, including paused capture; immutable once accepted by controller End |
 | `last_received_at` | Timestamp or null | Initially null; server commit time when new telemetry is accepted |
 | `display_name` | string or null | Initially null; owner-only rename patches this field |
 | `sharing_revision` | integer | Initially zero; advances on sharing replacement or cleanup |

@@ -65,8 +65,19 @@ class SessionUiTest {
             main { (Evs.instance().screens().getTopmostScreen() as SessionHudScreen).onTouch(TouchDirection.tap) }
             awaitRecording(activity, false)
             main {
-                assertNull(activity.controller.state.recordingId)
+                assertEquals(initial.recordingId, activity.controller.state.recordingId)
                 assertTrue(HudScene.frame(activity.controller.state).marks.none { it is HudSessionDot })
+            }
+            main { activity.controller.start(SystemClock.elapsedRealtime()) }
+            awaitRecording(activity, true)
+            main {
+                assertEquals(initial.recordingId, activity.controller.state.recordingId)
+                click(activity, "End session")
+                activity.endDialog!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            }
+            awaitRecording(activity, false)
+            main {
+                assertNull(activity.controller.state.recordingId)
                 activity.controller.setSimulatorEnabled(false)
                 assertFalse(activity.controller.state.simulatorEnabled)
             }

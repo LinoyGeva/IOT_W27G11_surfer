@@ -59,9 +59,9 @@ class GlassesGestureTest {
                 assertEquals(started.recordingId, controller!!.state.recordingId)
                 assertEquals(started.startedAtMillis, controller!!.state.startedAtMillis)
                 prompt("TAP_STOP")
-                await("Wearer tap did not commit Stop") { !controller!!.state.active && !controller!!.state.recordingBusy }
-                assertNull(controller!!.state.recordingId)
-                await("Recording dot remained in the native SDK frame after Stop") {
+                await("Wearer tap did not pause capture") { !controller!!.state.active && !controller!!.state.recordingBusy }
+                assertEquals(started.recordingId, controller!!.state.recordingId)
+                await("Recording dot remained in the native SDK frame after Pause") {
                     (Evs.instance().screens().getTopmostScreen() as SessionHudScreen).appliedFrame?.marks?.none { it is HudSessionDot } == true
                 }
             } finally {

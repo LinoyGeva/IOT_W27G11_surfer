@@ -36,7 +36,7 @@ class SessionControllerTest {
         assertEquals(MetricsPage.HEART_RATE, controller.state.page)
     }
 
-    @Test fun tapStopsImmediatelyAndUnknownOrLongTapEventsDoNotNavigateOrEnd() {
+    @Test fun tapPausesAndUnknownOrLongTapEventsDoNotNavigateOrEnd() {
         val controller = SessionController()
         controller.start(0)
         val before = controller.state
@@ -44,6 +44,7 @@ class SessionControllerTest {
         assertEquals(before, controller.state)
         controller.sideInput(SideInput.TAP, 1_000)
         assertFalse(controller.state.active)
+        assertTrue(controller.state.hasSession)
     }
 
     @Test fun endRequiresSeparateConfirmationAndReturnsToReady() {

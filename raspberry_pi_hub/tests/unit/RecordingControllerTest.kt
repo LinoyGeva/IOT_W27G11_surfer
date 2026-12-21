@@ -21,16 +21,20 @@ class RecordingControllerTest {
     private class Actions : RecordingActions {
         lateinit var started: (Result<LocalRecording>) -> Unit
         lateinit var stopped: (Result<Unit>) -> Unit
+        lateinit var paused: (Result<Unit>) -> Unit
+        lateinit var resumed: (Result<Unit>) -> Unit
         val samples = mutableListOf<String>()
         override fun start(mode: RecordingMode, done: (Result<LocalRecording>) -> Unit) { started = done }
         override fun stop(sessionId: String, done: (Result<Unit>) -> Unit) { stopped = done }
+        override fun pause(sessionId: String, done: (Result<Unit>) -> Unit) { paused = done }
+        override fun resume(sessionId: String, done: (Result<Unit>) -> Unit) { resumed = done }
         override fun capture(sessionId: String, stream: String, fields: Map<String, Any?>, monotonicNanos: Long) {
             samples += "$sessionId:$stream"
         }
         fun commit(id: String = "session-1") = started(Result.success(LocalRecording(id,
             RecordingWorker.SYNTHETIC_OWNER, RecordingMode.SYNTHETIC, Instant.EPOCH, 0)))
     }
-    @Test fun indicatorAndActiveStateFollowCommitAndTapStopsEvenWhileBackConfirmationIsOpen() {
+    @Test fun tapPausesAndResumesSameSessionUntilExplicitEndAndIndicatorsFollowCompletion() {
         val disk = Actions()
         val controller = SessionController(recording = disk)
         controller.sideInput(SideInput.TAP, 0)
@@ -46,13 +50,68 @@ class RecordingControllerTest {
         controller.sideInput(SideInput.TAP, 1_000)
         assertTrue(controller.state.recordingBusy)
         assertTrue(HudScene.frame(controller.state).marks.any { it is HudSessionDot })
-        disk.stopped(Result.success(Unit))
+        disk.paused(Result.success(Unit))
         assertFalse(controller.state.active)
-        assertNull(controller.state.recordingId)
+        assertEquals("session-1", controller.state.recordingId)
+        assertEquals(0L, controller.state.startedAtMillis)
         assertTrue(HudScene.frame(controller.state).marks.none { it is HudSessionDot })
         controller.sideInput(SideInput.TAP, 2_000)
+        assertFalse(controller.state.active)
+        disk.resumed(Result.success(Unit))
+        assertEquals("session-1", controller.state.recordingId)
+        assertEquals(1, controller.state.sessionNumber)
+        assertEquals(0L, controller.state.startedAtMillis)
+        controller.stop()
+        disk.stopped(Result.success(Unit))
+        assertFalse(controller.state.hasSession)
+        controller.sideInput(SideInput.TAP, 3_000)
         disk.commit("session-2")
         assertEquals("session-2", controller.state.recordingId)
+    }
+
+    @Test fun accountDialogBlocksCaptureAndSuccessfulLoginFinalizesPausedSessionBeforeFreshStart() {
+        val disk = Actions()
+        val controller = SessionController(recording = disk)
+        controller.start(0); disk.commit()
+        controller.pause(); disk.paused(Result.success(Unit))
+        val oldGeneration = controller.state.inputGeneration
+        controller.setAccountBusy(true)
+        controller.sideInput(SideInput.TAP, 1000)
+        assertFalse(controller.state.active)
+        // Failed/canceled sign-in preserves the paused session.
+        controller.setAccountBusy(false)
+        assertEquals("session-1", controller.state.recordingId)
+        controller.setSimulatorEnabled(false)
+        assertTrue(controller.state.simulatorEnabled)
+        controller.setAccountBusy(true)
+        var finished = false
+        controller.stop { finished = it }
+        assertFalse(finished)
+        disk.stopped(Result.success(Unit))
+        assertTrue(finished)
+        controller.setAccountBusy(false)
+        controller.start(2000); disk.commit("session-2")
+        assertEquals("session-2", controller.state.recordingId)
+        assertTrue(controller.state.inputGeneration > oldGeneration)
+    }
+
+    @Test fun pausedSessionCanBeEndedWithConfirmationAndOldGenerationCannotResumeCapture() {
+        val disk = Actions()
+        val controller = SessionController(simulatorEnabled = false, recording = disk)
+        controller.start(0); disk.commit()
+        val oldGeneration = controller.state.inputGeneration
+        controller.pause(); disk.paused(Result.success(Unit))
+        controller.capture("atlas", emptyMap(), 1, oldGeneration)
+        controller.start(1000); disk.resumed(Result.success(Unit))
+        controller.capture("atlas", emptyMap(), 2, oldGeneration)
+        controller.capture("atlas", emptyMap(), 3, controller.state.inputGeneration)
+        assertEquals(listOf("session-1:atlas"), disk.samples)
+        controller.pause(); disk.paused(Result.success(Unit))
+        controller.requestEnd(2000)
+        controller.confirmEnd(2001)
+        assertTrue(controller.state.recordingBusy)
+        disk.stopped(Result.success(Unit))
+        assertFalse(controller.state.hasSession)
     }
 
     @Test fun swipeAndLongTapNeverEndOrChangeTheRecordingAndSwipeTailTapIsDebounced() {

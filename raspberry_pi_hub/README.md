@@ -3,7 +3,7 @@
 The native Android application integrates **live Garmin HRM + Vakaros Atlas data
 with the Maverick HUD**, extending the session UI from `ab0c7f1` with a fifth metrics page. An optional
 explicit simulator remains available. Checkpoint 9C adds durable local recording
-and tap-to-start/stop. Checkpoint 9D adds authenticated, recoverable uploads to the
+and tap-to-start/pause/resume. Checkpoint 9D adds authenticated, recoverable uploads to the
 local Firebase Emulators in configured debug builds. Production uploads remain off.
 The PU is the Android Pi screen; the coach Flutter client remains a separate
 component. The [controller contract](../contracts/controller-integration.md)
@@ -112,26 +112,35 @@ adb logcat -T 1 -v time 'AeroVisionLive:I' '*:S'
 
 ## Controls and display
 
-- **Start Session**, or a side tap while OFF: save a new local session, then
+- **Start Session**, or a side tap with no open session: save a new local session, then
   turn the recording dot ON. Live mode opens the first available metrics page
   (Blank while waiting); mock mode opens HR.
 - **Next page**, or a side swipe in either direction: HR → course/speed →
   speed/heel/trim → Course–Heading Offset → blank → HR. Swipes never change
   recording state, UUID or start time. Long-tap has no recording action.
-- **Stop recording**, or another side tap: close capture, save the immutable end
-  and retain pending data, then turn the dot OFF. Start afterward creates a new
-  UUID. SDK taps immediately following another tap/swipe are debounced using the
-  [configured interval](../Parameters/README.md); physical delivery remains unverified.
+- **Pause recording**, or another side tap: drain accepted callbacks, then turn
+  the dot OFF. **Resume recording**, or a tap while paused, continues the same
+  UUID and start time; no samples are captured during the pause.
+- **End session**, next to **Sign out surfer**, confirms the final end for an
+  active or paused session. The next Start/tap creates a fresh UUID. Signing out
+  also finishes a paused session; pause capture first to change accounts.
+- A successful explicit sign-in starts a fresh session on the next Start, even
+  for the same surfer. Failed sign-in preserves the previous account/session.
+  The popup stays open with an error and permits retry; while connecting its
+  controls and dismissal are disabled. A verified connection displays confirmation.
+- SDK taps immediately following another tap/swipe are debounced using the
+  [configured interval](../Parameters/README.md).
 - Android Back retains its PU confirmation dialog; its buttons or timeout
-  confirm/cancel. A side tap still stops immediately while that dialog is open.
+  confirm/cancel. A side tap pauses capture and cancels that dialog.
 
 The mapping uses Sport SDK 2.6.2 `Screen.onTouch(TouchDirection)` and enables touch
 only. See the vendor [samples](https://github.com/everysight-maverick/samples/tree/main/android)
 and [display capabilities](https://everysight.github.io/maverick_docs/sdk-engine/display/).
 The HUD uses a 640×400 `FullScreen`, configurable native vector colors and stock small text,
 fixed numeric cells, a lower metrics layout and a small red dot at the top right
-only after durable local recording starts. Saving Stop keeps the dot until the
-commit finishes; a storage failure turns it off and shows a PU error / CHECK PI.
+only after durable local recording starts or resumes. Pausing keeps the dot until
+accepted callbacks drain; final End keeps it until the commit finishes. A storage
+failure turns it off and shows a PU error / CHECK PI.
 Pure in-memory HUD previews never show a recording dot.
 The blank page keeps the dot, battery and source-status icons and remains in the active session; a swipe
 returns to HR. Simulation banners, page counters and angle-unit labels are omitted.
@@ -225,9 +234,10 @@ Wi-Fi has no influence on local recording; synchronization is described below.
 
 With local synchronization configured, sign in to a verified surfer account
 created through the emulator dashboard. Its server-mapped application UUID owns
-new live recordings and remains cached for offline recording. Account changes
-are allowed only while recording is OFF; existing queued records keep their
-original owner. `-PrecordingOwnerId=SURFER_APPLICATION_UUID` remains an optional
+new live recordings and remains cached for offline recording. The
+[controller contract](../contracts/controller-integration.md#local-recording-lifecycle)
+owns pause/resume, account changes and final-end behavior; queued records keep
+their original owner. `-PrecordingOwnerId=SURFER_APPLICATION_UUID` remains an optional
 public fallback for capture-only builds, not authentication or upload authority.
 Without a signed-in or explicitly configured owner, live Start reports an error
 and records nothing. Mock recordings retain their separate synthetic identity
@@ -279,7 +289,7 @@ original request for retry. Timeout/lost responses retry unchanged IDs and bodie
 
 After a valid server receipt, one SQLite transaction consumes those outbox rows,
 releases their sample budget and discards the request. Fully synchronized ended
-session metadata is also removed; open capture metadata stays until Stop. There
+session metadata is also removed; open capture metadata stays until final End. There
 is no deletion before valid acknowledgment, and local acknowledgment rollback
 keeps the original intent. The backend retains its immutable retry receipts.
 This is the default local retention policy: pending data is retained until sync;
@@ -298,6 +308,19 @@ delete samples. The PU shows account, synchronization state and pending count in
 reserved space. Capture errors remain separate from network/authentication status.
 
 ## Verification
+
+The sign-in/session-controls update passed **72 JVM tests** (one opt-in emulator
+test skipped), debug/release APK builds and Android test APK compilation.
+**Three focused native UI tests passed on the Raspberry Pi 4, Android API 34**:
+popup validation/mismatch/retry/success, pending-dialog lifecycle, and
+start → pause → resume with the same UUID → confirmed End. Authentication
+outcomes and SDK touch callbacks were synthetic; no real surfer password or
+wearer gesture was used. Exact before/after SQLite comparison preserved all
+**345 existing pending records**, with two additional synthetic session intents
+and no open session after cleanup. Physical pause/resume gestures and a real
+sign-in remain review checks. This supersedes the earlier tap-to-final-end
+behavior in the historical checks below. Private evidence is under ignored
+`local_data/firebase/session-controls-*`.
 
 Checkpoint 9D passed **64 local JVM tests**, debug/release APK builds and
 compilation of the Android test APK. Lint reported **0 errors and 33 warnings**

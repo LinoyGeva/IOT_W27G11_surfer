@@ -8,6 +8,20 @@ import java.io.IOException
 import java.net.InetSocketAddress
 
 class ControllerHttpTest {
+    @Test fun mismatchedCredentialsHaveAnActionableErrorAndKeepThePreviousConnection() {
+        val prior = ControllerAccount("synthetic-uid", "00000000-0000-4000-8000-000000000901",
+            "prior@example.test", "synthetic-token", "synthetic-refresh", Long.MAX_VALUE)
+        val credentials = MemoryControllerCredentials().apply { save(prior) }
+        val auth = ControllerAuth(ControllerEndpoints.local("127.0.0.1"),
+            ControllerTransport { _, _, _, _, _ -> ControllerResponse(400, "untrusted server error body") }, credentials)
+        val failure = assertThrows(ControllerAuthError::class.java) {
+            auth.signIn("wrong@example.test", "synthetic-password")
+        }
+        assertEquals("Email or password does not match, or the account is unavailable.", failure.message)
+        assertEquals(prior, auth.current)
+        assertEquals(prior, credentials.value)
+    }
+
     @Test fun onlineSignInAndRefreshUseGoogleHostsAndRevalidateTheSameSurfer() {
         val endpoints = ControllerEndpoints.cloud("aerovision-iot")
         val owner = "00000000-0000-4000-8000-000000000901"
@@ -109,10 +123,12 @@ class ControllerHttpTest {
                 .put("user", JSONObject().put("user_id", owner).put("user_type", role)).toString())
         }
         val auth = ControllerAuth(endpoints, http, credentials)
-        assertThrows(ControllerAuthError::class.java) { auth.signIn("surfer@example.test", "synthetic-password") }
+        assertEquals("Verify your email in the dashboard before connecting.",
+            assertThrows(ControllerAuthError::class.java) { auth.signIn("surfer@example.test", "synthetic-password") }.message)
         assertNull(credentials.value)
         verified = true
-        assertThrows(ControllerAuthError::class.java) { auth.signIn("surfer@example.test", "synthetic-password") }
+        assertEquals("This account is not a surfer. Sign in with a surfer account.",
+            assertThrows(ControllerAuthError::class.java) { auth.signIn("surfer@example.test", "synthetic-password") }.message)
         role = "surfer"
         auth.signIn("surfer@example.test", "synthetic-password")
         assertEquals(owner, auth.current!!.ownerId)

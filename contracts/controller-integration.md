@@ -13,11 +13,15 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 
 ## Confirmed behavior
 
-- A side **tap starts recording**; another side **tap stops recording**.
+- A side **tap starts recording**; another side **tap pauses capture**. While
+  still signed in, tapping again resumes the same session UUID and start time.
+  **End session**, next to Sign out, finalizes it; the following tap starts a
+  fresh session. Signing out also ends a paused session.
 - A side **swipe switches HUD windows**. It never starts/stops a recording or
   changes its session ID. Keep the existing page order and source availability.
 - The top recording sign follows actual local recording state. It is on only
-  after local session creation commits; it turns off after a committed stop.
+  after local session creation commits or resume succeeds; it turns off once
+  pause drains accepted callbacks, or a final end commits.
   It does not represent Wi-Fi, cloud synchronization or glasses connectivity.
 - The Pi saves telemetry only while recording is on. The HUD/sensor connection
   state is separate; displaying a value does not imply it was recorded.
@@ -31,21 +35,31 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 
 | State/event | Required result |
 | --- | --- |
-| OFF + tap | Allocate a new session UUID; commit owner, start time and upload intent locally; then show recording ON. |
+| No open session + tap | Allocate a new session UUID; commit owner, start time and upload intent locally; then show recording ON. |
+| Paused session + tap | Resume capture with the original owner, UUID and UTC/monotonic clock anchor; show ON after the worker accepts resume. |
 | ON + sample callback | In one serialized recording generation, assign ID and Pi reception time once; durably append the original sample and queue its upload. |
-| ON + tap | Serialize against callbacks, close the capture boundary, commit `ended_at` and an end intent locally; then show OFF. |
+| ON + tap | Close the capture boundary and drain accepted callbacks, then show OFF. Retain the open session; do not set `ended_at` or queue an end. |
+| Open or paused session + confirmed End session | Drain accepted callbacks, commit immutable `ended_at` and an end intent, then clear the open session. |
+| Paused session + Sign out | Commit the final end before clearing authentication; retain the original owner and queued data. |
+| Successful explicit sign-in | Finish any paused session before unlocking Start. The next Start creates a new UUID, including when signing in as the same surfer. |
+| Failed/canceled sign-in | Keep the prior account and paused session. Show a retryable error in the popup; only a verified surfer connection closes it automatically. |
 | Any state + swipe | Change HUD window only. |
 | ON + Wi-Fi/glasses/sensor loss | Keep the recording state; other sensors continue. Show source/transport status independently. |
 | OFF + sample callback | Do not append session telemetry, including callbacks queued from an older recording generation. |
-| OFF + pending uploads | Keep syncing the stopped session; recording stays OFF. |
+| OFF + pending uploads | Keep syncing retained session data; capture stays OFF. |
 | Restart | Recover the durable queue before capture; recording stays OFF, never an automatic new session. |
 
-**Implemented:** Start after Stop creates a new session, rather than resuming
-the ended session. Stop is immediate; the former long-tap/confirmation flow must
-not intercept it. Long-tap has no recording action. Gesture handling uses monotonic
+Pause keeps the session open in the backend (`ended_at: null`); no pause/resume
+REST operation or fabricated samples fill the gap. The elapsed session interval
+includes pauses. Only final End creates the immutable `user_stop` operation.
+The account popup blocks gestures while open and cannot be dismissed during a
+sign-in request. Its errors distinguish account mismatch, email verification,
+surfer role and connectivity. Passwords are cleared on error/dismissal.
+
+Long-tap has no recording action. Gesture handling uses monotonic
 time and a 350 ms tap debounce after a tap or swipe; busy recording/account
-operations block side input. The wearer sequence is verified in the hub guide;
-this is not an exhaustive guarantee against every hardware duplicate gesture.
+operations block side input. Earlier start/end wearer evidence is historical;
+the revised pause/resume sequence still requires a physical Pi/glasses check.
 
 Implemented restart recovery: retain the interrupted session's UUID and samples, mark
 it locally as interrupted, and close it at its last durable sample reception

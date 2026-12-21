@@ -56,6 +56,8 @@ class SessionActivity : ComponentActivity() {
     private lateinit var syncStatus: TextView
     private lateinit var signIn: Button
     private lateinit var signOut: Button
+    private lateinit var endSession: Button
+    private var signInDialog: SurferSignInDialog? = null
     private val hub get() = application as HubApplication
     private lateinit var selection: SensorSelection
     private lateinit var sensorPicker: SensorPicker
@@ -186,11 +188,19 @@ class SessionActivity : ComponentActivity() {
         signOut = button("Sign out surfer") {
             if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
                 controller.setAccountBusy(true)
-                hub.synchronization?.signOut { controller.setAccountBusy(false); renderSync() }
+                controller.stop { saved ->
+                    if (saved) hub.synchronization?.signOut { controller.setAccountBusy(false); renderSync() }
+                    else controller.setAccountBusy(false)
+                }
             }
         }
+        endSession = button("End session") { controller.requestEnd(now()) }
         displayPanel.addView(signIn)
-        displayPanel.addView(signOut)
+        displayPanel.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(signOut, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(endSession, LinearLayout.LayoutParams(0, -2, 1f))
+        })
         displayPanel.addView(button("Retry held uploads") { hub.synchronization?.retryHeld() }.apply {
             visibility = if (hub.synchronization == null) View.GONE else View.VISIBLE
         })
@@ -199,7 +209,7 @@ class SessionActivity : ComponentActivity() {
         controls.addView(summary)
         start = button("Start Session") { controller.start(now()) }
         next = button("Next page") { controller.nextPage() }
-        end = button("Stop recording") { controller.stop() }
+        end = button("Pause recording") { controller.pause() }
         controls.addView(start)
         controls.addView(next)
         controls.addView(end)
@@ -232,7 +242,7 @@ class SessionActivity : ComponentActivity() {
     }
 
     private fun render(state: SessionUiState) {
-        sessionBack.isEnabled = state.active
+        sessionBack.isEnabled = state.hasSession
         val frame = HudScene.frame(state)
         offlinePreview.frame = frame
         livePreview.contentDescription = frame.description
@@ -241,9 +251,11 @@ class SessionActivity : ComponentActivity() {
             state.recordingError != null -> state.recordingError
             state.recordingBusy -> "Saving recording…"
             state.active -> "Recording locally · ${state.page.title}\n${state.page.requirement}"
+            state.hasSession -> "Session paused · resume to continue, or End session to finish"
             else -> "Ready to record · local data retained for synchronization"
         }
         start.visibility = if (state.active) View.GONE else View.VISIBLE
+        start.text = if (state.hasSession) "Resume recording" else "Start Session"
         next.visibility = if (state.active) View.VISIBLE else View.GONE
         end.visibility = if (state.active) View.VISIBLE else View.GONE
         start.isEnabled = !state.recordingBusy && !state.accountBusy
@@ -251,7 +263,7 @@ class SessionActivity : ComponentActivity() {
         end.isEnabled = !state.recordingBusy
         mockControls.visibility = if (state.simulatorEnabled) View.VISIBLE else View.GONE
         simulatorSwitch.isChecked = state.simulatorEnabled
-        simulatorSwitch.isEnabled = !state.active && !state.recordingBusy
+        simulatorSwitch.isEnabled = !state.hasSession && !state.recordingBusy && !state.accountBusy
         val assignments = "HR band: ${selection.address(SensorKind.HR) ?: "not selected"}\nAtlas: ${selection.address(SensorKind.ATLAS) ?: "not selected"}"
         sensorStatus.text = "$assignments\n${when {
             state.simulatorEnabled -> "Mock data · live sensors stopped"
@@ -284,31 +296,30 @@ class SessionActivity : ComponentActivity() {
         val enabled = !controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy
         signIn.isEnabled = enabled
         signOut.isEnabled = enabled
+        endSession.isEnabled = controller.state.hasSession && !controller.state.recordingBusy && !controller.state.accountBusy
     }
 
     private fun showSignIn() {
         if (controller.state.active || controller.state.recordingBusy || controller.state.accountBusy) return
         val sync = hub.synchronization ?: return
-        val email = EditText(this).apply {
-            hint = "Surfer email"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            isSaveEnabled = false
-        }
-        val password = EditText(this).apply {
-            hint = "Password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSaveEnabled = false; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        }
-        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), 0, dp(24), 0); addView(email); addView(password) }
-        AlertDialog.Builder(this).setTitle("Sign in surfer").setView(fields)
-            .setNegativeButton("Cancel", null).setPositiveButton("Sign in") { _, _ ->
-                if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
-                    controller.setAccountBusy(true)
-                    sync.signIn(email.text.toString().trim(), password.text.toString()) { success ->
-                        controller.setAccountBusy(false)
-                        if (success) ControllerSyncJob.schedule(this)
-                        renderSync()
+        controller.setAccountBusy(true)
+        signInDialog = SurferSignInDialog(this, submit = { email, password, complete ->
+            sync.signIn(email, password) { result ->
+                result.fold(onSuccess = {
+                    // A successful explicit login starts a fresh session epoch, even for the same surfer.
+                    // The old local recording retains its original owner and queued data.
+                    controller.stop {
+                        ControllerSyncJob.schedule(applicationContext)
+                        if (!destroyed) Toast.makeText(this, "Connected as ${hub.controllerAuth?.current?.email}", Toast.LENGTH_LONG).show()
+                        complete(Result.success(Unit))
                     }
-                }
-            }.setOnDismissListener { password.text.clear() }.show()
+                }, onFailure = { complete(Result.failure(it)) })
+            }
+        }, closed = {
+            controller.setAccountBusy(false)
+            signInDialog = null
+            renderSync()
+        }).also { it.dialog.show() }
     }
 
     private fun showEndDialog() {
@@ -414,6 +425,7 @@ class SessionActivity : ComponentActivity() {
         hub.synchronization?.onChange = {}
         handler.removeCallbacksAndMessages(null)
         endDialog?.dismiss()
+        signInDialog?.dialog?.dismiss()
         sensorPicker.close()
         glasses.close()
         super.onDestroy()

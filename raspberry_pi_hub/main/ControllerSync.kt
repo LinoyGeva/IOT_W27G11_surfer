@@ -103,19 +103,23 @@ class ControllerSyncRunner(private val auth: ControllerAuth,
         } catch (_: Exception) { status = ControllerSyncStatus("Local queue unavailable; data retained", 0, true) }
         dispatch { onChange() }
     }
-    fun signIn(email: String, password: String, done: (Boolean) -> Unit) {
-        if (accountBusy) return
+    fun signIn(email: String, password: String, done: (Result<Unit>) -> Unit) {
+        if (accountBusy) { dispatch { done(Result.failure(ControllerAuthError("Another account operation is in progress."))) }; return }
         accountBusy = true
         executor.execute {
-            val success = runCatching {
-                val account = auth.signIn(email, password)
-                store()?.let { RecordingUploads(it).authorized(account.ownerId) }
-                sync?.signedIn()
-            }.isSuccess
-            if (!success) status = ControllerSyncStatus("Sign-in failed; check account verification and connection", status.pending)
+            val result = runCatching { auth.signIn(email, password) }.map { account ->
+                // Queue maintenance cannot turn a successful account connection into a failed sign-in.
+                runCatching {
+                    store()?.let { RecordingUploads(it).authorized(account.ownerId) }
+                    sync?.signedIn()
+                }
+                Unit
+            }
+            status = ControllerSyncStatus(if (result.isSuccess) "Surfer connected" else
+                "Sign-in failed; check account verification and connection", status.pending)
             accountBusy = false
-            dispatch { done(success); onChange() }
-            if (success) pump()
+            dispatch { done(result); onChange() }
+            if (result.isSuccess) pump()
         }
     }
     fun signOut(done: () -> Unit) {

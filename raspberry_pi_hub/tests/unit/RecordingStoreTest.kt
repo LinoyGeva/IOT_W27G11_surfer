@@ -219,6 +219,49 @@ class RecordingStoreTest {
         }
     }
 
+    @Test fun workerPauseResumeKeepsIdentityAndClockAnchorWithoutEndOrPausedSamples() {
+        val file = folder.newFile()
+        val db = JdbcRecordingDatabase(file)
+        val mono = AtomicLong(100)
+        var configuredOwner = owner
+        val worker = RecordingWorker({ RecordingStore(db) }, { configuredOwner }, { it() }, {},
+            wallClock = { at }, monotonicClock = mono::get)
+        fun control(action: ((Result<Unit>) -> Unit) -> Unit) {
+            val done = CountDownLatch(1)
+            var result: Result<Unit>? = null
+            action { result = it; done.countDown() }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            result!!.getOrThrow()
+        }
+        val session = start(worker)
+        worker.capture(session.sessionId, "heart_rate", hr, 101)
+        mono.set(200)
+        control { worker.pause(session.sessionId, it) }
+        assertEquals(listOf("start", "heart_rate"), worker.storeForSync()!!.pending().map { it.kind })
+        worker.capture(session.sessionId, "heart_rate", hr, 201)
+        configuredOwner = "00000000-0000-4000-8000-000000000902"
+        mono.set(300)
+        control { worker.resume(session.sessionId, it) }
+        worker.capture(session.sessionId, "heart_rate", hr, 202) // Delayed callback from the pause.
+        worker.capture(session.sessionId, "heart_rate", hr, 301)
+        mono.set(400)
+        control { worker.pause(session.sessionId, it) }
+        mono.set(500)
+        control { worker.stop(session.sessionId, it) }
+        val next = start(worker)
+        assertNotEquals(session.sessionId, next.sessionId)
+        assertEquals(configuredOwner, next.ownerId)
+        worker.close()
+        assertTrue(db.closed.await(5, TimeUnit.SECONDS))
+        RecordingStore(JdbcRecordingDatabase(file)).use { store ->
+            val pending = store.pending().filter { it.sessionId == session.sessionId }
+            assertEquals(listOf("start", "heart_rate", "heart_rate", "end"), pending.map { it.kind })
+            assertTrue(pending.all { it.ownerId == owner })
+            assertEquals(at.plusNanos(201).toString(), JSONObject(pending[2].payload).getString("received_at"))
+            assertEquals(at.plusNanos(400).toString(), JSONObject(pending.last().payload).getString("ended_at"))
+        }
+    }
+
     @Test fun liveWorkerNeedsOwnerAndReservedDiskSpaceBeforeClaimingRecording() {
         for ((configured, space) in listOf("" to Long.MAX_VALUE, owner to 0L)) {
             val db = JdbcRecordingDatabase(folder.newFile())
@@ -229,6 +272,26 @@ class RecordingStoreTest {
             worker.close()
             assertTrue(db.closed.await(5, TimeUnit.SECONDS))
         }
+    }
+
+    @Test fun failedResumeFinalizesForRecoveryInsteadOfLeavingAnUnreachableOpenSession() {
+        val db = JdbcRecordingDatabase(folder.newFile())
+        var space = Long.MAX_VALUE
+        val worker = RecordingWorker({ RecordingStore(db) }, { owner }, { it() }, {},
+            wallClock = { at }, monotonicClock = { 100 }, freeBytes = { space })
+        val session = start(worker)
+        val paused = CountDownLatch(1)
+        worker.pause(session.sessionId) { paused.countDown() }
+        assertTrue(paused.await(5, TimeUnit.SECONDS))
+        space = 0
+        val resumed = CountDownLatch(1)
+        var succeeded = true
+        worker.resume(session.sessionId) { succeeded = it.isSuccess; resumed.countDown() }
+        assertTrue(resumed.await(5, TimeUnit.SECONDS))
+        assertFalse(succeeded)
+        assertEquals("storage_error", JSONObject(worker.storeForSync()!!.pending().last().payload).getString("reason"))
+        worker.close()
+        assertTrue(db.closed.await(5, TimeUnit.SECONDS))
     }
 
     private fun start(worker: RecordingWorker): LocalRecording {

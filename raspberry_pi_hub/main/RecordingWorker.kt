@@ -7,6 +7,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 interface RecordingActions {
     fun start(mode: RecordingMode, done: (Result<LocalRecording>) -> Unit)
+    fun pause(sessionId: String, done: (Result<Unit>) -> Unit)
+    fun resume(sessionId: String, done: (Result<Unit>) -> Unit)
     fun stop(sessionId: String, done: (Result<Unit>) -> Unit)
     fun capture(sessionId: String, stream: String, fields: Map<String, Any?>, monotonicNanos: Long)
 }
@@ -26,6 +28,7 @@ class RecordingWorker(private val open: () -> RecordingStore,
     @Volatile private var store: RecordingStore? = null
     private var active: LocalRecording? = null
     @Volatile private var acceptingId: String? = null
+    @Volatile private var acceptingAfterNanos = Long.MAX_VALUE
     @Volatile private var fault: String? = null
 
     init {
@@ -46,10 +49,33 @@ class RecordingWorker(private val open: () -> RecordingStore,
                 val ownerId = if (mode == RecordingMode.SYNTHETIC) SYNTHETIC_OWNER else owner()
                 check(ownerId.isNotEmpty()) { "Configure a surfer before starting a live recording" }
                 store!!.start(ownerId, mode, at, mono).also {
-                    active = it; acceptingId = it.sessionId
+                    active = it; acceptingAfterNanos = mono; acceptingId = it.sessionId
                     if (mode == RecordingMode.LIVE) runCatching { onPending() }
                 }
             }
+            dispatch { done(result) }
+        }
+    }
+
+    override fun pause(sessionId: String, done: (Result<Unit>) -> Unit) {
+        acceptingId = null
+        executor.execute {
+            // Already accepted samples drain first. Pause does not finalize the session.
+            val result = runCatching { check(active?.sessionId == sessionId) { fault ?: "No session to pause" } }
+            dispatch { done(result) }
+        }
+    }
+
+    override fun resume(sessionId: String, done: (Result<Unit>) -> Unit) {
+        val resumedAt = monotonicClock()
+        executor.execute {
+            val result = runCatching {
+                check(fault == null && active?.sessionId == sessionId) { fault ?: "No session to resume" }
+                requireSpace()
+                acceptingAfterNanos = resumedAt
+                acceptingId = sessionId
+            }
+            if (result.isFailure) fail("Unable to resume recording; local data is retained for recovery.")
             dispatch { done(result) }
         }
     }
@@ -71,7 +97,7 @@ class RecordingWorker(private val open: () -> RecordingStore,
     }
 
     override fun capture(sessionId: String, stream: String, fields: Map<String, Any?>, monotonicNanos: Long) {
-        if (acceptingId != sessionId) return
+        if (acceptingId != sessionId || monotonicNanos < acceptingAfterNanos) return
         if (queuedSamples.incrementAndGet() > maxQueuedSamples) {
             queuedSamples.decrementAndGet()
             acceptingId = null

@@ -66,7 +66,9 @@ data class SessionUiState(
     val inputGeneration: Long = 0,
     val liveStatus: String = "Select HR band and Atlas, then start a session",
     val sensors: SensorAvailability = SensorAvailability(),
-)
+) {
+    val hasSession: Boolean get() = active || recordingId != null || startedAtMillis != null
+}
 
 enum class SideInput { TAP, LONG_TAP, FORWARD, BACKWARD, UNKNOWN }
 
@@ -115,6 +117,16 @@ class SessionController(
 
     fun start(nowMillis: Long) {
         if (state.active || state.recordingBusy || state.accountBusy) return
+        if (state.hasSession) {
+            val id = state.recordingId
+            if (recording != null && id != null) {
+                update(state.copy(recordingBusy = true, recordingError = null))
+                recording.resume(id) { result -> result.fold(
+                    onSuccess = { resumed() },
+                    onFailure = { recordingFailed(it.message ?: "Unable to resume local recording") }) }
+            } else resumed()
+            return
+        }
         val mode = if (state.simulatorEnabled) RecordingMode.SYNTHETIC else RecordingMode.LIVE
         if (recording != null) {
             update(state.copy(recordingBusy = true, recordingError = null))
@@ -123,6 +135,11 @@ class SessionController(
                     onFailure = { recordingFailed(it.message ?: "Unable to start local recording") })
             }
         } else begin(nowMillis, null) // Pure HUD previews never claim persistent recording.
+    }
+
+    private fun resumed() {
+        update(state.copy(active = true, recordingBusy = false, recordingError = null,
+            endRequestedAtMillis = null, inputGeneration = state.inputGeneration + 1))
     }
 
     private fun begin(nowMillis: Long, id: String?) {
@@ -147,7 +164,8 @@ class SessionController(
     }
 
     fun requestEnd(nowMillis: Long) {
-        if (state.active && state.endRequestedAtMillis == null) update(state.copy(endRequestedAtMillis = nowMillis))
+        if (state.hasSession && !state.recordingBusy && !state.accountBusy && state.endRequestedAtMillis == null)
+            update(state.copy(endRequestedAtMillis = nowMillis))
     }
 
     fun cancelEnd() = update(state.copy(endRequestedAtMillis = null))
@@ -161,15 +179,33 @@ class SessionController(
         stop()
     }
 
-    fun stop() {
-        if (!state.active || state.recordingBusy) return
+    fun pause() {
+        if (!state.active || state.recordingBusy || state.accountBusy) return
+        val id = state.recordingId
+        if (recording != null && id != null) {
+            update(state.copy(recordingBusy = true, inputGeneration = state.inputGeneration + 1))
+            recording.pause(id) { result -> result.fold(
+                onSuccess = { paused() },
+                onFailure = { recordingFailed("Unable to pause; local data is retained for recovery.") }) }
+        } else paused()
+    }
+
+    private fun paused() {
+        update(state.copy(active = false, recordingBusy = false, endRequestedAtMillis = null,
+            metrics = UiMetrics(), sensors = SensorAvailability(), inputGeneration = state.inputGeneration + 1))
+    }
+
+    // Final end, also used before completing an account change. Pause never calls this.
+    fun stop(done: (Boolean) -> Unit = {}) {
+        if (state.recordingBusy) { done(false); return }
+        if (!state.hasSession) { done(true); return }
         val id = state.recordingId
         if (recording != null && id != null) {
             update(state.copy(recordingBusy = true, inputGeneration = state.inputGeneration + 1))
             recording.stop(id) { result -> result.fold(
-                onSuccess = { stopped() },
-                onFailure = { recordingFailed("Unable to save stop; local data is retained for recovery.") }) }
-        } else stopped()
+                onSuccess = { stopped(); done(true) },
+                onFailure = { recordingFailed("Unable to save end; local data is retained for recovery."); done(false) }) }
+        } else { stopped(); done(true) }
     }
 
     private fun stopped() {
@@ -198,7 +234,7 @@ class SessionController(
                 val previous = lastSideEventAt
                 if (previous != null && nowMillis - previous < TAP_DEBOUNCE_MILLIS) return
                 lastSideEventAt = nowMillis
-                if (state.active) stop() else start(nowMillis)
+                if (state.active) pause() else start(nowMillis)
             }
             SideInput.FORWARD, SideInput.BACKWARD -> {
                 lastSideEventAt = nowMillis
@@ -209,9 +245,9 @@ class SessionController(
     }
 
     fun setSimulatorEnabled(enabled: Boolean) {
-        if (state.recordingBusy || state.recordingId != null) {
+        if (state.recordingBusy || recording != null && state.hasSession) {
             if (enabled != state.simulatorEnabled)
-                update(state.copy(recordingError = "Stop recording before changing input mode."))
+                update(state.copy(recordingError = "End the session before changing input mode."))
             return
         }
         if (enabled != state.simulatorEnabled) update(state.copy(simulatorEnabled = enabled, metrics = UiMetrics(),
