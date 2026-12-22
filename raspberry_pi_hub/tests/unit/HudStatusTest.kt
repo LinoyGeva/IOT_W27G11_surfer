@@ -89,16 +89,25 @@ class HudStatusTest {
         assertTrue(HudScene.frame(paused.copy(endRequestedAtMillis = 2)).description.startsWith("End session?"))
     }
 
-    @Test fun wifiNeedsValidatedInternetAndItsWhiteOfflineSlashDoesNotMoveOtherStatusIcons() {
+    @Test fun wifiNeedsValidatedInternetAndMatchesTheSensorPalette() {
         assertEquals(WifiStatus.CONNECTED, WifiStatus.fromNetwork(true, true))
         listOf(false to false, false to true, true to false).forEach { (wifi, validated) ->
             assertEquals(WifiStatus.DISCONNECTED, WifiStatus.fromNetwork(wifi, validated))
         }
         val online = HudScene.wifiMarks(WifiStatus.CONNECTED)
         val offline = HudScene.wifiMarks(WifiStatus.DISCONNECTED)
-        assertEquals(online, offline.dropLast(1))
+        assertEquals(online.size + 1, offline.size)
+        WifiStatus.entries.forEach { wifi ->
+            val heart = HudScene.sensorMarks(SensorAvailability(heartRate = wifi == WifiStatus.CONNECTED))
+                .filterIsInstance<HudStroke>().first()
+            val marks = HudScene.wifiMarks(wifi)
+            assertTrue(marks.filterIsInstance<HudStroke>().take(10).all { it.colorArgb == heart.colorArgb })
+            assertEquals(heart.colorArgb, marks.filterIsInstance<HudRect>().single().colorArgb)
+        }
+        assertEquals(HudScene.sensorMarks(SensorAvailability()).filterIsInstance<HudStroke>().last().colorArgb,
+            offline.filterIsInstance<HudStroke>().last().colorArgb)
         assertTrue(offline.filterIsInstance<HudStroke>().all {
-            it.colorArgb == 0xffffffff.toInt() && it.x1 < 415 && it.x2 < 415 && it.y1 in 10f..38f && it.y2 in 10f..38f
+            it.x1 < 415 && it.x2 < 415 && it.y1 in 10f..38f && it.y2 in 10f..38f
         })
         val controller = SessionController()
         val battery = GlassesBattery(35)

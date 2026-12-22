@@ -185,10 +185,12 @@ Missing/unassigned/stale HR never suppresses Atlas fields, and missing Atlas
 never suppresses BPM. In mock mode, these indicators describe the synthetic
 fixture rather than physical connections.
 
-A white Wi-Fi icon appears to the left of the sensor icons on all these screens.
+A Wi-Fi icon appears to the left of the sensor icons on all these screens,
+using the same light-gray available and muted-gray unavailable colors.
 It is uncrossed only when Android's default network uses Wi-Fi and reports
 validated internet access. No Wi-Fi, captive portals and unconfirmed internet
-all show the same white diagonal slash. This indicates Wi-Fi internet readiness;
+all show the same red diagonal slash, matching the unavailable sensor marks.
+This indicates Wi-Fi internet readiness;
 surfer sign-in and successful backend upload remain separate in the PU sync
 status. Network changes never start, pause or end a recording, and offline
 recording remains available. The existing glasses battery colors also remain
@@ -342,7 +344,7 @@ reserved space. Capture errors remain separate from network/authentication statu
 
 ## Verification
 
-The pre-recording status bar and white Wi-Fi icon passed debug/release builds,
+The pre-recording status bar and Wi-Fi icon passed debug/release builds,
 86 JVM tests (one opt-in emulator integration test skipped) and one Pi native
 UI test on Android API 34. The native test used synthetic display fixtures,
 checked matching PU/SDK cached frames and Wi-Fi pixels, and never started a

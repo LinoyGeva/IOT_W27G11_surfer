@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
 /** Synthetic readiness fixtures only. Never starts a recording or writes sample/queue records. */
 @RunWith(AndroidJUnit4::class)
 class HudReadyUiTest {
-    @Test fun readyBarMatchesBothFramesAndWifiUsesWhiteWithAnOfflineSlash() {
+    @Test fun readyBarMatchesBothFramesAndWifiUsesTheSensorPalette() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val intent = Intent(context, SessionActivity::class.java)
             .putExtra(SessionActivity.EXTRA_AUTO_CONNECT_GLASSES, false)
@@ -45,9 +45,12 @@ class HudReadyUiTest {
                     }
                     val bitmap = Bitmap.createBitmap(640, 400, Bitmap.Config.ARGB_8888)
                     snapshot.draw(Canvas(bitmap))
-                    assertEquals(Color.WHITE, bitmap.getPixel(392, 12)) // Wi-Fi band.
-                    assertEquals(Color.WHITE, bitmap.getPixel(392, 35)) // Wi-Fi dot.
-                    assertEquals(if (wifi == WifiStatus.DISCONNECTED) Color.WHITE else Color.BLACK,
+                    val sensorColor = HudScene.sensorMarks(SensorAvailability(heartRate = wifi == WifiStatus.CONNECTED))
+                        .filterIsInstance<HudStroke>().first().colorArgb!!
+                    val crossColor = HudScene.sensorMarks(SensorAvailability()).filterIsInstance<HudStroke>().last().colorArgb!!
+                    assertEquals(sensorColor, bitmap.getPixel(392, 12)) // Wi-Fi band.
+                    assertEquals(sensorColor, bitmap.getPixel(392, 35)) // Wi-Fi dot.
+                    assertEquals(if (wifi == WifiStatus.DISCONNECTED) crossColor else Color.BLACK,
                         bitmap.getPixel(392, 24)) // Diagonal offline slash.
                     assertEquals(Color.RED, bitmap.getPixel(582, 24)) // Low glasses battery.
                     assertEquals(Color.BLACK, bitmap.getPixel(600, 24)) // Recording stays OFF.

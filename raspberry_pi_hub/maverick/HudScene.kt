@@ -19,6 +19,10 @@ data class HudFrame(val marks: List<HudMark>, val description: String)
 
 /** One scene shared by the PU preview and the SDK display adapter. */
 object HudScene {
+    private val availableColor = 0xffb8c4c7.toInt()
+    private val unavailableColor = 0xff788487.toInt()
+    private val unavailableCrossColor = 0xffff4444.toInt()
+
     fun frame(state: SessionUiState): HudFrame {
         val marks = mutableListOf<HudMark>()
         fun caption(value: String, x: Float, y: Float) { marks += HudCaption(value, x, y) }
@@ -115,35 +119,33 @@ object HudScene {
         (if (state.active && state.recordingId != null) listOf(HudSessionDot()) else emptyList()) +
             batteryMarks(state.glassesBattery) + sensorMarks(state.sensors) + wifiMarks(state.wifi)
 
-    /** White Wi-Fi bands and dot; disconnected/unconfirmed internet share the same slash. */
+    /** Uses the sensor palette; disconnected/unconfirmed internet share the same slash. */
     internal fun wifiMarks(wifi: WifiStatus): List<HudMark> {
         val marks = mutableListOf<HudMark>()
-        val white = 0xffffffff.toInt()
+        val color = if (wifi == WifiStatus.CONNECTED) availableColor else unavailableColor
         listOf(
             listOf(377f to 19f, 384f to 14f, 392f to 12f, 400f to 14f, 407f to 19f),
             listOf(382f to 25f, 387f to 21f, 392f to 20f, 397f to 21f, 402f to 25f),
             listOf(387f to 31f, 392f to 28f, 397f to 31f),
         ).forEach { band -> band.zipWithNext().forEach { (a, b) ->
-            marks += HudStroke(a.first, a.second, b.first, b.second, 2, white)
+            marks += HudStroke(a.first, a.second, b.first, b.second, 2, color)
         } }
-        marks += HudRect(390f, 34f, 4f, 3f, white, true)
+        marks += HudRect(390f, 34f, 4f, 3f, color, true)
         if (wifi == WifiStatus.DISCONNECTED)
-            marks += HudStroke(378f, 38f, 406f, 10f, 3, white)
+            marks += HudStroke(378f, 38f, 406f, 10f, 3, unavailableCrossColor)
         return marks
     }
 
     /** Always show both source states; crossed-out icons mean no fresh usable source data. */
     internal fun sensorMarks(sensors: SensorAvailability): List<HudMark> {
         val marks = mutableListOf<HudMark>()
-        val available = 0xffb8c4c7.toInt()
-        val unavailable = 0xff788487.toInt()
         fun lines(points: List<Pair<Float, Float>>, color: Int) {
             points.zipWithNext().forEach { (a, b) -> marks += HudStroke(a.first, a.second, b.first, b.second, 2, color) }
         }
         lines(listOf(442f to 18f, 437f to 13f, 432f to 13f, 428f to 18f,
             428f to 23f, 442f to 36f, 456f to 23f, 456f to 18f,
-            452f to 13f, 447f to 13f, 442f to 18f), if (sensors.heartRate) available else unavailable)
-        val color = if (sensors.atlas) available else unavailable
+            452f to 13f, 447f to 13f, 442f to 18f), if (sensors.heartRate) availableColor else unavailableColor)
+        val color = if (sensors.atlas) availableColor else unavailableColor
         // Central bus, solar panels, links and antenna: a compact satellite outline.
         lines(listOf(486f to 20f, 494f to 20f, 494f to 29f, 486f to 29f, 486f to 20f), color)
         lines(listOf(473f to 16f, 483f to 16f, 483f to 33f, 473f to 33f, 473f to 16f), color)
@@ -152,8 +154,8 @@ object HudScene {
         lines(listOf(494f to 24f, 497f to 24f), color)
         lines(listOf(490f to 20f, 495f to 11f, 499f to 14f), color)
         fun cross(x: Float) {
-            marks += HudStroke(x - 15, 10f, x + 15, 38f, 3, 0xffff4444.toInt())
-            marks += HudStroke(x - 15, 38f, x + 15, 10f, 3, 0xffff4444.toInt())
+            marks += HudStroke(x - 15, 10f, x + 15, 38f, 3, unavailableCrossColor)
+            marks += HudStroke(x - 15, 38f, x + 15, 10f, 3, unavailableCrossColor)
         }
         if (!sensors.heartRate) cross(442f)
         if (!sensors.atlas) cross(490f)
