@@ -75,6 +75,19 @@ export function createApp() {
         .catch(next);
     });
   };
+  // Public infrastructure metadata only. No account, app data or Firestore access.
+  router.get("/controller/time", (req, res, next) => {
+    try {
+      validate("controller/ClockQuery", req.query);
+      res.json({
+        contract_version: 1,
+        nonce: req.query.nonce,
+        server_time: new Date().toISOString(),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
   route(
     "post",
     "/registration",

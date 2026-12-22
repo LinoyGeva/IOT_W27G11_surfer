@@ -65,3 +65,14 @@ test("Wi-Fi API blocks non-controller routes and oversized uploads before forwar
   assert.equal((await fetch(base + path, { method: "POST", body: "x".repeat(131073) })).status, 413);
   assert.deepEqual(seen, []);
 });
+
+test("Wi-Fi gateway forwards only the bounded clock bootstrap query", async (t) => {
+  const { seen, base } = await setup(t);
+  const clock = "/demo-aerovision/europe-west1/api/api/v1/controller/time";
+  const nonce = "00000000-0000-4000-8000-000000000901";
+  assert.equal((await fetch(`${base}${clock}?nonce=${nonce}`)).status, 200);
+  for (const query of ["", "?nonce=bad", `?nonce=${nonce}&other=1`])
+    assert.equal((await fetch(base + clock + query)).status, 404);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].authorization, undefined);
+});

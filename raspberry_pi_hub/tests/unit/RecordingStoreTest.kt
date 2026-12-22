@@ -294,6 +294,45 @@ class RecordingStoreTest {
         assertTrue(db.closed.await(5, TimeUnit.SECONDS))
     }
 
+    @Test fun liveStartWaitsForCalibrationAndRefreshNeverRetimestampsAnExistingSession() {
+        val db = JdbcRecordingDatabase(folder.newFile())
+        val mono = AtomicLong(100)
+        var serverTime = at
+        val nonce = "00000000-0000-4000-8000-000000000901"
+        val clock = ControllerClock(ControllerEndpoints.cloud("clock-tests"), 7, MemoryClockStorage(), mono::get,
+            ControllerTransport { _, _, _, _, _ -> ControllerResponse(200, JSONObject()
+                .put("contract_version", 1).put("nonce", nonce).put("server_time", serverTime.toString()).toString()) }, { nonce })
+        val worker = RecordingWorker({ RecordingStore(db) }, { owner }, { it() }, {},
+            wallClock = { at.minusSeconds(500_000) }, monotonicClock = mono::get, liveClock = clock::now)
+        val refused = CountDownLatch(1)
+        var failed = false
+        worker.start(RecordingMode.LIVE) { failed = it.isFailure; refused.countDown() }
+        assertTrue(refused.await(5, TimeUnit.SECONDS))
+        assertTrue(failed)
+        assertEquals(0L, worker.storeForSync()!!.stats().sessions)
+        assertEquals(0L, worker.storeForSync()!!.stats().pending)
+        clock.refreshIfDue()
+        val session = start(worker)
+        assertEquals(at, session.startedAt)
+        worker.capture(session.sessionId, "heart_rate", hr, 1_000_000_100)
+        mono.set(2_000_000_100)
+        serverTime = at.plusSeconds(3600)
+        clock.networkAvailable(); clock.refreshIfDue()
+        assertEquals(serverTime, clock.now())
+        mono.set(3_000_000_100)
+        val ended = CountDownLatch(1)
+        worker.stop(session.sessionId) { ended.countDown() }
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        val payloads = worker.storeForSync()!!.pending()
+        assertEquals(at.plusSeconds(1).toString(), JSONObject(payloads[1].payload).getString("received_at"))
+        assertEquals(at.plusSeconds(3).toString(), JSONObject(payloads.last().payload).getString("ended_at"))
+        val next = start(worker)
+        assertEquals(serverTime.plusSeconds(1), next.startedAt)
+        assertNotEquals(session.sessionId, next.sessionId)
+        worker.close()
+        assertTrue(db.closed.await(5, TimeUnit.SECONDS))
+    }
+
     private fun start(worker: RecordingWorker): LocalRecording {
         var session: LocalRecording? = null
         val done = CountDownLatch(1)

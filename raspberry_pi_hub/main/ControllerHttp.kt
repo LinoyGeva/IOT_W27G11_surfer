@@ -39,13 +39,14 @@ data class ControllerResponse(val status: Int, val body: String, val retryAfterM
 fun interface ControllerTransport {
     fun send(method: String, url: String, body: String?, token: String?, form: Boolean): ControllerResponse
 }
-class UrlControllerTransport : ControllerTransport {
+class UrlControllerTransport(private val timeoutMillis: Int = 10_000) : ControllerTransport {
+    init { require(timeoutMillis in 1..10_000) }
     override fun send(method: String, url: String, body: String?, token: String?, form: Boolean): ControllerResponse {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10_000; connection.readTimeout = 10_000
+            connection.connectTimeout = timeoutMillis; connection.readTimeout = timeoutMillis
             connection.setRequestProperty("Accept", "application/json")
             token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
             if (body != null) {

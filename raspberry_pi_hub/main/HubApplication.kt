@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.net.ConnectivityManager
 import android.net.Network
+import android.provider.Settings
 
 /** One recording worker shared by the sensor service and recreated Activities. */
 class HubApplication : Application() {
@@ -25,8 +26,13 @@ class HubApplication : Application() {
     val synchronization: ControllerSyncRunner? by lazy {
         controllerAuth?.let { auth ->
             val main = Handler(Looper.getMainLooper())
-            ControllerSyncRunner(auth, recording::storeForSync, endpoints!!) { main.post(it) }
+            ControllerSyncRunner(auth, recording::storeForSync, endpoints!!,
+                dispatch = { main.post(it) }, clock = clock)
         }
+    }
+    val clock: ControllerClock by lazy {
+        val boot = runCatching { Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT) }.getOrDefault(-1)
+        ControllerClock(endpoints, boot, AndroidClockStorage(this), SystemClock::elapsedRealtimeNanos)
     }
     override fun onCreate() {
         super.onCreate()
@@ -45,7 +51,8 @@ class HubApplication : Application() {
             onFailure = { controller.recordingFailed(it) },
             monotonicClock = SystemClock::elapsedRealtimeNanos,
             freeBytes = { filesDir.usableSpace },
-            onPending = { ControllerSyncJob.schedule(this) })
+            onPending = { ControllerSyncJob.schedule(this) },
+            liveClock = clock::now)
     }
     val controller: SessionController by lazy {
         SessionController(BuildConfig.SIMULATOR_ENABLED, SpeedUnit.fromConfiguration(BuildConfig.SPEED_UNIT), recording)

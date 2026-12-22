@@ -22,7 +22,8 @@ class RecordingWorker(private val open: () -> RecordingStore,
                       private val monotonicClock: () -> Long = System::nanoTime,
                       private val freeBytes: () -> Long = { Long.MAX_VALUE },
                       private val maxQueuedSamples: Int = 256,
-                      private val onPending: () -> Unit = {}) : RecordingActions, Closeable {
+                      private val onPending: () -> Unit = {},
+                      private val liveClock: () -> Instant = wallClock) : RecordingActions, Closeable {
     private val executor = Executors.newSingleThreadExecutor()
     private val queuedSamples = AtomicInteger()
     @Volatile private var store: RecordingStore? = null
@@ -39,13 +40,13 @@ class RecordingWorker(private val open: () -> RecordingStore,
     }
 
     override fun start(mode: RecordingMode, done: (Result<LocalRecording>) -> Unit) {
-        val at = wallClock()
-        val mono = monotonicClock()
         executor.execute {
             val result = runCatching {
                 check(fault == null) { fault ?: "Recording unavailable" }
                 check(active == null) { "A recording is already active" }
                 requireSpace()
+                val mono = monotonicClock()
+                val at = if (mode == RecordingMode.LIVE) liveClock() else wallClock()
                 val ownerId = if (mode == RecordingMode.SYNTHETIC) SYNTHETIC_OWNER else owner()
                 check(ownerId.isNotEmpty()) { "Configure a surfer before starting a live recording" }
                 store!!.start(ownerId, mode, at, mono).also {

@@ -4,14 +4,15 @@ The native Android application integrates **live Garmin HRM + Vakaros Atlas data
 with the Maverick HUD**, extending the session UI from `ab0c7f1` with a fifth metrics page. An optional
 explicit simulator remains available. Checkpoint 9C adds durable local recording
 and tap-to-start/pause/resume. Checkpoint 9D adds authenticated, recoverable uploads to the
-local Firebase Emulators in configured debug builds. Production uploads remain off.
+local Firebase Emulators in configured debug builds. Explicit online builds use
+the configured Firebase HTTPS backend; unconfigured builds do not upload.
 The PU is the Android Pi screen; the coach Flutter client remains a separate
 component. The [controller contract](../contracts/controller-integration.md)
 owns the shared lifecycle and backend boundary. Initial hardware checks are
 recorded under [Verification](#verification); checkpoint 9E remains in progress.
 
 `main/` owns session state, live-source freshness, shared BLE lifecycle, the
-foreground receiver, local recording/outbox, simulation and the PU Activity. `garmin_hrm/` owns the SIG
+foreground receiver, application clock, local recording/outbox, simulation and the PU Activity. `garmin_hrm/` owns the SIG
 heart-rate decoder/adapter; `vakaros_atlas/` owns the Atlas decoder/adapter.
 `maverick/` owns HUD
 geometry, SDK rendering, the offline preview and touch translation. Gradle maps
@@ -44,6 +45,13 @@ export GRADLE_USER_HOME="$PWD/local_data/android-gradle"
 raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon assembleDebug testDebugUnitTest
 raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon installDebug
 ```
+
+For the configured online build, add
+`-PfirebaseConfig=../local_data/firebase/aerovision.web.json` to both Gradle
+commands. The ignored file contains public client settings as described in the
+[online guide](../cloud/README.md#online-deployment). Live Start waits for clock
+calibration; an unconfigured build still supports mock previews. Debug emulator
+configuration is described under [Emulator synchronization](#emulator-synchronization).
 
 Launch **AeroVision** on the Pi. The app requests Bluetooth permissions and
 automatically connects to configured glasses. On a new installation it scans for
@@ -225,12 +233,20 @@ is added in 9C. No readings are fabricated for an unavailable source.
 
 Each sample gets its UUID once on capture. Reception UTC is anchored at session
 start and advanced with Android elapsed-realtime nanoseconds, preserving order
-across wall-clock changes. The current BLE adapter supplies millisecond elapsed
-reception times; this is not sensor observation timing. Clock synchronization,
-reference/sign conventions and real device timing still need teammate verification.
+across wall-clock changes. The app calibrates this UTC over Wi-Fi before new live
+recording; the PU shows clock readiness separately from upload status. Calibration
+is restored after an app restart only within the same boot/backend. After a Pi
+reboot, connect to Wi-Fi first; once calibrated, recording can continue offline.
+Mock input is independent. The
+[clock contract](../contracts/controller-integration.md#application-clock-calibration)
+owns cache, refresh, timestamp preservation and TLS/OS-date limitations.
+The current BLE adapter supplies millisecond elapsed reception times; this is
+not sensor observation timing. Reference/sign conventions and real device timing
+still need teammate verification.
 Queue rows retain owner, input mode and exact payload through restart. The 9D
 uploader clears only fully acknowledged operations, in one local transaction.
-Wi-Fi has no influence on local recording; synchronization is described below.
+After initial clock calibration, losing Wi-Fi does not end or pause recording;
+upload synchronization is described below.
 
 With local synchronization configured, sign in to a verified surfer account
 created through the emulator dashboard. Its server-mapped application UUID owns
@@ -238,7 +254,8 @@ new live recordings and remains cached for offline recording. The
 [controller contract](../contracts/controller-integration.md#local-recording-lifecycle)
 owns pause/resume, account changes and final-end behavior; queued records keep
 their original owner. `-PrecordingOwnerId=SURFER_APPLICATION_UUID` remains an optional
-public fallback for capture-only builds, not authentication or upload authority.
+public owner fallback, not authentication or upload authority. Live capture also
+requires a configured backend for initial clock calibration.
 Without a signed-in or explicitly configured owner, live Start reports an error
 and records nothing. Mock recordings retain their separate synthetic identity
 and are never selected for upload.
@@ -262,7 +279,8 @@ for a physical Pi; it requires no ADB forwarding or ongoing debugging connection
 [Firebase Emulators](../cloud/README.md#run-locally) on that development machine.
 Auth/Functions must be reachable at their configured local ports through the
 gateway, while the emulators themselves remain bound to loopback.
-The default host is empty (sync disabled), and release builds never enable sync.
+The default emulator host is empty (emulator sync disabled), and release builds
+never enable HTTP emulator sync. Online builds use the separately configured HTTPS endpoints.
 Only the two demo project paths and explicitly configured localhost/unicast IPv4
 hosts are accepted. Cleartext
 networking is enabled only by the debug manifest for these local emulators.
@@ -308,6 +326,20 @@ delete samples. The PU shows account, synchronization state and pending count in
 reserved space. Capture errors remain separate from network/authentication status.
 
 ## Verification
+
+The automatic application-clock phase passed **79 JVM tests** (one opt-in
+emulator integration skipped), **92 backend emulator tests**, debug/release
+APK builds and Android test APK compilation. **Four native tests passed on the
+Pi**: actual HTTPS calibration, isolated cache boot/source checks, and two
+synthetic sign-in dialog checks. The observed app-minus-backend time difference
+was **+248 ms** while Android system time remained **2,818,662 ms behind**.
+This is one network comparison, not a precision guarantee. No manual system-clock
+correction or ADB forwarding was used; ADB installed and observed the tests.
+The API endpoint is deployed in the existing online project and the tested APK
+is installed. Post-test queue count remained zero, with identical saved-account
+and sensor-selection settings. Private evidence is under ignored
+`local_data/firebase/network-clock-*`. Physical reboot/Wi-Fi loss, long offline
+drift and sensor timing remain outside this focused check.
 
 The sign-in/session-controls update passed **72 JVM tests** (one opt-in emulator
 test skipped), debug/release APK builds and Android test APK compilation.

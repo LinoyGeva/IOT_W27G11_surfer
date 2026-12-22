@@ -54,6 +54,7 @@ class SessionActivity : ComponentActivity() {
     private lateinit var simulatorSwitch: Switch
     private lateinit var sensorStatus: TextView
     private lateinit var syncStatus: TextView
+    private lateinit var clockStatus: TextView
     private lateinit var signIn: Button
     private lateinit var signOut: Button
     private lateinit var endSession: Button
@@ -184,6 +185,8 @@ class SessionActivity : ComponentActivity() {
             minLines = 4; maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END
         }
         displayPanel.addView(syncStatus)
+        clockStatus = label(hub.clock.status, 13f).apply { minLines = 2; maxLines = 2 }
+        displayPanel.addView(clockStatus)
         signIn = button("Sign in surfer") { showSignIn() }
         signOut = button("Sign out surfer") {
             if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
@@ -289,6 +292,10 @@ class SessionActivity : ComponentActivity() {
         if (destroyed) return
         val sync = hub.synchronization
         val account = hub.controllerAuth?.current
+        clockStatus.text = hub.clock.status
+        val state = controller.state
+        start.isEnabled = !state.recordingBusy && !state.accountBusy &&
+            (state.simulatorEnabled || state.hasSession || hub.clock.ready)
         syncStatus.text = if (sync == null) "Local recording · synchronization is not configured" else
             "${account?.email ?: "No surfer signed in"}\n${sync.status.message}\n${sync.status.pending} pending local records"
         signIn.visibility = if (sync == null) View.GONE else View.VISIBLE

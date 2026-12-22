@@ -4,6 +4,22 @@
   "title": "Controller integration v1",
   "description": "REST boundary models for demo emulators and explicitly configured online projects; select a definition by fragment. This schema alone does not enable uploads. Ownership, time ordering, byte limits and receipt membership are enforced separately at runtime. See controller-integration.md and firestore.md.",
   "$defs": {
+    "ClockQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nonce"],
+      "properties": {"nonce": {"$ref": "dashboard.schema.json#/$defs/Uuid"}}
+    },
+    "ClockReply": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contract_version", "nonce", "server_time"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "nonce": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "server_time": {"$ref": "dashboard.schema.json#/$defs/Timestamp"}
+      }
+    },
     "SessionStart": {
       "type": "object",
       "additionalProperties": false,

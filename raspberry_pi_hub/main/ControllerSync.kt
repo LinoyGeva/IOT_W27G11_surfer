@@ -81,7 +81,8 @@ class ControllerSync(private val store: RecordingStore, private val auth: Contro
 class ControllerSyncRunner(private val auth: ControllerAuth,
                            private val store: () -> RecordingStore?,
                            private val endpoints: ControllerEndpoints,
-                           private val dispatch: (() -> Unit) -> Unit) : Closeable {
+                           private val dispatch: (() -> Unit) -> Unit,
+                           private val clock: ControllerClock? = null) : Closeable {
     private val executor = Executors.newSingleThreadScheduledExecutor()
     private val queued = AtomicBoolean(false)
     private var sync: ControllerSync? = null
@@ -93,10 +94,11 @@ class ControllerSyncRunner(private val auth: ControllerAuth,
     init { executor.scheduleWithFixedDelay({ pump() }, 0, 2, TimeUnit.SECONDS) }
     fun wake() {
         if (!queued.compareAndSet(false, true)) return
-        executor.execute { queued.set(false); sync?.networkAvailable(); pump() }
+        executor.execute { queued.set(false); clock?.networkAvailable(); sync?.networkAvailable(); pump() }
     }
     private fun pump() {
         try {
+            clock?.refreshIfDue() // Before sign-in; time metadata does not require an account.
             val database = store() ?: return
             val engine = sync ?: ControllerSync(database, auth, endpoints, UrlControllerTransport()).also { sync = it }
             status = engine.pass()
@@ -139,6 +141,7 @@ class ControllerSyncRunner(private val auth: ControllerAuth,
             pump()
             val retry = runCatching {
                 val database = store() ?: return@runCatching true
+                if (clock != null && !clock.ready) return@runCatching true
                 val owner = auth.current?.ownerId ?: return@runCatching false
                 RecordingUploads(database).next(owner) != null
             }.getOrDefault(false)

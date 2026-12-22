@@ -8,8 +8,9 @@ for admin accounts. The Flutter client is in [flutter_app](../flutter_app/README
 
 Development defaults to Firebase Emulators. A Web app has been registered for
 the real project through the `aerovision` alias in [.firebaserc](../.firebaserc).
-This repository has not deployed its backend or Hosting site. Deployment requires Blaze billing and a
-separate review; see [Firebase runtime guidance](https://firebase.google.com/docs/functions/manage-functions).
+The online review uses `aerovision-iot` with Blaze billing; deployment details are
+in [Online deployment](#online-deployment). See
+[Firebase runtime guidance](https://firebase.google.com/docs/functions/manage-functions).
 
 ## Run locally
 
@@ -87,14 +88,19 @@ ADB may be disconnected after installation. Restart the gateway/rebuild the
 debug app if the relevant IP addresses change. The two devices need a network
 that permits direct communication; Wi-Fi client isolation can block this path.
 
-This local emulator setup still needs the Mac as its server. The intended
-production connection is Pi → Wi-Fi/internet → authenticated HTTPS Cloud
-Functions, independent of the Mac and ADB. Production device authentication,
-HTTPS configuration and deployment remain a separate review; release uploads
-are still disabled. Current physical evidence belongs to the
+This local emulator setup still needs the Mac as its server. Configured online
+builds use Pi → Wi-Fi/internet → authenticated HTTPS Cloud Functions,
+independent of the Mac and ADB. Current physical evidence belongs to the
 [hub verification](../raspberry_pi_hub/README.md#verification).
 
-## Real-project build
+## Online deployment
+
+The online review project is `aerovision-iot`, Hosting
+`https://aerovision-iot.web.app`, with Functions/Firestore in `me-west1`.
+Email/password Authentication is enabled. Ignored `cloud/.env.aerovision-iot`
+contains `AEROVISION_REGION=me-west1` and
+`AEROVISION_CONTROLLER_PROJECT=aerovision-iot`; no service-account key is placed
+in either client. Controller authorization still requires a verified surfer.
 
 The public Web SDK configuration has been saved as Flutter defines in
 `local_data/firebase/aerovision.web.json`, which is ignored by Git. It contains
@@ -122,14 +128,24 @@ firebase deploy --project aerovision --config .firebase-deploy.generated.json --
 
 This publishes the app/backend and applies the repository's deny-all direct-client
 rules to the project database. Review the effect on any existing clients with the
-controller teammate first. Production Pi upload routes remain disconnected. A successful
+controller teammate first. Controller uploads require the explicit runtime project
+gate in the [database boundary](../contracts/firestore.md#database-boundary). A successful
 release build proves compilation, not deployed authentication, IAM or database
 access.
 
+For an API-only update in the existing `dashboard` codebase, the verified selector is:
+
+```sh
+firebase deploy --project aerovision-iot --config .firebase-deploy.generated.json --only functions:dashboard:api --non-interactive
+```
+
 ## REST and live transport
 
-All routes below use `/api/v1` and require a Firebase ID token in
-`Authorization: Bearer ...`. Firebase Authentication handles account creation,
+All routes below use `/api/v1`. Application-data routes require a Firebase ID
+token in `Authorization: Bearer ...`. The sole public infrastructure route is
+`GET /controller/time?nonce=<uuid>`, an uncached UTC/version/nonce reply with no
+account or database access; its [clock contract](../contracts/controller-integration.md#application-clock-calibration)
+defines bootstrap and offline behavior. Firebase Authentication handles account creation,
 sign-in, email verification, password reset and sign-out; `/registration` creates
 the application profile afterward. Registration retries reuse the UUID and do
 not change a saved role. A missing profile returns `PROFILE_REQUIRED` so the
@@ -137,6 +153,7 @@ client can recover an interrupted registration.
 
 | Route | Behavior |
 | --- | --- |
+| `GET /controller/time?nonce=<uuid>` | Public UTC bootstrap only; strict query and no-store response |
 | `POST /registration` | Coach/surfer application profile only |
 | `GET /me`, `PATCH /me` | Own identity/profile; update display name only |
 | `GET /groups`, `POST /groups` | Own memberships; create group as a verified coach/admin |

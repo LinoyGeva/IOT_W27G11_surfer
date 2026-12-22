@@ -171,7 +171,7 @@ sample beyond the final end. Never rewrite an event time to make it fit. Store
 immutable fingerprints using full original timestamp precision; native Firestore
 storage precision must not make different retries compare equal.
 
-`received_at` is Pi reception time, assigned once on capture. `started_at` and
+`received_at` is calibrated Pi application reception UTC, assigned once on capture. `started_at` and
 `ended_at` are local capture boundaries, not HTTP arrival times. `accepted_at`
 on receipts, log `uploaded_at`, and session `last_received_at` use server
 acceptance time. Only newly accepted telemetry advances `last_received_at`,
@@ -179,6 +179,42 @@ nondecreasingly; identical retries never make an old session look fresh.
 `ended_at` says capture stopped, not that every local sample has synchronized.
 Network status must never change it. Keep missing fields null and genuine zeros
 zero; do not record UI rounding, stale display repeats or synthesized gap samples.
+
+### Application clock calibration
+
+`HubApplication` owns one `ControllerClock`, alongside recording and upload.
+The serial network worker calibrates at app initialization, on network return
+and periodically. `GET /api/v1/controller/time?nonce=<uuid>` returns only
+`contract_version: 1`, the request `nonce`, and server UTC `server_time`.
+This public, uncached infrastructure endpoint needs no account and reads/writes
+no Firestore data. All session operations retain their existing authorization.
+Query/reply models are `ClockQuery`/`ClockReply` in the controller schema.
+
+The client uses the configured HTTPS backend (debug HTTP only for emulators),
+rejects mismatched/noncanonical replies and slow round trips, and estimates UTC
+at the request/response midpoint. Capture then advances UTC with Android
+elapsed realtime, including sleep. This is an application clock; it neither
+changes Android system time nor requires root, privileged permissions or ADB.
+Refresh, timeout and retry limits are owned by [Parameters](../Parameters/README.md).
+
+New **live** Start requires valid calibration. Mock input stays separate and
+does not require online time. Cache reuse requires the same backend, Android
+boot count and nondecreasing elapsed clock. If boot identity cannot be read,
+calibration works for the running process but is not cached for reuse.
+After reboot, wait for Wi-Fi calibration before a new live Start. After a
+successful calibration, offline Start/pause/resume remain available for that
+boot; an unavailable refresh retains the last valid calibration.
+
+Each session freezes its UTC/monotonic anchor at creation. Later calibration
+changes affect only future sessions, never existing samples, paused-session
+resume, buffered uploads or the final end. The local recording worker checks
+clock readiness before allocating a live session UUID or queuing Start.
+
+HTTPS certificate checks remain enabled. If Android's date is so far wrong
+that TLS fails, calibration remains unavailable and live Start stays blocked;
+the OS needs an approximate date through device setup/working network time.
+This app-level calibration does not repair Android's NTP service or provide a
+hardware RTC. Network round-trip bounds are not a measured sensor-clock accuracy.
 
 Controller logs will use the existing `LogInput`/`SystemLog` contracts and admin
 reader, but log upload authorization/producer attribution needs agreement before
@@ -220,7 +256,7 @@ owns operational commands and retry/hold UI details.
 | Gesture delivery | Controlled physical tap/swipe/tap passed; optical agreement and exhaustive gesture/debounce cases remain pending. |
 | Sensor fields | Confirm `heading_deg` reference/mounting, heel/trim signs, integer `cog_deg` compatibility and unavailable BPM representation. Do not silently round or rename fields to fit. |
 | Motion | Live acquisition is not connected. Confirm timing/source clock/units; current latest reading uses one whole event, not independent vector clocks. See the DB design's reader limits. |
-| Clock changes | 9C anchors reception UTC at Start and advances by Android elapsed realtime; verify synchronization/timing and agree future tolerance. Wall-clock changes do not reorder a recording. |
+| Clock changes | App UTC is calibrated over the backend time endpoint and anchored at Start. Verify long offline drift, sleep/reboot and physical sensor timing; wall-clock changes do not reorder a recording. |
 | Logs | Agree producer identity, component registry and controller log upload permissions. |
 | Sharing while fully offline | Defaults are copied at first server creation acceptance, since the Pi cannot know the authoritative list at offline tap time. No createTime/versioned-default resolver exists. Confirm this behavior with the teammate. |
 

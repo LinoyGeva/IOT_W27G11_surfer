@@ -3044,7 +3044,7 @@ function controllerBatch(
 const uploadBatch = (owner, body, status = 200) =>
   api(owner, "POST", controllerPath(body.session_id, "/samples"), body, status);
 
-test("controller routes are absent outside the two local demo emulator projects", () => {
+test("controller mutations stay gated while clock metadata remains public", () => {
   const local = {
     FUNCTIONS_EMULATOR: "true",
     GCLOUD_PROJECT: project,
@@ -3066,10 +3066,14 @@ test("controller routes are absent outside the two local demo emulator projects"
     const app = require("../lib/app").createApp();
     const routes = app._router.stack.find((layer) => layer.name === "router")
       .handle.stack;
-    assert.equal(
-      routes.some((layer) => layer.route?.path.startsWith("/controller/")),
-      false,
+    const controllerRoutes = routes.filter((layer) =>
+      layer.route?.path.startsWith("/controller/"),
     );
+    assert.deepEqual(
+      controllerRoutes.map((layer) => layer.route.path),
+      ["/controller/time"],
+    );
+    assert.deepEqual(Object.keys(controllerRoutes[0].route.methods), ["get"]);
   } finally {
     if (previous === undefined) delete process.env.FUNCTIONS_EMULATOR;
     else process.env.FUNCTIONS_EMULATOR = previous;

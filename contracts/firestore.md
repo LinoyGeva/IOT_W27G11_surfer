@@ -27,6 +27,10 @@ come from backend code or explicitly invoked trusted setup/test tools. The
 admin clients. The Admin SDK bypasses these rules, so authorization is enforced
 by the backend on requests and live delivery.
 
+The public controller [clock bootstrap](controller-integration.md#application-clock-calibration)
+returns infrastructure UTC metadata only. It does not access Firestore or grant
+access to application data. Calibration adds no collections or sample fields.
+
 Demo controller routes are mounted with `FUNCTIONS_EMULATOR=true`, project
 `demo-aerovision` or `demo-aerovision-test`, and both Auth/Firestore emulator hosts.
 Online controller routes are disabled by default and require

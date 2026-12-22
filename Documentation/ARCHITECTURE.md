@@ -14,6 +14,10 @@ flowchart LR
 
 The hub is one Android application running directly on the Pi. It owns acquisition, processing, local persistence, display and upload. Initial Android, Bluetooth, SDK and direct Wi-Fi checks are recorded in the [hub verification](../raspberry_pi_hub/README.md#verification); sustained operation and physical interruption testing remain pending.
 
+`HubApplication` also owns application UTC calibration beside recording and
+upload. Its [clock contract](../contracts/controller-integration.md#application-clock-calibration)
+defines initialization, offline readiness and fixed session time anchors.
+
 ## Implementation directories
 
 ```text
