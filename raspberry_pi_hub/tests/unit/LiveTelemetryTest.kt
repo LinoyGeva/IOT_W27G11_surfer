@@ -9,6 +9,39 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class LiveTelemetryTest {
+    @Test fun idleMonitoringShowsFreshSourceReadinessWithoutMetricsAndClearsAfterDisconnect() {
+        val controller = SessionController(simulatorEnabled = false)
+        val live = LiveTelemetry()
+        controller.monitorSensors(true)
+        assertTrue(controller.state.liveSensorsWanted)
+        live.heartRate(HeartRateProtocol.decode(byteArrayOf(6, 72))!!, 1_000)
+        live.atlas(AtlasProtocol.decode(AtlasProtocol.MAIN, board())!!, 1_000)
+        fun publish(at: Long) = controller.acceptLive(live.metrics(at), "fixture", controller.state.inputGeneration,
+            live.availability(at))
+        publish(1_000)
+        assertEquals(SensorAvailability(true, true), controller.state.sensors)
+        assertEquals(UiMetrics(), controller.state.metrics)
+        assertFalse(controller.state.hasSession)
+        publish(3_000)
+        assertEquals(SensorAvailability(true, false), controller.state.sensors)
+        publish(6_000)
+        assertEquals(SensorAvailability(), controller.state.sensors)
+        live.heartRate(HeartRateProtocol.decode(byteArrayOf(6, 72))!!, 6_001)
+        publish(6_001)
+        controller.monitorSensors(false)
+        assertFalse(controller.state.liveSensorsWanted)
+        controller.sensorsStopped("Stopped")
+        publish(6_001) // Late callbacks cannot revive readiness after monitoring stops.
+        assertEquals(SensorAvailability(), controller.state.sensors)
+        controller.start(0)
+        assertTrue(controller.state.liveSensorsWanted) // Background recording retains acquisition.
+        controller.pause()
+        assertFalse(controller.state.liveSensorsWanted)
+        controller.monitorSensors(true)
+        controller.setSimulatorEnabled(true)
+        assertFalse(controller.state.liveSensorsWanted)
+    }
+
     private fun board(trim: Float = 357.5f, heel: Float = 45f, speed: Float = 10f, cog: Int = 300) =
         ByteBuffer.allocate(35).order(ByteOrder.LITTLE_ENDIAN).apply {
             put(0, 2); put(1, 10)

@@ -7,6 +7,49 @@ import org.junit.Test
 import java.time.Instant
 
 class RecordingControllerTest {
+    @Test fun monitoringNeverCapturesBeforeStartDuringPauseOrAfterEnd() {
+        val disk = Actions()
+        val controller = SessionController(simulatorEnabled = false, recording = disk)
+        controller.monitorSensors(true)
+        fun receive() {
+            val generation = controller.state.inputGeneration
+            controller.acceptLive(UiMetrics(heartRateBpm = 72.0), "Live", generation)
+            controller.capture("heart_rate", mapOf("bpm" to 72), 1_000, generation)
+        }
+        receive()
+        assertTrue(disk.samples.isEmpty())
+        assertTrue(controller.state.sensors.heartRate)
+        assertEquals(UiMetrics(), controller.state.metrics)
+        controller.start(0)
+        receive() // Disk start has not completed.
+        assertTrue(disk.samples.isEmpty())
+        disk.started(Result.success(LocalRecording("live-session", "surfer", RecordingMode.LIVE, Instant.EPOCH, 0)))
+        receive()
+        assertEquals(listOf("live-session:heart_rate"), disk.samples)
+        val oldGeneration = controller.state.inputGeneration
+        controller.pause()
+        receive()
+        disk.paused(Result.success(Unit))
+        receive()
+        assertEquals(1, disk.samples.size)
+        assertTrue(controller.state.sensors.heartRate)
+        assertEquals(UiMetrics(), controller.state.metrics)
+        controller.start(2)
+        disk.resumed(Result.success(Unit))
+        controller.capture("heart_rate", mapOf("bpm" to 90), 2_000, oldGeneration)
+        assertEquals(1, disk.samples.size)
+        receive()
+        assertEquals(2, disk.samples.size)
+        controller.stop()
+        receive()
+        disk.stopped(Result.success(Unit))
+        receive()
+        assertEquals(2, disk.samples.size)
+        assertFalse(controller.state.hasSession)
+        assertTrue(controller.state.liveSensorsWanted)
+        assertTrue(controller.state.sensors.heartRate)
+    }
+
     @Test fun accountChangesBlockStartAndCannotBeginWhileRecording() {
         val controller = SessionController()
         controller.setAccountBusy(true)

@@ -66,6 +66,48 @@ class HudStatusTest {
         controller.requestEnd(2)
         controller.confirmEnd(3)
         assertEquals(battery, controller.state.glassesBattery)
-        assertTrue(HudScene.frame(controller.state).marks.none { it is HudRect || it is HudSessionDot })
+        val ready = HudScene.frame(controller.state)
+        assertTrue(ready.marks.containsAll(HudScene.batteryMarks(battery)))
+        assertTrue(ready.marks.none { it is HudSessionDot })
+    }
+
+    @Test fun readyPausedAndEndedKeepTheSameStatusBarWithoutARecordingDot() {
+        val ready = SessionUiState(simulatorEnabled = false, glassesBattery = GlassesBattery(10),
+            wifi = WifiStatus.CONNECTED, sensors = SensorAvailability(true, false))
+        val paused = ready.copy(recordingId = "paused-session", startedAtMillis = 1)
+        val active = paused.copy(active = true)
+        val expected = HudScene.statusMarks(ready)
+        listOf(ready, paused, active.copy(endRequestedAtMillis = 2), active).forEach { state ->
+            val frame = HudScene.frame(state)
+            assertTrue(frame.marks.containsAll(expected))
+            assertEquals(if (state.active) 1 else 0, frame.marks.count { it is HudSessionDot })
+            assertTrue(frame.description.contains("Wi-Fi internet available"))
+            assertTrue(frame.description.contains("Glasses battery 10 percent"))
+        }
+        assertTrue(HudScene.frame(paused).marks.contains(HudCaption("Resume recording", 320f, 334f)))
+        assertTrue(HudScene.frame(ready).marks.contains(HudCaption("Start Session", 320f, 334f)))
+        assertTrue(HudScene.frame(paused.copy(endRequestedAtMillis = 2)).description.startsWith("End session?"))
+    }
+
+    @Test fun wifiNeedsValidatedInternetAndItsWhiteOfflineSlashDoesNotMoveOtherStatusIcons() {
+        assertEquals(WifiStatus.CONNECTED, WifiStatus.fromNetwork(true, true))
+        listOf(false to false, false to true, true to false).forEach { (wifi, validated) ->
+            assertEquals(WifiStatus.DISCONNECTED, WifiStatus.fromNetwork(wifi, validated))
+        }
+        val online = HudScene.wifiMarks(WifiStatus.CONNECTED)
+        val offline = HudScene.wifiMarks(WifiStatus.DISCONNECTED)
+        assertEquals(online, offline.dropLast(1))
+        assertTrue(offline.filterIsInstance<HudStroke>().all {
+            it.colorArgb == 0xffffffff.toInt() && it.x1 < 415 && it.x2 < 415 && it.y1 in 10f..38f && it.y2 in 10f..38f
+        })
+        val controller = SessionController()
+        val battery = GlassesBattery(35)
+        controller.updateGlassesBattery(battery)
+        controller.start(0)
+        val session = controller.state
+        controller.updateWifi(WifiStatus.CONNECTED)
+        assertEquals(session.copy(wifi = WifiStatus.CONNECTED), controller.state)
+        controller.updateWifi(WifiStatus.DISCONNECTED)
+        assertEquals(session, controller.state) // A network change never stops or replaces a session.
     }
 }

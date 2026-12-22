@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.provider.Settings
 
 /** One recording worker shared by the sensor service and recreated Activities. */
@@ -36,10 +37,28 @@ class HubApplication : Application() {
     }
     override fun onCreate() {
         super.onCreate()
+        val main = Handler(Looper.getMainLooper())
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+            override fun onAvailable(network: Network) {
+                current = network
+                controller.updateWifi(WifiStatus.DISCONNECTED) // Wait for this network's capabilities.
+                synchronization?.wake()
+            }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (network != current) return
+                controller.updateWifi(WifiStatus.fromNetwork(
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)))
+            }
+            override fun onLost(network: Network) {
+                if (network != current) return
+                current = null
+                controller.updateWifi(WifiStatus.DISCONNECTED)
+            }
+        }, main)
         if (synchronization != null) {
-            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { synchronization?.wake() }
-            })
             ControllerSyncJob.schedule(this)
         }
     }

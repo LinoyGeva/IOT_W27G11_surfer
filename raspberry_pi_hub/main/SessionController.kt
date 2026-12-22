@@ -64,11 +64,14 @@ data class SessionUiState(
     val endRequestedAtMillis: Long? = null,
     val metrics: UiMetrics = UiMetrics(),
     val glassesBattery: GlassesBattery = GlassesBattery(),
+    val wifi: WifiStatus = WifiStatus.DISCONNECTED,
+    val monitoringSensors: Boolean = false,
     val inputGeneration: Long = 0,
-    val liveStatus: String = "Select HR band and Atlas, then start a session",
+    val liveStatus: String = "Select HR band and Atlas to check connections",
     val sensors: SensorAvailability = SensorAvailability(),
 ) {
     val hasSession: Boolean get() = active || recordingId != null || startedAtMillis != null
+    val liveSensorsWanted: Boolean get() = !simulatorEnabled && (active || monitoringSensors)
 }
 
 enum class SideInput { TAP, LONG_TAP, FORWARD, BACKWARD, UNKNOWN }
@@ -150,7 +153,8 @@ class SessionController(
             recordingId = id, recordingBusy = false, recordingError = null,
             timeUnverified = timeUnverified,
             startedAtMillis = nowMillis, page = MetricsPage.HEART_RATE,
-            endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
+            endRequestedAtMillis = null, metrics = UiMetrics(),
+            sensors = if (state.simulatorEnabled) SensorAvailability() else state.sensors,
             inputGeneration = state.inputGeneration + 1))
     }
 
@@ -195,7 +199,8 @@ class SessionController(
 
     private fun paused() {
         update(state.copy(active = false, recordingBusy = false, endRequestedAtMillis = null,
-            metrics = UiMetrics(), sensors = SensorAvailability(), inputGeneration = state.inputGeneration + 1))
+            metrics = UiMetrics(), sensors = if (state.simulatorEnabled) SensorAvailability() else state.sensors,
+            inputGeneration = state.inputGeneration + 1))
     }
 
     // Final end, also used before completing an account change. Pause never calls this.
@@ -214,7 +219,8 @@ class SessionController(
     private fun stopped() {
         update(state.copy(active = false, recordingId = null, recordingBusy = false,
             recordingError = null, timeUnverified = false, startedAtMillis = null, page = MetricsPage.HEART_RATE,
-            endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
+            endRequestedAtMillis = null, metrics = UiMetrics(),
+            sensors = if (state.simulatorEnabled) SensorAvailability() else state.sensors,
             inputGeneration = state.inputGeneration + 1))
     }
 
@@ -289,13 +295,19 @@ class SessionController(
             recording?.capture(id, stream, fields, receivedNanos)
     }
 
-    // A queued callback from another session or input mode cannot repopulate this HUD.
+    // Idle monitoring updates readiness only. It never exposes/persists pre-recording metrics.
     fun acceptLive(metrics: UiMetrics, status: String, generation: Long,
                    sensors: SensorAvailability = SensorAvailability.fromMetrics(metrics)) {
-        if (state.active && !state.recordingBusy && !state.simulatorEnabled && generation == state.inputGeneration)
-            update(state.copy(metrics = metrics, liveStatus = status, sensors = sensors))
+        if (state.liveSensorsWanted && generation == state.inputGeneration)
+            update(state.copy(metrics = if (state.active && !state.recordingBusy) metrics else UiMetrics(),
+                liveStatus = status, sensors = sensors))
     }
 
+    fun monitorSensors(enabled: Boolean) = update(state.copy(monitoringSensors = enabled))
+    fun sensorsStopped(status: String) {
+        if (!state.simulatorEnabled) update(state.copy(metrics = UiMetrics(), sensors = SensorAvailability(), liveStatus = status))
+    }
+    fun updateWifi(status: WifiStatus) = update(state.copy(wifi = status))
     fun updateGlassesBattery(battery: GlassesBattery) = update(state.copy(glassesBattery = battery))
 
     internal fun reset() = update(SessionUiState(simulatorEnabled = simulatorEnabled, speedUnit = speedUnit,

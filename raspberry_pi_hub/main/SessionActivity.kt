@@ -270,9 +270,8 @@ class SessionActivity : ComponentActivity() {
         val assignments = "HR band: ${selection.address(SensorKind.HR) ?: "not selected"}\nAtlas: ${selection.address(SensorKind.ATLAS) ?: "not selected"}"
         sensorStatus.text = "$assignments\n${when {
             state.simulatorEnabled -> "Mock data · live sensors stopped"
-            !state.active -> "Live mode · start a session to receive data"
             else -> state.liveStatus
-        }}"
+        }}\n${state.wifi.description}"
         ensureSensors()
         handler.removeCallbacks(expireConfirmation)
         if (state.endRequestedAtMillis != null) {
@@ -385,7 +384,7 @@ class SessionActivity : ComponentActivity() {
     }
 
     private fun ensureSensors() {
-        val wanted = controller.state.active && !controller.state.recordingBusy && !controller.state.simulatorEnabled
+        val wanted = controller.state.liveSensorsWanted
         if (!wanted) {
             if (sensorServiceRequested) stopService(Intent(this, LiveSensorService::class.java))
             sensorServiceRequested = false
@@ -408,6 +407,7 @@ class SessionActivity : ComponentActivity() {
         super.onResume()
         foreground = true
         sensorServiceRequested = false
+        controller.monitorSensors(intent.getBooleanExtra(EXTRA_AUTO_CONNECT_SENSORS, true))
         controller.expireEndConfirmation(now())
         refreshMock()
         render(controller.state)
@@ -419,6 +419,7 @@ class SessionActivity : ComponentActivity() {
 
     override fun onPause() {
         foreground = false
+        controller.monitorSensors(false)
         handler.removeCallbacks(mockTick)
         super.onPause()
     }

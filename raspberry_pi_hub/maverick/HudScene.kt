@@ -22,19 +22,26 @@ object HudScene {
     fun frame(state: SessionUiState): HudFrame {
         val marks = mutableListOf<HudMark>()
         fun caption(value: String, x: Float, y: Float) { marks += HudCaption(value, x, y) }
-        if (state.active) {
-            marks += statusMarks(state)
-        }
-        if (!state.active) {
-            caption(if (state.recordingError != null) "CHECK PI" else if (state.recordingBusy) "SAVING" else "READY", 320f, 270f)
-            caption("Start Session", 320f, 334f)
-            return HudFrame(marks, "Ready. Start session.")
-        }
+        fun described(value: String) = HudFrame(marks,
+            "${if (state.simulatorEnabled) "Mock data. " else ""}$value ${state.statusDescription()}")
+        marks += statusMarks(state)
         if (state.endRequestedAtMillis != null) {
             caption("END SESSION?", 320f, 244f)
             caption("End", 320f, 304f)
             caption("Cancel", 320f, 350f)
-            return HudFrame(marks, "End session? End. Cancel. ${state.glassesBattery.description()} ${state.sensorDescription()}")
+            return described("End session? End. Cancel.")
+        }
+        if (!state.active) {
+            val title = when {
+                state.recordingError != null -> "CHECK PI"
+                state.recordingBusy -> "SAVING"
+                state.hasSession -> "PAUSED"
+                else -> "READY"
+            }
+            val action = if (state.hasSession) "Resume recording" else "Start Session"
+            caption(title, 320f, 270f)
+            caption(action, 320f, 334f)
+            return described("$title. $action.")
         }
         val metrics = state.metrics
         val heel = metrics.heelDisplay()
@@ -95,15 +102,35 @@ object HudScene {
             }
             MetricsPage.BLANK -> "Blank page. Session active."
         }
-        return HudFrame(marks, "${if (state.simulatorEnabled) "Mock data. " else ""}$description ${state.glassesBattery.description()} ${state.sensorDescription()}")
+        return described(description)
     }
+
+    private fun SessionUiState.statusDescription() =
+        "${glassesBattery.description()} ${wifi.description}. ${sensorDescription()}"
 
     private fun SessionUiState.sensorDescription() =
         "HR band ${if (sensors.heartRate) "available" else "unavailable"}. Atlas ${if (sensors.atlas) "available" else "unavailable"}. ${page.requirement}."
 
     internal fun statusMarks(state: SessionUiState): List<HudMark> =
-        (if (state.recordingId != null) listOf(HudSessionDot()) else emptyList()) +
-            batteryMarks(state.glassesBattery) + sensorMarks(state.sensors)
+        (if (state.active && state.recordingId != null) listOf(HudSessionDot()) else emptyList()) +
+            batteryMarks(state.glassesBattery) + sensorMarks(state.sensors) + wifiMarks(state.wifi)
+
+    /** White Wi-Fi bands and dot; disconnected/unconfirmed internet share the same slash. */
+    internal fun wifiMarks(wifi: WifiStatus): List<HudMark> {
+        val marks = mutableListOf<HudMark>()
+        val white = 0xffffffff.toInt()
+        listOf(
+            listOf(377f to 19f, 384f to 14f, 392f to 12f, 400f to 14f, 407f to 19f),
+            listOf(382f to 25f, 387f to 21f, 392f to 20f, 397f to 21f, 402f to 25f),
+            listOf(387f to 31f, 392f to 28f, 397f to 31f),
+        ).forEach { band -> band.zipWithNext().forEach { (a, b) ->
+            marks += HudStroke(a.first, a.second, b.first, b.second, 2, white)
+        } }
+        marks += HudRect(390f, 34f, 4f, 3f, white, true)
+        if (wifi == WifiStatus.DISCONNECTED)
+            marks += HudStroke(378f, 38f, 406f, 10f, 3, white)
+        return marks
+    }
 
     /** Always show both source states; crossed-out icons mean no fresh usable source data. */
     internal fun sensorMarks(sensors: SensorAvailability): List<HudMark> {

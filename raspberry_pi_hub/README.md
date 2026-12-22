@@ -71,11 +71,15 @@ offline Canvas renderer; text rasterization can differ from the glasses.
    exact BLE addresses, with name/service hints. Use **Clear selection** to disconnect/unassign just that sensor. Confirm physical identity;
    hints never select a device automatically. The selected addresses are saved
    locally on this hub; use a different address for each source.
-3. Leave **Mock data** off (the default), then **Start Session**. Each selected
+3. Leave **Mock data** off (the default). While the app is visible, each selected
    sensor scans for its saved address, connects, discovers services and enables
    notifications. Atlas acknowledges MAIN then AUX subscriptions before the
    `02 09 01` activation write, once per connection. Garmin enables `0x2A37`.
-4. The PU reports each source independently. **Connect sensors** retries service
+4. Check the status icons before **Start Session**. Idle/paused monitoring updates
+   source readiness in memory without saving samples or creating a session. Links
+   stay connected through Start/Pause/Resume/End while the app remains visible.
+   Leaving the app stops idle monitoring; active recording continues in the
+   foreground service. **Connect sensors** retries service
    startup after permission or foreground-start errors; connection failures
    retry automatically. Missing selections remain available to choose during a
    session. On Android 11, enable system location services for scanning.
@@ -173,13 +177,22 @@ Mock mode retains all pages so missing-value fixtures remain inspectable.
 
 Each metrics page names its required source in the PU session summary: HR needs the HR band; course/speed, speed/heel/trim and
 Course–Heading Offset need Atlas. Blank requires neither. Both source icons
-remain beside the battery on every active page and on end confirmation: a
+remain beside the battery on the start/paused screen, every active page and end confirmation: a
 heart for HR, a satellite for Atlas. A red X crosses only an unavailable source.
 HR availability needs a fresh nonzero reading without reported contact loss;
 Atlas availability needs a fresh valid packet and does not imply a GNSS fix.
 Missing/unassigned/stale HR never suppresses Atlas fields, and missing Atlas
 never suppresses BPM. In mock mode, these indicators describe the synthetic
 fixture rather than physical connections.
+
+A white Wi-Fi icon appears to the left of the sensor icons on all these screens.
+It is uncrossed only when Android's default network uses Wi-Fi and reports
+validated internet access. No Wi-Fi, captive portals and unconfirmed internet
+all show the same white diagonal slash. This indicates Wi-Fi internet readiness;
+surfer sign-in and successful backend upload remain separate in the PU sync
+status. Network changes never start, pause or end a recording, and offline
+recording remains available. The existing glasses battery colors also remain
+visible before Start and while paused; no sensor battery field is inferred.
 
 The **Course–Heading Offset** page places COG and HDG side by side above the
 large absolute difference (one decimal degree) and a horizontal direction arrow.
@@ -328,6 +341,16 @@ delete samples. The PU shows account, synchronization state and pending count in
 reserved space. Capture errors remain separate from network/authentication status.
 
 ## Verification
+
+The pre-recording status bar and white Wi-Fi icon passed debug/release builds,
+86 JVM tests (one opt-in emulator integration test skipped) and one Pi native
+UI test on Android API 34. The native test used synthetic display fixtures,
+checked matching PU/SDK cached frames and Wi-Fi pixels, and never started a
+recording. A normal idle run reported validated Wi-Fi, while the selected HR
+and Atlas did not provide fresh measurements. Before/after backups both held
+zero recordings/outbox entries, with saved accounts and sensor selections
+unchanged. Physical Wi-Fi loss and wearer-visible HUD acceptance remain pending.
+Local evidence is in `local_data/session-ui/display-status/EXPERIMENT.md`.
 
 The offline-start correction passed **82 JVM tests** (one opt-in emulator test
 skipped), **93 backend emulator tests**, **123 Flutter tests**, Flutter analysis,
