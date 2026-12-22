@@ -3080,6 +3080,59 @@ test("controller mutations stay gated while clock metadata remains public", () =
   }
 });
 
+test("offline time quality is stored atomically, visible to the owner and immutable across retries", async () => {
+  const owner = await account();
+  const id = randomUUID();
+  const body = {
+    contract_version: 1,
+    session_id: id,
+    started_at: "2026-12-13T08:00:00Z",
+    time_quality: "device_unverified",
+  };
+  const ack = await api(owner, "PUT", controllerPath(id), body);
+  assert.deepEqual(await api(owner, "PUT", controllerPath(id), body), ack);
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id),
+    { ...body, time_quality: "network_calibrated" },
+    409,
+  );
+  const invalidId = randomUUID();
+  await api(
+    owner,
+    "PUT",
+    controllerPath(invalidId),
+    { ...body, session_id: invalidId, time_quality: "guessed" },
+    422,
+  );
+  const batch = controllerBatch(id, "atlas", "2026-12-13T08:00:01Z");
+  await uploadBatch(owner, batch);
+  await uploadBatch(owner, batch);
+  await api(owner, "PUT", controllerPath(id, "/end"), {
+    contract_version: 1,
+    session_id: id,
+    ended_at: "2026-12-13T08:00:03Z",
+    reason: "user_stop",
+  });
+  const view = await api(owner, "GET", `/sessions/${id}`);
+  validate("SessionMetadata", view);
+  assert.equal(view.session.time_quality, "device_unverified");
+  assert.equal(
+    Date.parse(view.session.started_at),
+    Date.parse(body.started_at),
+  );
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get()).get("time_quality"),
+    "device_unverified",
+  );
+  const { id: legacy } = await controllerStart(owner);
+  assert.equal(
+    (await db.doc(`sessions/${legacy}`).get()).get("time_quality"),
+    "unknown",
+  );
+});
+
 test("controller start/end/samples require verified surfer auth and isolate every owner's retries", async () => {
   const owner = await account(),
     other = await account(),

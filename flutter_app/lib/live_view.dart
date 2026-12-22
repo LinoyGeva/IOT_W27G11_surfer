@@ -8,6 +8,7 @@ import 'fullscreen.dart';
 import 'layout_surface.dart';
 import 'live_store.dart';
 import 'preferences.dart';
+import 'session_browser.dart';
 import 'telemetry_widgets.dart';
 import 'telemetry_status.dart';
 
@@ -233,6 +234,11 @@ class _LiveViewState extends State<LiveView> {
           Text(
             '${store.frozen ? 'Frozen at' : 'Last synchronized'}: ${formatTime(store.display!['as_of'] as String, timezone)}',
           ),
+        for (final item in items)
+          if (sessionTimeNotice(item['metadata']['session'] as Json) != null)
+            Text(
+              '${name(item)} · ${sessionTimeNotice(item['metadata']['session'] as Json)}',
+            ),
         if (items.length > 1)
           Wrap(
             spacing: 8,

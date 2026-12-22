@@ -49,8 +49,9 @@ raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon installDebug
 For the configured online build, add
 `-PfirebaseConfig=../local_data/firebase/aerovision.web.json` to both Gradle
 commands. The ignored file contains public client settings as described in the
-[online guide](../cloud/README.md#online-deployment). Live Start waits for clock
-calibration; an unconfigured build still supports mock previews. Debug emulator
+[online guide](../cloud/README.md#online-deployment). Live Start works offline
+using the Pi's date marked unverified when calibration is unavailable. An
+unconfigured build supports capture with a configured owner and mock previews. Debug emulator
 configuration is described under [Emulator synchronization](#emulator-synchronization).
 
 Launch **AeroVision** on the Pi. The app requests Bluetooth permissions and
@@ -233,10 +234,11 @@ is added in 9C. No readings are fabricated for an unavailable source.
 
 Each sample gets its UUID once on capture. Reception UTC is anchored at session
 start and advanced with Android elapsed-realtime nanoseconds, preserving order
-across wall-clock changes. The app calibrates this UTC over Wi-Fi before new live
-recording; the PU shows clock readiness separately from upload status. Calibration
-is restored after an app restart only within the same boot/backend. After a Pi
-reboot, connect to Wi-Fi first; once calibrated, recording can continue offline.
+across wall-clock changes. Start uses calibrated application UTC when available,
+or the Pi's date marked **Time unverified**. Recording is not blocked by Wi-Fi
+or missing calibration, including after reboot. The PU shows clock readiness
+and the active session's time warning separately from upload status. Calibration
+is restored after an app restart only within the same boot/backend.
 Mock input is independent. The
 [clock contract](../contracts/controller-integration.md#application-clock-calibration)
 owns cache, refresh, timestamp preservation and TLS/OS-date limitations.
@@ -245,7 +247,7 @@ not sensor observation timing. Reference/sign conventions and real device timing
 still need teammate verification.
 Queue rows retain owner, input mode and exact payload through restart. The 9D
 uploader clears only fully acknowledged operations, in one local transaction.
-After initial clock calibration, losing Wi-Fi does not end or pause recording;
+Losing Wi-Fi does not end or pause recording;
 upload synchronization is described below.
 
 With local synchronization configured, sign in to a verified surfer account
@@ -254,8 +256,8 @@ new live recordings and remains cached for offline recording. The
 [controller contract](../contracts/controller-integration.md#local-recording-lifecycle)
 owns pause/resume, account changes and final-end behavior; queued records keep
 their original owner. `-PrecordingOwnerId=SURFER_APPLICATION_UUID` remains an optional
-public owner fallback, not authentication or upload authority. Live capture also
-requires a configured backend for initial clock calibration.
+public owner fallback, not authentication or upload authority. A configured
+backend is needed for calibration/upload, not for local capture.
 Without a signed-in or explicitly configured owner, live Start reports an error
 and records nothing. Mock recordings retain their separate synthetic identity
 and are never selected for upload.
@@ -326,6 +328,20 @@ delete samples. The PU shows account, synchronization state and pending count in
 reserved space. Capture errors remain separate from network/authentication status.
 
 ## Verification
+
+The offline-start correction passed **82 JVM tests** (one opt-in emulator test
+skipped), **93 backend emulator tests**, **123 Flutter tests**, Flutter analysis,
+debug/release/test APK builds and the production web build. **Three native tests
+passed on the Pi**: an injected offline-boot recording in isolated native SQLite,
+actual HTTPS calibration, and cache boot/source checks. The offline simulation
+started without calibration, kept one UUID through pause/resume, and saved
+samples/end using the original Pi date marked `device_unverified`. No test data
+was uploaded or added to the normal queue. The app's real existing database
+gained the nullable time-quality column; pending count remained zero and account
+and sensor-selection settings were byte-identical. The API/dashboard and tested
+APK are deployed/installed. This supersedes the prior requirement to wait for
+Wi-Fi before live Start. Physical Wi-Fi loss/power-cycle tests remain user review
+checks; private evidence is under ignored `local_data/firebase/offline-recording-*`.
 
 The automatic application-clock phase passed **79 JVM tests** (one opt-in
 emulator integration skipped), **92 backend emulator tests**, debug/release

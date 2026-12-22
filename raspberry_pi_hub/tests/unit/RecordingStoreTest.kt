@@ -294,43 +294,76 @@ class RecordingStoreTest {
         assertTrue(db.closed.await(5, TimeUnit.SECONDS))
     }
 
-    @Test fun liveStartWaitsForCalibrationAndRefreshNeverRetimestampsAnExistingSession() {
+    @Test fun offlineStartRecordsUnverifiedTimeAndCalibrationNeverRetimestampsThatSession() {
         val db = JdbcRecordingDatabase(folder.newFile())
         val mono = AtomicLong(100)
-        var serverTime = at
+        val piTime = at.minusSeconds(500_000)
         val nonce = "00000000-0000-4000-8000-000000000901"
         val clock = ControllerClock(ControllerEndpoints.cloud("clock-tests"), 7, MemoryClockStorage(), mono::get,
             ControllerTransport { _, _, _, _, _ -> ControllerResponse(200, JSONObject()
-                .put("contract_version", 1).put("nonce", nonce).put("server_time", serverTime.toString()).toString()) }, { nonce })
+                .put("contract_version", 1).put("nonce", nonce).put("server_time", at.toString()).toString()) },
+            { nonce }, wallClock = { piTime })
         val worker = RecordingWorker({ RecordingStore(db) }, { owner }, { it() }, {},
-            wallClock = { at.minusSeconds(500_000) }, monotonicClock = mono::get, liveClock = clock::now)
-        val refused = CountDownLatch(1)
-        var failed = false
-        worker.start(RecordingMode.LIVE) { failed = it.isFailure; refused.countDown() }
-        assertTrue(refused.await(5, TimeUnit.SECONDS))
-        assertTrue(failed)
-        assertEquals(0L, worker.storeForSync()!!.stats().sessions)
-        assertEquals(0L, worker.storeForSync()!!.stats().pending)
-        clock.refreshIfDue()
+            wallClock = { piTime }, monotonicClock = mono::get, liveTime = clock::recordingTime)
         val session = start(worker)
-        assertEquals(at, session.startedAt)
+        assertFalse(clock.ready)
+        assertEquals(piTime, session.startedAt)
+        assertEquals(RecordingTimeQuality.DEVICE_UNVERIFIED, session.timeQuality)
+        val originalStart = worker.storeForSync()!!.pending().single()
+        assertEquals("device_unverified", JSONObject(originalStart.payload).getString("time_quality"))
         worker.capture(session.sessionId, "heart_rate", hr, 1_000_000_100)
         mono.set(2_000_000_100)
-        serverTime = at.plusSeconds(3600)
         clock.networkAvailable(); clock.refreshIfDue()
-        assertEquals(serverTime, clock.now())
+        assertEquals(at, clock.now())
         mono.set(3_000_000_100)
         val ended = CountDownLatch(1)
         worker.stop(session.sessionId) { ended.countDown() }
         assertTrue(ended.await(5, TimeUnit.SECONDS))
         val payloads = worker.storeForSync()!!.pending()
-        assertEquals(at.plusSeconds(1).toString(), JSONObject(payloads[1].payload).getString("received_at"))
-        assertEquals(at.plusSeconds(3).toString(), JSONObject(payloads.last().payload).getString("ended_at"))
+        assertEquals(originalStart, payloads.first())
+        assertEquals(piTime.plusSeconds(1).toString(), JSONObject(payloads[1].payload).getString("received_at"))
+        assertEquals(piTime.plusSeconds(3).toString(), JSONObject(payloads.last().payload).getString("ended_at"))
         val next = start(worker)
-        assertEquals(serverTime.plusSeconds(1), next.startedAt)
+        assertEquals(at.plusSeconds(1), next.startedAt)
+        assertEquals(RecordingTimeQuality.NETWORK_CALIBRATED, next.timeQuality)
         assertNotEquals(session.sessionId, next.sessionId)
         worker.close()
         assertTrue(db.closed.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun additiveTimeQualityMigrationPreservesLegacyRowsAndPersistedRetryBodies() {
+        val file = folder.newFile()
+        val original = RecordingStore(JdbcRecordingDatabase(file))
+        val session = original.start(owner, RecordingMode.LIVE, at, 100)
+        original.append(session, "heart_rate", at.plusSeconds(1), hr)
+        original.stop(session.sessionId, at.plusSeconds(2))
+        val before = original.pending()
+        val request = RecordingUploads(original).next(owner)!!
+        original.close()
+        // Reproduce the previous on-disk schema using the test-only modern SQLite driver.
+        JdbcRecordingDatabase(file).use { it.execute("ALTER TABLE recordings DROP COLUMN time_quality") }
+        RecordingStore(JdbcRecordingDatabase(file)).use { reopened ->
+            assertEquals(before, reopened.pending())
+            assertEquals(request, RecordingUploads(reopened).next(owner))
+            assertFalse(JSONObject(reopened.pending().first().payload).has("time_quality"))
+            assertNull(reopened.database.query("SELECT time_quality FROM recordings").single().single())
+        }
+    }
+
+    @Test fun recordingTimeQualityCannotChangeWithinTheSameSession() {
+        RecordingStore(JdbcRecordingDatabase(folder.newFile())).use { store ->
+            val session = store.start(owner, RecordingMode.LIVE, at, 100, RecordingTimeQuality.DEVICE_UNVERIFIED)
+            assertThrows(IllegalStateException::class.java) {
+                store.append(session.copy(timeQuality = RecordingTimeQuality.NETWORK_CALIBRATED),
+                    "heart_rate", at.plusSeconds(1), hr)
+            }
+            store.append(session, "heart_rate", at.plusSeconds(1), hr)
+            store.stop(session.sessionId, at.plusSeconds(2))
+            val requests = RecordingUploads(store)
+            val first = requests.next(owner)!!
+            assertEquals("device_unverified", JSONObject(first.payload).getString("time_quality"))
+            assertEquals(first, requests.next(owner))
+        }
     }
 
     private fun start(worker: RecordingWorker): LocalRecording {

@@ -189,6 +189,8 @@ class _SessionsPageState extends State<SessionsPage> {
               onChanged: browser.loading ? null : (_) => browser.toggle(view),
             ),
             time('Started', session['started_at']),
+            if (sessionTimeNotice(session) != null)
+              Text(sessionTimeNotice(session)!),
             time('Ended', session['ended_at']),
             if (widget.mode == 'live') ...[
               Text(
@@ -237,6 +239,8 @@ class _SessionsPageState extends State<SessionsPage> {
           ),
           Text('Surfer: ${view['owner']['display_name']}'),
           time('Started', view['session']['started_at']),
+          if (sessionTimeNotice(view['session'] as Json) != null)
+            Text(sessionTimeNotice(view['session'] as Json)!),
           time('Ended', view['session']['ended_at']),
           SelectableText('Session ID: ${sessionId(view)}'),
           Wrap(spacing: 6, children: badges(view)),

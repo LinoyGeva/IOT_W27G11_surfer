@@ -31,6 +31,7 @@ type Session = {
   last_received_at: Timestamp | null;
   display_name: string | null;
   sharing_revision: number;
+  time_quality?: string;
 };
 const RECENT_MS = 5000;
 
@@ -182,7 +183,7 @@ async function metadata(
   const received = session.last_received_at?.toMillis();
   const age = received === undefined ? null : Date.now() - received;
   return {
-    session,
+    session: { ...session, time_quality: session.time_quality ?? "unknown" },
     owner: owner.user,
     matching_groups: ids.map((id) => ({
       group_id: id,

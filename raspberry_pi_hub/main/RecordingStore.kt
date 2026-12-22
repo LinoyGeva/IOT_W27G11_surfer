@@ -13,8 +13,13 @@ interface RecordingDatabase : Closeable {
 }
 
 enum class RecordingMode { LIVE, SYNTHETIC }
+enum class RecordingTimeQuality(val wireValue: String) {
+    NETWORK_CALIBRATED("network_calibrated"), DEVICE_UNVERIFIED("device_unverified")
+}
+data class RecordingTime(val utc: Instant, val quality: RecordingTimeQuality)
 data class LocalRecording(val sessionId: String, val ownerId: String, val mode: RecordingMode,
-                          val startedAt: Instant, val monotonicStartNanos: Long)
+                          val startedAt: Instant, val monotonicStartNanos: Long,
+                          val timeQuality: RecordingTimeQuality? = null)
 data class PendingRecord(val operationId: String, val sessionId: String, val ownerId: String,
                          val mode: RecordingMode, val kind: String, val payload: String)
 data class RecordingStats(val sessions: Long, val pending: Long, val sampleBytes: Long)
@@ -27,7 +32,10 @@ class RecordingStore(internal val database: RecordingDatabase,
     init {
         database.execute("""CREATE TABLE IF NOT EXISTS recordings (
             session_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, input_mode TEXT NOT NULL,
-            started_at TEXT NOT NULL, ended_at TEXT, latest_at TEXT, end_reason TEXT)""")
+            started_at TEXT NOT NULL, ended_at TEXT, latest_at TEXT, end_reason TEXT, time_quality TEXT)""")
+        // Additive migration: existing session payloads and retry receipts remain untouched.
+        if (database.query("PRAGMA table_info(recordings)").none { it[1] == "time_quality" })
+            database.execute("ALTER TABLE recordings ADD COLUMN time_quality TEXT")
         database.execute("""CREATE TABLE IF NOT EXISTS recording_outbox (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT UNIQUE NOT NULL,
             session_id TEXT NOT NULL REFERENCES recordings(session_id), kind TEXT NOT NULL,
@@ -38,9 +46,10 @@ class RecordingStore(internal val database: RecordingDatabase,
         RecordingUploads.createTables(database)
     }
 
-    @Synchronized fun start(ownerId: String, mode: RecordingMode, at: Instant, monotonicNanos: Long): LocalRecording {
+    @Synchronized fun start(ownerId: String, mode: RecordingMode, at: Instant, monotonicNanos: Long,
+                            timeQuality: RecordingTimeQuality? = null): LocalRecording {
         require(UUID.fromString(ownerId).toString() == ownerId) { "A configured surfer UUID is required" }
-        val session = LocalRecording(UUID.randomUUID().toString(), ownerId, mode, at, monotonicNanos)
+        val session = LocalRecording(UUID.randomUUID().toString(), ownerId, mode, at, monotonicNanos, timeQuality)
         database.transaction {
             check(database.query("SELECT COUNT(*) FROM recordings").single().single()!!.toLong() < maxSessions) {
                 "Local session capacity reached; pending data is retained"
@@ -48,10 +57,12 @@ class RecordingStore(internal val database: RecordingDatabase,
             check(database.query("SELECT session_id FROM recordings WHERE ended_at IS NULL").isEmpty()) {
                 "Recover the interrupted recording before starting another"
             }
-            database.execute("INSERT INTO recordings(session_id,owner_id,input_mode,started_at) VALUES (?,?,?,?)",
-                session.sessionId, ownerId, mode.name, at.toString())
-            enqueue(session.sessionId, "start", JSONObject().put("contract_version", 1)
-                .put("session_id", session.sessionId).put("started_at", at.toString()).toString())
+            database.execute("INSERT INTO recordings(session_id,owner_id,input_mode,started_at,time_quality) VALUES (?,?,?,?,?)",
+                session.sessionId, ownerId, mode.name, at.toString(), timeQuality?.wireValue)
+            val payload = JSONObject().put("contract_version", 1)
+                .put("session_id", session.sessionId).put("started_at", at.toString())
+            timeQuality?.let { payload.put("time_quality", it.wireValue) }
+            enqueue(session.sessionId, "start", payload.toString())
         }
         return session
     }
@@ -67,9 +78,10 @@ class RecordingStore(internal val database: RecordingDatabase,
         val size = text.toByteArray(Charsets.UTF_8).size
         require(size <= 120 * 1024) { "Sample exceeds the upload request budget" }
         database.transaction {
-            val saved = database.query("SELECT owner_id,input_mode,started_at,ended_at,latest_at FROM recordings WHERE session_id=?",
+            val saved = database.query("SELECT owner_id,input_mode,started_at,ended_at,latest_at,time_quality FROM recordings WHERE session_id=?",
                 session.sessionId).single()
-            check(saved[0] == session.ownerId && saved[1] == session.mode.name && saved[3] == null) {
+            check(saved[0] == session.ownerId && saved[1] == session.mode.name && saved[3] == null &&
+                saved[5] == session.timeQuality?.wireValue) {
                 "The recording is closed or its owner/input mode changed"
             }
             require(!receivedAt.isBefore(Instant.parse(saved[2]))) { "Sample precedes recording start" }

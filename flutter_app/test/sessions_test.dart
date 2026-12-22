@@ -309,4 +309,21 @@ void main() {
     expect(find.text('Session details'), findsNothing);
     expect(find.text('Synthetic session 1'), findsNothing);
   });
+  testWidgets('offline session time warning appears in list and details', (
+    tester,
+  ) async {
+    final api = SessionsApi();
+    api.views.first['session']['time_quality'] = 'device_unverified';
+    await mount(tester, api);
+    expect(
+      find.text('Time unverified · timestamps use the Pi clock'),
+      findsOneWidget,
+    );
+    await click(tester, find.text('Details').first);
+    expect(
+      find.text('Time unverified · timestamps use the Pi clock'),
+      findsWidgets,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

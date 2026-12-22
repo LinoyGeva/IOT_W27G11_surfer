@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'format_time.dart';
 import 'preferences.dart';
+import 'session_browser.dart';
 import 'telemetry_chart.dart';
 import 'telemetry_values.dart';
 import 'ui.dart';
@@ -162,8 +163,12 @@ class TelemetryWidgets {
       );
     }
     if (type == 'data_status') {
+      final unverified =
+          item['metadata']['session']['time_quality'] == 'device_unverified';
       return panel(title, [
         Text(name(item)),
+        if (sessionTimeNotice(item['metadata']['session'] as Json) != null)
+          Text(sessionTimeNotice(item['metadata']['session'] as Json)!),
         for (final stream in ['atlas', 'heart_rate', 'motion'])
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -181,7 +186,7 @@ class TelemetryWidgets {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '$stream · ${state(item, stream)}${age == null ? '' : ' · ${age < 0 ? 0 : age.toStringAsFixed(1)} s old'}',
+                      '$stream · ${unverified && observed != null ? 'time unverified' : state(item, stream)}${age == null || unverified ? '' : ' · ${age < 0 ? 0 : age.toStringAsFixed(1)} s old'}',
                     ),
                     Text(
                       observed == null

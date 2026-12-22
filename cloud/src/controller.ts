@@ -14,7 +14,12 @@ type Sample = {
   session_id: string;
   received_at: string;
 } & Record<string, unknown>;
-type Start = { contract_version: 1; session_id: string; started_at: string };
+type Start = {
+  contract_version: 1;
+  session_id: string;
+  started_at: string;
+  time_quality?: "network_calibrated" | "device_unverified" | "unknown";
+};
 type End = {
   contract_version: 1;
   session_id: string;
@@ -136,6 +141,9 @@ export async function start(identity: Identity, id: string, body: Start) {
       session_id: id,
       user_id: owner,
       started_at: body.started_at,
+    });
+    tx.update(db.doc(`sessions/${id}`), {
+      time_quality: body.time_quality ?? "unknown",
     });
     tx.create(stateRef(id), {
       start_position: at,

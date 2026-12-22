@@ -27,7 +27,8 @@
       "properties": {
         "contract_version": {"const": 1},
         "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
-        "started_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"}
+        "started_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"},
+        "time_quality": {"$ref": "dashboard.schema.json#/$defs/RecordingTimeQuality"}
       }
     },
     "SessionEnd": {

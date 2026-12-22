@@ -253,8 +253,8 @@ class SessionActivity : ComponentActivity() {
         summary.text = when {
             state.recordingError != null -> state.recordingError
             state.recordingBusy -> "Saving recording…"
-            state.active -> "Recording locally · ${state.page.title}\n${state.page.requirement}"
-            state.hasSession -> "Session paused · resume to continue, or End session to finish"
+            state.active -> "Recording locally · ${state.page.title}\n${if (state.timeUnverified) "Time unverified · using Pi clock" else state.page.requirement}"
+            state.hasSession -> "Session paused · ${if (state.timeUnverified) "time unverified · " else ""}resume to continue, or End session to finish"
             else -> "Ready to record · local data retained for synchronization"
         }
         start.visibility = if (state.active) View.GONE else View.VISIBLE
@@ -293,9 +293,6 @@ class SessionActivity : ComponentActivity() {
         val sync = hub.synchronization
         val account = hub.controllerAuth?.current
         clockStatus.text = hub.clock.status
-        val state = controller.state
-        start.isEnabled = !state.recordingBusy && !state.accountBusy &&
-            (state.simulatorEnabled || state.hasSession || hub.clock.ready)
         syncStatus.text = if (sync == null) "Local recording · synchronization is not configured" else
             "${account?.email ?: "No surfer signed in"}\n${sync.status.message}\n${sync.status.pending} pending local records"
         signIn.visibility = if (sync == null) View.GONE else View.VISIBLE

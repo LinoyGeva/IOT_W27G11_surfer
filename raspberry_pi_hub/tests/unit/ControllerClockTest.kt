@@ -50,10 +50,12 @@ class ControllerClockTest {
         val network = ControllerTransport { _, _, _, _, _ -> throw IOException("offline") }
         for ((source, boot, mono) in listOf(Triple(endpoint, 8, 1000L), Triple(endpoint, -1, 1000L),
             Triple(endpoint, 7, 50L), Triple(ControllerEndpoints.cloud("other-tests"), 7, 1000L))) {
-            val clock = ControllerClock(source, boot, cache, { mono }, network)
+            val piDate = utc.minusSeconds(500_000)
+            val clock = ControllerClock(source, boot, cache, { mono }, network, wallClock = { piDate })
             assertFalse(clock.ready)
             clock.refreshIfDue()
             assertThrows(IllegalStateException::class.java) { clock.now() }
+            assertEquals(RecordingTime(piDate, RecordingTimeQuality.DEVICE_UNVERIFIED), clock.recordingTime())
         }
     }
 
@@ -109,13 +111,15 @@ class ControllerClockTest {
         assertTrue(clock.status.contains("app restart"))
     }
 
-    @Test fun unconfiguredBuildCannotUseOldCachedTimeOrSilentlyFallBackToWallClock() {
+    @Test fun unconfiguredBuildKeepsRecordingAvailableWithExplicitUnverifiedTime() {
         val cache = MemoryClockStorage(ClockAnchor(endpoint.api, 7, utc, 100, 1))
         val clock = ControllerClock(null, 7, cache, { 200L }, ControllerTransport { _, _, _, _, _ ->
             error("No network request expected")
-        })
+        }, wallClock = { utc.minusSeconds(100) })
         clock.refreshIfDue()
         assertFalse(clock.ready)
         assertThrows(IllegalStateException::class.java) { clock.now() }
+        assertEquals(RecordingTimeQuality.DEVICE_UNVERIFIED, clock.recordingTime().quality)
+        assertEquals(utc.minusSeconds(100), clock.recordingTime().utc)
     }
 }

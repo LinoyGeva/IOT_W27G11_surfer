@@ -34,6 +34,23 @@ class RecordingControllerTest {
         fun commit(id: String = "session-1") = started(Result.success(LocalRecording(id,
             RecordingWorker.SYNTHETIC_OWNER, RecordingMode.SYNTHETIC, Instant.EPOCH, 0)))
     }
+    @Test fun unverifiedTimeDoesNotPreventRecordingOrPauseResumeAndClearsOnlyOnFinalEnd() {
+        val disk = Actions()
+        val controller = SessionController(simulatorEnabled = false, recording = disk)
+        controller.start(0)
+        disk.started(Result.success(LocalRecording("offline-session", "offline-owner", RecordingMode.LIVE,
+            Instant.EPOCH, 0, RecordingTimeQuality.DEVICE_UNVERIFIED)))
+        assertTrue(controller.state.active)
+        assertTrue(controller.state.timeUnverified)
+        assertTrue(HudScene.frame(controller.state).marks.any { it is HudSessionDot })
+        controller.pause(); disk.paused(Result.success(Unit))
+        assertTrue(controller.state.timeUnverified)
+        controller.start(1000); disk.resumed(Result.success(Unit))
+        assertTrue(controller.state.timeUnverified)
+        assertEquals("offline-session", controller.state.recordingId)
+        controller.stop(); disk.stopped(Result.success(Unit))
+        assertFalse(controller.state.timeUnverified)
+    }
     @Test fun tapPausesAndResumesSameSessionUntilExplicitEndAndIndicatorsFollowCompletion() {
         val disk = Actions()
         val controller = SessionController(recording = disk)

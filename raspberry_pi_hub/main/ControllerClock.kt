@@ -16,7 +16,8 @@ interface ClockStorage {
 class ControllerClock(private val endpoints: ControllerEndpoints?, private val bootCount: Int,
                       private val storage: ClockStorage, private val elapsedNanos: () -> Long,
                       private val http: ControllerTransport = UrlControllerTransport(3_000),
-                      private val nonce: () -> String = { UUID.randomUUID().toString() }) {
+                      private val nonce: () -> String = { UUID.randomUUID().toString() },
+                      private val wallClock: () -> Instant = Instant::now) {
     @Volatile private var anchor: ClockAnchor? = runCatching { storage.load() }.getOrNull()?.takeIf {
         bootCount >= 0 && it.bootCount == bootCount && it.source == endpoints?.api &&
             it.elapsedNanos in 0..elapsedNanos() && it.uncertaintyMillis in 0..MAX_ROUND_TRIP_MILLIS / 2 + 1
@@ -27,16 +28,24 @@ class ControllerClock(private val endpoints: ControllerEndpoints?, private val b
     val ready: Boolean get() = anchor?.let { elapsedNanos() >= it.elapsedNanos } == true
     @Volatile var status: String = when {
         ready -> "Clock ready · calibration restored for this boot"
-        endpoints == null -> "Clock unavailable · configure a backend for calibration"
-        else -> "Clock waiting · connect Wi-Fi before live recording"
+        endpoints == null -> "Time unverified · recording uses Pi clock"
+        else -> "Time unverified · offline recording available; waiting for Wi-Fi calibration"
     }
         private set
 
     fun now(): Instant {
-        val saved = anchor ?: error("Connect Wi-Fi to calibrate time before starting a live session.")
+        val saved = anchor ?: error("Calibrated UTC is unavailable.")
         val elapsed = elapsedNanos() - saved.elapsedNanos
-        check(elapsed >= 0) { "Clock needs calibration before starting a live session." }
+        check(elapsed >= 0) { "UTC calibration is no longer valid." }
         return saved.utc.plusNanos(elapsed)
+    }
+
+    fun recordingTime(): RecordingTime {
+        val saved = anchor
+        val elapsed = saved?.let { elapsedNanos() - it.elapsedNanos }
+        return if (saved != null && elapsed != null && elapsed >= 0)
+            RecordingTime(saved.utc.plusNanos(elapsed), RecordingTimeQuality.NETWORK_CALIBRATED)
+        else RecordingTime(wallClock(), RecordingTimeQuality.DEVICE_UNVERIFIED)
     }
 
     fun networkAvailable() {
@@ -69,12 +78,12 @@ class ControllerClock(private val endpoints: ControllerEndpoints?, private val b
             failures = 0
             nextAttemptNanos = received + REFRESH_NANOS
             status = if (cached) "Clock ready · synchronized over Wi-Fi" else
-                "Clock ready · Wi-Fi needed again after app restart"
+                "Clock ready · calibration not saved for app restart"
         } catch (_: Exception) {
             val backoff = minOf(60L, 2L shl minOf(failures++, 5)) * 1_000_000_000
             nextAttemptNanos = elapsedNanos() + backoff
             status = if (ready) "Clock ready · using last calibration; retrying online" else
-                "Clock waiting · cannot verify time; check Wi-Fi and Android date"
+                "Time unverified · offline recording available; calibration will retry"
         }
     }
 

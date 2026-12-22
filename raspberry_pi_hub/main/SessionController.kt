@@ -57,6 +57,7 @@ data class SessionUiState(
     val recordingBusy: Boolean = false,
     val accountBusy: Boolean = false,
     val recordingError: String? = null,
+    val timeUnverified: Boolean = false,
     val sessionNumber: Int = 0,
     val startedAtMillis: Long? = null,
     val page: MetricsPage = MetricsPage.HEART_RATE,
@@ -131,7 +132,8 @@ class SessionController(
         if (recording != null) {
             update(state.copy(recordingBusy = true, recordingError = null))
             recording.start(mode) { result ->
-                result.fold(onSuccess = { begin(nowMillis, it.sessionId) },
+                result.fold(onSuccess = { begin(nowMillis, it.sessionId,
+                    it.timeQuality == RecordingTimeQuality.DEVICE_UNVERIFIED) },
                     onFailure = { recordingFailed(it.message ?: "Unable to start local recording") })
             }
         } else begin(nowMillis, null) // Pure HUD previews never claim persistent recording.
@@ -142,10 +144,11 @@ class SessionController(
             endRequestedAtMillis = null, inputGeneration = state.inputGeneration + 1))
     }
 
-    private fun begin(nowMillis: Long, id: String?) {
+    private fun begin(nowMillis: Long, id: String?, timeUnverified: Boolean = false) {
         automaticBlank = !state.simulatorEnabled
         update(state.copy(active = true, sessionNumber = state.sessionNumber + 1,
             recordingId = id, recordingBusy = false, recordingError = null,
+            timeUnverified = timeUnverified,
             startedAtMillis = nowMillis, page = MetricsPage.HEART_RATE,
             endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
             inputGeneration = state.inputGeneration + 1))
@@ -210,14 +213,14 @@ class SessionController(
 
     private fun stopped() {
         update(state.copy(active = false, recordingId = null, recordingBusy = false,
-            recordingError = null, startedAtMillis = null, page = MetricsPage.HEART_RATE,
+            recordingError = null, timeUnverified = false, startedAtMillis = null, page = MetricsPage.HEART_RATE,
             endRequestedAtMillis = null, metrics = UiMetrics(), sensors = SensorAvailability(),
             inputGeneration = state.inputGeneration + 1))
     }
 
     fun recordingFailed(message: String) {
         update(state.copy(active = false, recordingId = null, recordingBusy = false,
-            recordingError = message, startedAtMillis = null, endRequestedAtMillis = null,
+            recordingError = message, timeUnverified = false, startedAtMillis = null, endRequestedAtMillis = null,
             metrics = UiMetrics(), sensors = SensorAvailability(), inputGeneration = state.inputGeneration + 1))
     }
 

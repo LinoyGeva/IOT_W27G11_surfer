@@ -9,6 +9,12 @@ String sessionTitle(Json view) =>
     view['session']['display_name'] as String? ??
     '${view['owner']['display_name']} · ${view['session']['started_at']}';
 
+String? sessionTimeNotice(Json session) => switch (session['time_quality']) {
+  'device_unverified' => 'Time unverified · timestamps use the Pi clock',
+  'unknown' => 'Time verification unavailable for this older session',
+  _ => null,
+};
+
 /// Selection belongs to the view, independently of its current list filters.
 class SessionBrowser extends ChangeNotifier {
   SessionBrowser(this.api, {required this.role, required this.mode})

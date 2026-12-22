@@ -52,7 +52,7 @@ class HubApplication : Application() {
             monotonicClock = SystemClock::elapsedRealtimeNanos,
             freeBytes = { filesDir.usableSpace },
             onPending = { ControllerSyncJob.schedule(this) },
-            liveClock = clock::now)
+            liveTime = clock::recordingTime)
     }
     val controller: SessionController by lazy {
         SessionController(BuildConfig.SIMULATOR_ENABLED, SpeedUnit.fromConfiguration(BuildConfig.SPEED_UNIT), recording)

@@ -171,7 +171,8 @@ sample beyond the final end. Never rewrite an event time to make it fit. Store
 immutable fingerprints using full original timestamp precision; native Firestore
 storage precision must not make different retries compare equal.
 
-`received_at` is calibrated Pi application reception UTC, assigned once on capture. `started_at` and
+`received_at` is Pi application reception time encoded as UTC, assigned once on
+capture. Session `time_quality` identifies a calibrated or unverified source. `started_at` and
 `ended_at` are local capture boundaries, not HTTP arrival times. `accepted_at`
 on receipts, log `uploaded_at`, and session `last_received_at` use server
 acceptance time. Only newly accepted telemetry advances `last_received_at`,
@@ -197,24 +198,42 @@ elapsed realtime, including sleep. This is an application clock; it neither
 changes Android system time nor requires root, privileged permissions or ADB.
 Refresh, timeout and retry limits are owned by [Parameters](../Parameters/README.md).
 
-New **live** Start requires valid calibration. Mock input stays separate and
-does not require online time. Cache reuse requires the same backend, Android
+**Live Start works offline, including after reboot without calibration.** A
+cached signed-in surfer (or configured capture-only owner) and available storage
+are still required. If calibration is valid, Start uses application UTC and
+`time_quality: network_calibrated`. Otherwise it uses the Pi's system date and
+`time_quality: device_unverified`; the PU and dashboard show **Time unverified**.
+The backend stores the reported provenance, not a proof of clock accuracy.
+Missing quality from legacy producers is read as `unknown`, never upgraded to
+calibrated automatically. This optional Start field is part of the immutable
+request fingerprint; changing quality under an existing ID conflicts.
+
+Mock input stays separate. Cache reuse requires the same backend, Android
 boot count and nondecreasing elapsed clock. If boot identity cannot be read,
 calibration works for the running process but is not cached for reuse.
-After reboot, wait for Wi-Fi calibration before a new live Start. After a
-successful calibration, offline Start/pause/resume remain available for that
-boot; an unavailable refresh retains the last valid calibration.
+After reboot, cached calibration is rejected, but recording remains available
+with unverified Pi time. An unavailable refresh retains a valid same-boot
+calibration when one exists.
 
 Each session freezes its UTC/monotonic anchor at creation. Later calibration
 changes affect only future sessions, never existing samples, paused-session
-resume, buffered uploads or the final end. The local recording worker checks
-clock readiness before allocating a live session UUID or queuing Start.
+resume, buffered uploads or the final end. An unverified session stays
+unverified even when Wi-Fi returns; Start/sample/end IDs and payloads remain
+unchanged for upload and retries. A later session can use calibrated time.
+Local SQLite adds a nullable `recordings.time_quality` column without editing
+legacy outbox/request bodies. The dashboard labels session dates as unverified
+and omits exact live sample-age claims for `device_unverified`; it does not
+bypass the existing freshness/availability rules or invent fresh readings.
 
 HTTPS certificate checks remain enabled. If Android's date is so far wrong
-that TLS fails, calibration remains unavailable and live Start stays blocked;
-the OS needs an approximate date through device setup/working network time.
+that TLS fails, capture still works locally with unverified time; calibration
+and upload wait until the OS date/network permits HTTPS. The OS may need an
+approximate date through device setup/working network time.
 This app-level calibration does not repair Android's NTP service or provide a
 hardware RTC. Network round-trip bounds are not a measured sensor-clock accuracy.
+If power is lost before any calibration, the true calendar date cannot be
+reconstructed from relative timings alone. The chosen fallback is to upload
+the original Pi date marked unverified, rather than discard or block recording.
 
 Controller logs will use the existing `LogInput`/`SystemLog` contracts and admin
 reader, but log upload authorization/producer attribution needs agreement before
