@@ -351,6 +351,11 @@ reserved space. Capture errors remain separate from network/authentication statu
 
 ## Verification
 
+The first BLE Wi-Fi provisioning checkpoint implements the command engine and
+Android Wi-Fi adapter without enabling a GATT service or browser controls yet.
+Its current limits, verification and next checkpoint are owned by the
+[Wi-Fi provisioning contract](../contracts/wifi-provisioning.md).
+
 Paused-swipe final end and the three session-state icons passed debug/release
 builds and 89 JVM tests (one opt-in emulator integration test skipped).
 The updated `HudReadyUiTest` and new `PausedSwipeRecordingTest` compile into the

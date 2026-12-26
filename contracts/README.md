@@ -1,5 +1,9 @@
 # Data contracts
 
+The [Wi-Fi provisioning checkpoint](wifi-provisioning.md) defines the implemented
+local command engine and Android Wi-Fi boundary, including the pending GATT,
+authorization and browser integration. It does not alter recording/upload identity.
+
 The [current Firestore database design](firestore.md) is the canonical storage
 reference: actual document paths/fields, backend writers, identity mapping,
 sharing initialization, private receipts/jobs, read behavior and known gaps.
