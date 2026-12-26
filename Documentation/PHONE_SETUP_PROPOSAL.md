@@ -25,6 +25,14 @@ setup experience and its acceptance criteria. It does not replace the implemente
   glasses gesture control. Present the limitations explicitly on Finish.
 - Allow Pi Wi-Fi to be skipped. Show offline/buffer limitations when the user
   presses **Finish configuration**. Wi-Fi can be added after the session to upload.
+- The combined Finish warning and explicit acknowledgement are approved: the
+  surfer reads the actual limitations and decides whether to proceed.
+- Pending uploads do not block surfer handover. On the next Pi internet
+  connection, upload each surfer's retained records under their original owner,
+  independently of the currently selected surfer or whether anyone is signed in
+  on the phone. This requires new device upload authorization, described below.
+- Personal Wi-Fi and a phone hotspot are sufficient for the first release;
+  campus/enterprise Wi-Fi is deferred.
 - Normal setup must not depend on a Pi screen, mouse or ADB. Development and
   one-time Pi image provisioning are separate from the surfer's setup flow.
 
@@ -112,6 +120,15 @@ statuses. A connected phone must never make the UI claim live upload is availabl
    authorize its application UUID on this Pi. Display the surfer's name and a
    confirmed result, without displaying or editing UUIDs.
 6. Enable **Continue** only after the Pi confirms the account binding.
+
+**What the proposed QR/code means:** imagine two nearby Pis called AV-042 and
+AV-043. Each has its own setup label on the enclosure. Scan the label on the Pi
+you are holding, or enter its private setup code on the phone. This identifies
+and authorizes the correct physical Pi without clicking a confirmation on its
+screen. It is not Wi-Fi setup, a surfer UUID, or an ADB pairing code. The exact
+label/code method is still awaiting user approval; it has not been selected
+merely by including this explanation. A different secure possession check can
+be chosen if a printed label is undesirable.
 
 Empty/error states have a local **Try again** action: Bluetooth off, browser
 permission denied, no Pi found, connection timeout, incompatible hub version,
@@ -212,8 +229,8 @@ sync. You can record offline and connect Wi-Fi after your session.”
   The browser cannot retrieve a phone's saved Wi-Fi password automatically.
 - Show association, internet check, and backend authorization as separate
   progress/results. An SSID connection alone does not mean live delivery works.
-- First release proposal: personal WPA2/WPA3 and explicitly acknowledged open
-  networks supported by the Pi. Enterprise/campus certificate networks and
+- First release: personal WPA2/WPA3 networks and a phone hotspot supported by
+  the Pi. Enterprise/campus certificate networks and
   captive-portal login require a separate design; label them unsupported rather
   than looping on “wrong password.” A supported router or phone hotspot is an
   alternative. The browser cannot turn on the phone hotspot automatically.
@@ -262,7 +279,7 @@ revision, equipment readiness and storage, then compute the following result:
 | Live upload unavailable; recording identity valid | Show offline/buffer warning; allow explicit continuation. |
 | Several limitations, including missing glasses and/or no live upload | One combined warning sheet covering every applicable limitation. |
 | Clock time unverified | Include an additional warning that timestamps use the Pi date and will be marked unverified, following the existing clock contract. |
-| No connected device, invalid identity, full/unhealthy storage, or lost phone–Pi link | Do not finish; identify the blocking item and give its repair action. |
+| No connected device, invalid current recording identity, full/unhealthy storage, or lost phone–Pi link | Do not finish; identify the blocking item and give its repair action. |
 
 Example final warning, for Atlas-only/offline setup:
 
@@ -290,7 +307,8 @@ For a selected but unavailable HR band instead of an unselected one, use:
 shown if your selected band reconnects and provides usable readings.” Apply
 the corresponding wording for a selected but unavailable Atlas.
 
-One acknowledgement covers the actual combined limitations. Go back preserves
+The user approved this warning/acknowledgement approach. One acknowledgement
+covers the actual combined limitations. Go back preserves
 selections. Finish anyway stays disabled until acknowledged. If conditions
 change while the warning is open, refresh the review and ask for acknowledgement
 of the new limitations instead of accepting an obsolete warning.
@@ -332,8 +350,11 @@ connected. The phone is a controller, not a required telemetry relay.
 
 From **Connect a device → Saved Pi → Wi-Fi & uploads**:
 
-1. Reconnect over BLE and confirm the existing authorized surfer/device binding.
-2. Show pending uploads, remaining buffer and the current network.
+1. Reconnect over BLE with authorized management access. The previous surfer
+   does not need to return or sign in for their authorized buffered data to upload.
+2. Show pending uploads, remaining buffer and the current network. Show only
+   aggregate previous-surfer queue status to a surfer without access to those
+   sessions; do not expose another surfer's identity, readings or history.
 3. Add or select Pi Wi-Fi; report backend connectivity and upload progress.
 4. The Pi's existing retry/idempotency worker uploads retained records directly.
    The phone is not an upload proxy and may disconnect once the Pi is online.
@@ -345,6 +366,18 @@ Preserve original owners, session/sample IDs and timestamp provenance. Reconnect
 or changing Wi-Fi must not silently finalize a session, create a new one, or
 rewrite buffered dates. Network changes during active recording must not stop
 capture; any necessary OS transition is reported honestly.
+
+Example: surfer A records without Wi-Fi, ends the session and hands the Pi to
+surfer B. B configures their own recording identity without waiting for A's
+upload. When the Pi later gets internet, it uploads A's data as A and B's data
+as B. Neither person's records are reassigned, and neither phone must stay
+connected. The Pi also retries on a saved network without a phone connected.
+
+The backlog still consumes the same bounded local buffer. Switching surfer
+does not clear it or reset its capacity. A full buffer can block new capture
+until uploads free capacity; that is a storage limit, not an ownership-transfer
+requirement. Server-rejected/revoked upload authority must be reported and data
+retained; changing the current surfer must not bypass those checks.
 
 ## 5. Authorization and account transfer
 
@@ -365,8 +398,10 @@ The UUID is an identity field, not the authorization proof.
   and one-time challenge; reject duplicate/stale/foreign authorization attempts.
 - Handle the Pi's potentially unverified clock with an explicit freshness design;
   do not quietly disable authorization checks to permit offline setup.
-- Issue only controller ingestion/upload authority for that surfer, with
-  revocation and renewal. No administrator keys, user passwords, or the browser's
+- Bind recording authority to the current surfer and device. Separately retain
+  narrowly scoped upload authority for each previous surfer's already-recorded
+  sessions, with revocation and renewal independent of the current phone login.
+  No administrator keys, user passwords, or the browser's
   long-lived Firebase refresh token are copied to the Pi.
 - The browser keeps Firebase Authentication. The current Pi/backend Firebase
   sign-in flow needs an explicit extension; UUID transfer alone cannot replace it.
@@ -375,9 +410,25 @@ The UUID is an identity field, not the authorization proof.
   local ownership/configuration remains usable offline under the existing policy.
 - Reconnecting the same authorized surfer refreshes management access; it must
   not invoke the current explicit-login “end paused session” behavior.
-- Changing surfer requires a deliberate handover with no open session. Pending
-  records keep their original owner and are never relabeled. Proposed first
-  release: resolve the previous surfer's pending uploads before ownership transfer.
+- Changing surfer requires a deliberate handover with no open session, but
+  does not require an empty upload queue. Finalize the previous session first;
+  retain its original owner and upload authorization, then bind future recording
+  to the new surfer. The previous surfer's authority becomes backlog-upload-only,
+  not permission to create fresh recordings for them after handover.
+- The backend authorizes each request against the device's durable enrollment
+  and its owner/session-scoped upload delegation. The selected surfer is not
+  proof of ownership of all rows on that Pi. A new surfer must not receive the
+  previous surfer's credentials, private history, or general account privileges.
+- A normal surfer switch or phone sign-out does not revoke already-authorized
+  backlog upload. Explicit security revocation still applies. Device credential
+  renewal should not normally require a previous surfer to sign in again.
+
+**Current implementation gap:** the implemented uploader uses the current
+surfer's Firebase credentials and holds data for other owners. It does not yet
+support this independent multi-surfer backlog upload. Implement and test a
+device-scoped authorization path and persistent per-owner/session grants before
+claiming this behavior. Legacy queued records without the required delegation
+need an authorized migration; a stored owner UUID alone cannot authorize upload.
 
 Protect management traffic and Wi-Fi credentials using authenticated provisioning
 and an established protected channel. Do not rely on a friendly device name or
@@ -405,6 +456,7 @@ Proposed operations, with final UUIDs/wire encoding chosen in a later contract p
 | Validate/finish | Recheck a fresh revision and acknowledged warning set; durably confirm configuration without starting a session. |
 | Start/pause/resume/end session | Explicit, authorized, idempotent actions against the Pi's current session/revision; return durable state and reject stale actions. |
 | Read upload status | Counts, acknowledgement progress, storage and actionable error; no raw sensor history over this setup channel. |
+| Handover recording identity | Finalize any open session explicitly, retain all prior owners' buffers and upload grants, and assign only future sessions to the new surfer. |
 
 Use request IDs, versioning, bounded payloads, cancellation and safe retries.
 Handle BLE MTU fragmentation/reassembly, ordered status sequence numbers and
@@ -439,15 +491,18 @@ Each phase gets a separate commit and user review before continuing.
    synthetic Pi adapter; review wording, layouts, warning timing and recovery.
    A developer fixture must never appear as a real configured Pi.
 3. **Pi discovery and authorization:** implement management ownership, account
-   handoff, request/retry/status contract and reconnect tests in isolation.
+   handoff, device-scoped/per-session upload delegation across surfer changes,
+   request/retry/status contract and reconnect tests in isolation. Cover grant
+   renewal/revocation and authorized migration of existing queued data.
 4. **Equipment and controls:** three freely accessible pairing stages with a
    one-of-three connection minimum, readiness and safe draft/confirmed setup;
    add phone session controls using the existing recording worker, including
    headless/background operation without glasses or the Pi Activity.
 5. **Wi-Fi, buffer and Finish:** headless network control, real capacity reporting,
    fresh warning evaluation, explicit acknowledgement and durable completion.
-6. **Upload later and end-to-end review:** offline recording, later Wi-Fi upload,
-   phone disconnect, app refresh, concurrent phones, account mismatch, full buffer,
+6. **Upload later and end-to-end review:** offline recording for A, handover to B
+   with A's data pending, later automatic Wi-Fi upload for both original owners,
+   phone sign-out/disconnect, app refresh, concurrent phones, account mismatch, full buffer,
    no Pi-screen interaction and preservation of all original records.
 
 Until the Pi returns, UI/contract/fake-transport work can be prepared locally.
@@ -478,20 +533,32 @@ of the complete headless flow.
   itself remains OFF after restart under the existing recovery policy.
 - Add Wi-Fi after a session without a sensor rescan; upload and acknowledge the
   original queued records without changing owner/IDs/time provenance.
+- A records offline, ends, then B starts using the same Pi while A's data is
+  still pending. On later internet access, both owners' data upload correctly
+  without A signing in again or a phone remaining connected. B cannot view A's
+  private data through device management. The same behavior survives a Pi restart.
 - Radio/permission failure, stale review, wrong account and failed network setup
   preserve valid selections and existing data, and offer a relevant repair action.
 - No credentials in logs/URLs/Firestore, no direct Firestore client access, no
   silent queue deletion, and no normal dependence on the Pi screen or ADB.
 
-## 9. Items for your tuning
+## 9. Review decisions and remaining items
+
+Confirmed:
+
+- Combined Finish warning plus explicit acknowledgement: approved. The surfer
+  decides whether to proceed with the stated limitations.
+- No upload-queue gate on surfer handover. Later connectivity uploads each
+  original owner's authorized data independently of the current surfer.
+- Personal Wi-Fi and a phone hotspot: sufficient for the first release.
+
+Still to tune:
 
 1. Is the glasses-only/no-HR-or-Atlas warning clear enough, and should phone
    session controls always be shown or emphasized only when glasses are absent?
-2. Is the combined Finish warning wording/acknowledgement strong enough?
-3. Is a printed first-use Pi setup QR/code acceptable, avoiding a Pi-screen prompt?
-4. Is blocking surfer handover until previous uploads are resolved acceptable?
-5. Are personal Wi-Fi and a phone hotspot sufficient for the first release,
-   or is campus/enterprise Wi-Fi required immediately?
+2. First-use Pi possession check: is scanning a setup label or entering a code
+   printed on the Pi acceptable? Section 3, Step 1 explains the purpose; this
+   decision remains open until the user understands and selects the method.
 
 Android Chrome browser + BLE is the selected first-release target. No native
 phone app or iPhone browser BLE support is implied by this draft.
