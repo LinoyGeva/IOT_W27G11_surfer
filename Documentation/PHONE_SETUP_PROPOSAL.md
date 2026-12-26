@@ -17,7 +17,12 @@ setup experience and its acceptance criteria. It does not replace the implemente
   user selects devices → Pi connects → configure or skip Pi Wi-Fi → finish.
 - Transfer the signed-in surfer's application UUID automatically, with verified
   authorization. Do not ask the surfer to enter a UUID or another password.
-- Allow recording with one of HR/Atlas, with an explicit limitation warning.
+- Equipment setup has three independent stages: glasses, Atlas and HR. Users
+  can enter/revisit any stage in any order and connect one device at a time.
+  At least one of the three must be connected to continue; glasses are optional.
+- Without glasses, collect connected sensor data on the Pi and upload it to the
+  database/authorized coach when online. There is no surfer glasses display or
+  glasses gesture control. Present the limitations explicitly on Finish.
 - Allow Pi Wi-Fi to be skipped. Show offline/buffer limitations when the user
   presses **Finish configuration**. Wi-Fi can be added after the session to upload.
 - Normal setup must not depend on a Pi screen, mouse or ADB. Development and
@@ -72,7 +77,7 @@ styles. Keep technical IDs and raw diagnostics out of the ordinary flow.
 Surfer dashboard
   Menu → Connect a device
            1. Connect Pi
-           2. Connect equipment
+           2. Equipment: Glasses / Atlas / HR (any order; at least one connected)
            3. Pi Wi-Fi
            4. Review → Finish configuration
            Ready / Manage device
@@ -121,7 +126,20 @@ changing the recording setup. Wi-Fi/upload maintenance remains separately availa
 
 ### Step 2 — Connect equipment through the Pi
 
-Three fixed cards, in this order:
+Three independent pairing stages, shown as selectable tabs/cards. The initial
+display order is glasses, Atlas, HR, but it does not enforce a sequence. Users
+can open any stage, find/select/connect its device, then revisit another stage
+without losing successful connections. Each stage has its own progress/error.
+
+```text
+Equipment
+[ Glasses · Not connected ] [ Atlas · Connected ] [ HR · Not connected ]
+
+Selected stage: Atlas
+Find Atlas → choose device → connect → Pi confirms connection
+
+1 of 3 connected                       [ Continue ]
+```
 
 | Card | Content and actions |
 | --- | --- |
@@ -156,21 +174,32 @@ existing [freshness policies](../Parameters/README.md); do not invent a second
 set of thresholds in the browser. A connected HR band without usable readings
 should suggest wearing/adjusting the band.
 
-**Continue** may move to Wi-Fi with missing equipment. This is navigation, not
-acceptance of missing-data limitations. Show ordinary status inline now; show
-the explicit limitation acknowledgement only when Finish is pressed.
+**Continue** is disabled until the Pi confirms at least one current device
+connection among glasses, Atlas and HR. A checkbox, discovered candidate,
+saved selection or old OS bond does not count. Once one is connected, Continue
+may move to Wi-Fi while the other two stages remain incomplete. No limitation
+acknowledgement is shown at this point; it belongs to Finish.
 
-Recommended first-release completion policy, open to tuning:
+Completion policy:
 
-- Glasses must be ready, because session controls and display use the glasses.
-- At least one of HR/Atlas must provide usable data.
-- Both HR and Atlas ready: full source setup.
-- Exactly one ready: allowed after the final warning is acknowledged.
-- Neither ready, or glasses unavailable: Finish is blocked with **Fix equipment**.
+- No device connected: cannot Continue or Finish; offer **Connect a device**.
+- Any one, any two, or all three connected: may continue and finish, subject to
+  identity/storage checks and acknowledgement of the actual limitations.
+- No glasses: do not block sensor recording, database upload or coach viewing.
+  Clearly separate “surfer display unavailable” from “coach live upload available.”
+  Live coach viewing still requires Pi internet, backend authorization and
+  session sharing; offline data is saved locally and uploaded later.
+- Connection and usable measurements remain distinct. A connected band without
+  a usable pulse can satisfy the connection minimum, but Finish must warn that
+  usable heart-rate metrics are currently unavailable and suggest adjusting it.
+- Glasses-only is allowed under the one-of-three rule. Warn that no HR or Atlas
+  measurements will be recorded or shown until those sources are added. Do not
+  invent readings or imply that pairing glasses creates HR/Atlas data. The current
+  hub capture path does not implement a glasses motion stream; adding one would
+  be a separate feature, not an implicit part of this setup proposal.
 
-Do not manufacture missing values, save zeros as replacement samples, or label
-synthetic fixtures as connected equipment. If other streams are introduced,
-list them explicitly in the review; “one sensor” here means one of HR/Atlas.
+List exactly which data sources will supply recorded/displayed metrics. Do not
+manufacture missing values, substitute zeros, or label fixtures as real devices.
 
 ### Step 3 — Pi Wi-Fi, with an explicit offline option
 
@@ -205,10 +234,11 @@ Review configuration
 
 Pi            AeroVision Pi · AV-042
 Surfer        Shelly · confirmed
-Glasses       Ready · battery reported by glasses
+Glasses       Not selected                        [Edit]
 Atlas         Ready
 Heart rate    Not selected                        [Edit]
 Live upload   Unavailable                         [Edit Wi-Fi]
+Surfer HUD    Unavailable · glasses not connected
 Local buffer  Remaining capacity reported by Pi
 Queued data   Pending records / sessions reported by Pi
 
@@ -223,19 +253,26 @@ revision, equipment readiness and storage, then compute the following result:
 
 | Pi-confirmed state | Result on Finish |
 | --- | --- |
-| Both sensors, glasses, live upload ready | Save the confirmed configuration, then show Ready. |
+| All three devices and live upload ready | Save the confirmed configuration, then show Ready. |
 | Only HR ready | Show missing-Atlas warning; allow explicit continuation. |
 | Only Atlas ready | Show missing-HR warning; allow explicit continuation. |
+| Glasses absent; at least HR or Atlas connected | Warn that the surfer has no glasses display/gesture controls. Allow recording and coach/database upload; expose phone session controls. |
+| Only glasses connected | Warn that HR/Atlas measurements are unavailable; allow explicit continuation without claiming an implemented motion stream. |
+| Connected source has no usable fresh metrics | Warn about currently unavailable metrics and possible recovery; do not count connection as proof of usable telemetry. |
 | Live upload unavailable; recording identity valid | Show offline/buffer warning; allow explicit continuation. |
-| One sensor plus no live upload | One combined warning sheet covering both limitations. |
+| Several limitations, including missing glasses and/or no live upload | One combined warning sheet covering every applicable limitation. |
 | Clock time unverified | Include an additional warning that timestamps use the Pi date and will be marked unverified, following the existing clock contract. |
-| No usable sensor, glasses unavailable, invalid identity, full/unhealthy storage, or lost phone–Pi link | Do not finish; identify the blocking item and give its repair action. |
+| No connected device, invalid identity, full/unhealthy storage, or lost phone–Pi link | Do not finish; identify the blocking item and give its repair action. |
 
 Example final warning, for Atlas-only/offline setup:
 
 > **Finish with limited recording?**
 >
 > - Only Atlas data will be recorded and shown. Heart rate will be unavailable.
+> - Glasses are not connected. The surfer has no glasses display or gesture
+>   controls. Use the phone to start, pause, resume and end recording. Sensor
+>   data can still be saved and uploaded for the coach/database. If the phone
+>   disconnects, recording continues; reconnect it to operate session controls.
 > - Live upload is unavailable. Data will stay on the Pi within its remaining
 >   local buffer. Recording stops if that buffer fills; saved data is not overwritten.
 > - Connect the Pi to Wi-Fi after your session to upload saved data.
@@ -268,6 +305,28 @@ Finishing setup does **not** start a recording. After the Pi acknowledges the
 saved configuration, show **Ready for recording**, the source/live-upload/buffer
 summary and **Manage device**. Glasses taps and paused swipes retain the
 implemented [session controls](../contracts/controller-integration.md).
+
+### Session control without glasses
+
+The phone must expose **Start**, **Pause**, **Resume**, and a confirmed **End
+session** action after configuration. Keep these accessible with any equipment
+set; make them prominent when glasses are absent. This is a proposed extension,
+not a feature already implemented in the browser.
+
+Commands go over the authorized phone–Pi BLE link to the same Pi session
+controller/recording worker as the glasses gestures. Pi acknowledgement, not a
+phone-side toggle, determines the displayed recording state. Pause/resume keeps
+the same UUID; final end commits locally before the next Start gets a fresh UUID.
+Duplicate commands and mixed phone/glasses input must not create duplicate
+sessions or invert state: request explicit actions with a session ID/revision,
+not a remotely replayable generic “toggle.” Keep setup and session controls
+owned by the hub service, independent of whether the Pi Activity is visible.
+
+With no glasses and no phone link, an active Pi recording continues, but the
+surfer cannot operate these controls until the phone reconnects. Include that
+consequence in the missing-glasses Finish warning. Do not silently stop the
+recording on browser closure or treat a background mobile tab as continuously
+connected. The phone is a controller, not a required telemetry relay.
 
 ## 4. Wi-Fi and upload after a session
 
@@ -344,6 +403,7 @@ Proposed operations, with final UUIDs/wire encoding chosen in a later contract p
 | Select/connect source | Validate candidate/capabilities, connect through its adapter, report actual readiness. |
 | Scan/configure Wi-Fi | Pi-visible networks; apply requested network through supported OS APIs; report association/internet/backend outcomes. |
 | Validate/finish | Recheck a fresh revision and acknowledged warning set; durably confirm configuration without starting a session. |
+| Start/pause/resume/end session | Explicit, authorized, idempotent actions against the Pi's current session/revision; return durable state and reject stale actions. |
 | Read upload status | Counts, acknowledgement progress, storage and actionable error; no raw sensor history over this setup channel. |
 
 Use request IDs, versioning, bounded payloads, cancellation and safe retries.
@@ -380,8 +440,10 @@ Each phase gets a separate commit and user review before continuing.
    A developer fixture must never appear as a real configured Pi.
 3. **Pi discovery and authorization:** implement management ownership, account
    handoff, request/retry/status contract and reconnect tests in isolation.
-4. **Equipment setup:** remote Pi scans, explicit selection, readiness and safe
-   draft/confirmed configuration; preserve existing recording and HUD behavior.
+4. **Equipment and controls:** three freely accessible pairing stages with a
+   one-of-three connection minimum, readiness and safe draft/confirmed setup;
+   add phone session controls using the existing recording worker, including
+   headless/background operation without glasses or the Pi Activity.
 5. **Wi-Fi, buffer and Finish:** headless network control, real capacity reporting,
    fresh warning evaluation, explicit acknowledgement and durable completion.
 6. **Upload later and end-to-end review:** offline recording, later Wi-Fi upload,
@@ -399,8 +461,16 @@ of the complete headless flow.
 - A phone with mobile data configures a Pi that has no Wi-Fi through BLE.
 - Pi scans and owns equipment connections; phone radio proximity alone cannot
   make a Pi-inaccessible source appear ready.
-- Missing one source shows its precise recording/display limitations only on
-  Finish acknowledgement; missing both cannot be acknowledged away.
+- All three pairing stages can be revisited in any order. Continue is disabled
+  with zero connections and enabled after any one confirmed device connection.
+- Missing devices or usable metrics show precise limitations on Finish; no
+  glasses does not block sensor recording/upload, and zero connections cannot
+  be acknowledged away.
+- Without glasses, HR/Atlas data still records locally and reaches the database/
+  authorized coach when online; the surfer HUD is unavailable. Phone controls
+  work over BLE without a Pi screen. Closing the phone does not stop capture.
+- Glasses-only can finish with an explicit no-HR/Atlas warning; no unsupported
+  motion recording or invented measurements are promised.
 - Skipping Wi-Fi has no premature modal; Finish shows no-live and bounded-buffer
   consequences, combined with any missing-source/time warnings.
 - Network connection without backend authorization never claims live upload ready.
@@ -415,7 +485,8 @@ of the complete headless flow.
 
 ## 9. Items for your tuning
 
-1. Keep **glasses required, at least one of HR/Atlas required** for Finish?
+1. Is the glasses-only/no-HR-or-Atlas warning clear enough, and should phone
+   session controls always be shown or emphasized only when glasses are absent?
 2. Is the combined Finish warning wording/acknowledgement strong enough?
 3. Is a printed first-use Pi setup QR/code acceptable, avoiding a Pi-screen prompt?
 4. Is blocking surfer handover until previous uploads are resolved acceptable?
