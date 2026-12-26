@@ -128,12 +128,15 @@ adb logcat -T 1 -v time 'AeroVisionLive:I' '*:S'
 - **Start Session**, or a side tap with no open session: save a new local session, then
   turn the recording dot ON. Live mode opens the first available metrics page
   (Blank while waiting); mock mode opens HR.
-- **Next page**, or a side swipe in either direction: HR → course/speed →
-  speed/heel/trim → Course–Heading Offset → blank → HR. Swipes never change
-  recording state, UUID or start time. Long-tap has no recording action.
+- **Next page**, or a side swipe in either direction while recording:
+  HR → course/speed → speed/heel/trim → Course–Heading Offset → blank → HR,
+  retaining the same session.
+  **A swipe while paused ends the session immediately**; the next tap creates a
+  fresh session. Swiping with no open session does nothing. Long-tap has no
+  recording action.
 - **Pause recording**, or another side tap: drain accepted callbacks, then turn
-  the dot OFF. **Resume recording**, or a tap while paused, continues the same
-  UUID and start time; no samples are captured during the pause.
+  the red dot into amber pause bars. **Resume recording**, or a tap while paused,
+  continues the same UUID and start time; no samples are captured during the pause.
 - **End session**, next to **Sign out surfer**, confirms the final end for an
   active or paused session. The next Start/tap creates a fresh UUID. Signing out
   also finishes a paused session; pause capture first to change accounts.
@@ -150,10 +153,14 @@ The mapping uses Sport SDK 2.6.2 `Screen.onTouch(TouchDirection)` and enables to
 only. See the vendor [samples](https://github.com/everysight-maverick/samples/tree/main/android)
 and [display capabilities](https://everysight.github.io/maverick_docs/sdk-engine/display/).
 The HUD uses a 640×400 `FullScreen`, configurable native vector colors and stock small text,
-fixed numeric cells, a lower metrics layout and a small red dot at the top right
-only after durable local recording starts or resumes. Pausing keeps the dot until
-accepted callbacks drain; final End keeps it until the commit finishes. A storage
-failure turns it off and shows a PU error / CHECK PI.
+fixed numeric cells and a lower metrics layout. The top-right session icon is a
+gray hollow circle with no open session, a red dot after durable recording starts
+or resumes, and amber pause bars after accepted callbacks drain. The paused icon
+remains during its final end write; the gray circle appears after it commits.
+The glasses HUD omits READY, Start Session, PAUSED and Resume recording labels.
+PU controls and accessibility descriptions still name the state/actions; disk
+errors and saving feedback remain visible. A storage failure turns recording
+off and shows a PU error / CHECK PI.
 Pure in-memory HUD previews never show a recording dot.
 The blank page keeps the dot, battery and source-status icons and remains in the active session; a swipe
 returns to HR. Simulation banners, page counters and angle-unit labels are omitted.
@@ -343,6 +350,15 @@ delete samples. The PU shows account, synchronization state and pending count in
 reserved space. Capture errors remain separate from network/authentication status.
 
 ## Verification
+
+Paused-swipe final end and the three session-state icons passed debug/release
+builds and 89 JVM tests (one opt-in emulator integration test skipped).
+The updated `HudReadyUiTest` and new `PausedSwipeRecordingTest` compile into the
+native test APK. Their Pi execution, installation and wearer review are pending
+because the Pi is unavailable. The gesture test uses injected SDK events and
+synthetic samples in an isolated native SQLite database; it never uploads them.
+Local build results and the hardware check plan are recorded in
+`local_data/session-ui/paused-swipe/EXPERIMENT.md`.
 
 The pre-recording status bar and Wi-Fi icon passed debug/release builds,
 86 JVM tests (one opt-in emulator integration test skipped) and one Pi native

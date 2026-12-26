@@ -1,6 +1,7 @@
 package org.aerovision.hub
 
 import android.content.Intent
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -37,14 +38,7 @@ class HudReadyUiTest {
                     assertTrue(frame.marks.containsAll(HudScene.statusMarks(controller.state)))
                     assertTrue(frame.marks.none { it is HudSessionDot })
                     assertTrue(frame.description.contains(wifi.description))
-                    val snapshot = HudPreviewView(activity).apply {
-                        this.frame = frame
-                        measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY))
-                        layout(0, 0, 640, 400)
-                    }
-                    val bitmap = Bitmap.createBitmap(640, 400, Bitmap.Config.ARGB_8888)
-                    snapshot.draw(Canvas(bitmap))
+                    val bitmap = snapshot(activity, frame)
                     val sensorColor = HudScene.sensorMarks(SensorAvailability(heartRate = wifi == WifiStatus.CONNECTED))
                         .filterIsInstance<HudStroke>().first().colorArgb!!
                     val crossColor = HudScene.sensorMarks(SensorAvailability()).filterIsInstance<HudStroke>().last().colorArgb!!
@@ -59,6 +53,46 @@ class HudReadyUiTest {
                 UiEvidence.screenshot("synthetic-ready-wifi-${wifi.name.lowercase()}")
             }
         }
+    }
+
+    @Test fun sessionIconsAreDistinctAndRoutineStateLabelsAreAbsent() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync {
+            val ready = SessionUiState(simulatorEnabled = false, page = MetricsPage.BLANK)
+            val recording = ready.copy(active = true, recordingId = "synthetic-display-only", startedAtMillis = 1)
+            val paused = recording.copy(active = false)
+            listOf(ready, recording, paused).forEach { state ->
+                val frame = HudScene.frame(state)
+                assertTrue(frame.marks.none { it is HudCaption })
+                val bitmap = snapshot(instrumentation.targetContext, frame)
+                try {
+                    when (state) {
+                        ready -> {
+                            assertEquals(Color.BLACK, bitmap.getPixel(600, 24))
+                            assertEquals((HudScene.sessionMarks(state).single() as HudRing).colorArgb,
+                                bitmap.getPixel(607, 24))
+                        }
+                        recording -> assertEquals(Color.RED, bitmap.getPixel(600, 24))
+                        paused -> {
+                            assertEquals(BatteryTone.ORANGE.argb, bitmap.getPixel(596, 24))
+                            assertEquals(BatteryTone.ORANGE.argb, bitmap.getPixel(604, 24))
+                            assertEquals(Color.BLACK, bitmap.getPixel(600, 24))
+                        }
+                        else -> error("Unexpected display fixture")
+                    }
+                } finally { bitmap.recycle() }
+            }
+        }
+    }
+
+    private fun snapshot(context: Context, frame: HudFrame): Bitmap {
+        val preview = HudPreviewView(context).apply {
+            this.frame = frame
+            measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY))
+            layout(0, 0, 640, 400)
+        }
+        return Bitmap.createBitmap(640, 400, Bitmap.Config.ARGB_8888).also { preview.draw(Canvas(it)) }
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {

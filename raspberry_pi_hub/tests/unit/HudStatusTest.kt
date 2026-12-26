@@ -59,7 +59,7 @@ class HudStatusTest {
         repeat(MetricsPage.entries.size) {
             val frame = HudScene.frame(controller.state)
             assertEquals(battery, controller.state.glassesBattery)
-            assertEquals(HudScene.batteryMarks(battery), frame.marks.take(HudScene.batteryMarks(battery).size))
+            assertTrue(frame.marks.containsAll(HudScene.batteryMarks(battery)))
             assertTrue(frame.description.contains("Glasses battery 35 percent"))
             controller.nextPage()
         }
@@ -76,7 +76,7 @@ class HudStatusTest {
             wifi = WifiStatus.CONNECTED, sensors = SensorAvailability(true, false))
         val paused = ready.copy(recordingId = "paused-session", startedAtMillis = 1)
         val active = paused.copy(active = true)
-        val expected = HudScene.statusMarks(ready)
+        val expected = HudScene.batteryMarks(ready.glassesBattery) + HudScene.sensorMarks(ready.sensors) + HudScene.wifiMarks(ready.wifi)
         listOf(ready, paused, active.copy(endRequestedAtMillis = 2), active).forEach { state ->
             val frame = HudScene.frame(state)
             assertTrue(frame.marks.containsAll(expected))
@@ -84,9 +84,29 @@ class HudStatusTest {
             assertTrue(frame.description.contains("Wi-Fi internet available"))
             assertTrue(frame.description.contains("Glasses battery 10 percent"))
         }
-        assertTrue(HudScene.frame(paused).marks.contains(HudCaption("Resume recording", 320f, 334f)))
-        assertTrue(HudScene.frame(ready).marks.contains(HudCaption("Start Session", 320f, 334f)))
+        assertTrue(HudScene.frame(paused).marks.none { it is HudCaption })
+        assertTrue(HudScene.frame(ready).marks.none { it is HudCaption })
+        assertTrue(HudScene.frame(paused).description.contains("paused"))
         assertTrue(HudScene.frame(paused.copy(endRequestedAtMillis = 2)).description.startsWith("End session?"))
+    }
+
+    @Test fun sessionIconShowsReadyRecordingAndPausedAtTheSamePosition() {
+        val ready = SessionUiState(simulatorEnabled = false)
+        val recording = ready.copy(active = true, recordingId = "session-1", startedAtMillis = 1)
+        val paused = recording.copy(active = false)
+        val ring = HudScene.sessionMarks(ready).single() as HudRing
+        assertEquals(600f, ring.centerX)
+        assertEquals(24f, ring.centerY)
+        assertEquals(HudSessionDot(), HudScene.sessionMarks(recording).single())
+        val bars = HudScene.sessionMarks(paused).map { it as HudRect }
+        assertEquals(2, bars.size)
+        assertTrue(bars.all { it.colorArgb == BatteryTone.ORANGE.argb && it.filled })
+        assertTrue(bars.first().x < ring.centerX && bars.last().x > ring.centerX)
+        assertTrue(bars.all { ring.centerY in it.y..(it.y + it.height) })
+        // An end write in progress retains the paused icon; only durable completion clears it.
+        assertEquals(bars, HudScene.sessionMarks(paused.copy(recordingBusy = true)))
+        assertEquals(listOf(ring), HudScene.sessionMarks(ready.copy(recordingError = "Disk error")))
+        assertTrue(HudScene.frame(ready.copy(recordingError = "Disk error")).marks.contains(HudCaption("CHECK PI", 320f, 270f)))
     }
 
     @Test fun wifiNeedsValidatedInternetAndMatchesTheSensorPalette() {

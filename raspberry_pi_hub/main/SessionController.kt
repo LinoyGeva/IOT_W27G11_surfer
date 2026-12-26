@@ -247,7 +247,7 @@ class SessionController(
             }
             SideInput.FORWARD, SideInput.BACKWARD -> {
                 lastSideEventAt = nowMillis
-                nextPage()
+                if (state.active) nextPage() else if (state.hasSession) stop()
             }
             else -> Unit
         }

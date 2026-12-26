@@ -13,6 +13,7 @@ sealed interface HudMark
 data class HudStroke(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val thickness: Int = 3, val colorArgb: Int? = null) : HudMark
 data class HudCaption(val value: String, val centerX: Float, val top: Float) : HudMark
 data class HudSessionDot(val centerX: Float = 600f, val centerY: Float = 24f, val radius: Float = 5f) : HudMark
+data class HudRing(val centerX: Float, val centerY: Float, val radius: Float, val colorArgb: Int) : HudMark
 data class HudRect(val x: Float, val y: Float, val width: Float, val height: Float, val colorArgb: Int, val filled: Boolean) : HudMark
 
 data class HudFrame(val marks: List<HudMark>, val description: String)
@@ -36,16 +37,11 @@ object HudScene {
             return described("End session? End. Cancel.")
         }
         if (!state.active) {
-            val title = when {
-                state.recordingError != null -> "CHECK PI"
-                state.recordingBusy -> "SAVING"
-                state.hasSession -> "PAUSED"
-                else -> "READY"
-            }
-            val action = if (state.hasSession) "Resume recording" else "Start Session"
-            caption(title, 320f, 270f)
-            caption(action, 320f, 334f)
-            return described("$title. $action.")
+            // Routine session states use icons. Keep actionable errors and pending disk work visible.
+            if (state.recordingError != null) caption("CHECK PI", 320f, 270f)
+            else if (state.recordingBusy) caption("SAVING", 320f, 270f)
+            return described(if (state.hasSession) "Session paused. Tap to resume; swipe to end."
+                else "Ready. Tap to start a session.")
         }
         val metrics = state.metrics
         val heel = metrics.heelDisplay()
@@ -110,14 +106,24 @@ object HudScene {
     }
 
     private fun SessionUiState.statusDescription() =
-        "${glassesBattery.description()} ${wifi.description}. ${sensorDescription()}"
+        "${if (active && recordingId != null) "Recording. " else ""}${glassesBattery.description()} ${wifi.description}. ${sensorDescription()}"
 
     private fun SessionUiState.sensorDescription() =
         "HR band ${if (sensors.heartRate) "available" else "unavailable"}. Atlas ${if (sensors.atlas) "available" else "unavailable"}. ${page.requirement}."
 
     internal fun statusMarks(state: SessionUiState): List<HudMark> =
-        (if (state.active && state.recordingId != null) listOf(HudSessionDot()) else emptyList()) +
+        sessionMarks(state) +
             batteryMarks(state.glassesBattery) + sensorMarks(state.sensors) + wifiMarks(state.wifi)
+
+    /** One fixed position: no open session, active recording, or paused session. */
+    internal fun sessionMarks(state: SessionUiState): List<HudMark> = when {
+        state.active && state.recordingId != null -> listOf(HudSessionDot())
+        !state.active && state.hasSession -> listOf(
+            HudRect(594f, 17f, 4f, 14f, BatteryTone.ORANGE.argb, true),
+            HudRect(602f, 17f, 4f, 14f, BatteryTone.ORANGE.argb, true),
+        )
+        else -> listOf(HudRing(600f, 24f, 7f, unavailableColor))
+    }
 
     /** Uses the sensor palette; disconnected/unconfirmed internet share the same slash. */
     internal fun wifiMarks(wifi: WifiStatus): List<HudMark> {

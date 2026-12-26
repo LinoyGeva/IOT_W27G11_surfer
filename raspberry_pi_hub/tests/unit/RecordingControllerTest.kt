@@ -67,8 +67,9 @@ class RecordingControllerTest {
         lateinit var paused: (Result<Unit>) -> Unit
         lateinit var resumed: (Result<Unit>) -> Unit
         val samples = mutableListOf<String>()
+        var stopCalls = 0
         override fun start(mode: RecordingMode, done: (Result<LocalRecording>) -> Unit) { started = done }
-        override fun stop(sessionId: String, done: (Result<Unit>) -> Unit) { stopped = done }
+        override fun stop(sessionId: String, done: (Result<Unit>) -> Unit) { stopCalls++; stopped = done }
         override fun pause(sessionId: String, done: (Result<Unit>) -> Unit) { paused = done }
         override fun resume(sessionId: String, done: (Result<Unit>) -> Unit) { resumed = done }
         override fun capture(sessionId: String, stream: String, fields: Map<String, Any?>, monotonicNanos: Long) {
@@ -174,7 +175,7 @@ class RecordingControllerTest {
         assertFalse(controller.state.hasSession)
     }
 
-    @Test fun swipeAndLongTapNeverEndOrChangeTheRecordingAndSwipeTailTapIsDebounced() {
+    @Test fun swipeAndLongTapDoNotEndAnActiveRecordingAndSwipeTailTapIsDebounced() {
         val disk = Actions()
         val controller = SessionController(recording = disk)
         controller.start(0)
@@ -187,6 +188,54 @@ class RecordingControllerTest {
         controller.sideInput(SideInput.TAP, 2_010)
         assertEquals(before, controller.state.recordingId)
         assertFalse(controller.state.recordingBusy)
+    }
+
+    @Test fun eitherPausedSwipeEndsOnceAndTheNextDeliberateTapStartsANewSession() {
+        listOf(SideInput.FORWARD, SideInput.BACKWARD).forEach { swipe ->
+            val disk = Actions()
+            val controller = SessionController(recording = disk)
+            controller.sideInput(swipe, 0) // No session to end.
+            assertEquals(0, disk.stopCalls)
+            controller.sideInput(SideInput.TAP, 1_000)
+            disk.commit("first")
+            controller.sideInput(SideInput.TAP, 2_000)
+            disk.paused(Result.success(Unit))
+            assertFalse(controller.state.active)
+            assertEquals("first", controller.state.recordingId)
+            controller.sideInput(swipe, 3_000)
+            assertTrue(controller.state.recordingBusy)
+            assertNull(controller.state.endRequestedAtMillis) // Paused swipe needs no extra confirmation.
+            controller.sideInput(swipe, 3_010)
+            controller.sideInput(SideInput.TAP, 3_020)
+            assertEquals(1, disk.stopCalls)
+            disk.stopped(Result.success(Unit))
+            assertFalse(controller.state.hasSession)
+            controller.sideInput(SideInput.TAP, 3_030) // Ignore the swipe's trailing tap.
+            assertFalse(controller.state.hasSession)
+            assertFalse(controller.state.recordingBusy)
+            controller.sideInput(SideInput.TAP, 4_000)
+            disk.commit("second")
+            assertTrue(controller.state.active)
+            assertEquals("second", controller.state.recordingId)
+            assertEquals(2, controller.state.sessionNumber)
+        }
+    }
+
+    @Test fun pausedSwipeWaitsForAccountWorkAndSurfacesDiskFailureWithoutStartingAnotherSession() {
+        val disk = Actions()
+        val controller = SessionController(recording = disk)
+        controller.start(0); disk.commit()
+        controller.pause(); disk.paused(Result.success(Unit))
+        controller.setAccountBusy(true)
+        controller.sideInput(SideInput.FORWARD, 1_000)
+        assertEquals(0, disk.stopCalls)
+        assertEquals("session-1", controller.state.recordingId)
+        controller.setAccountBusy(false)
+        controller.sideInput(SideInput.BACKWARD, 2_000)
+        disk.stopped(Result.failure(IllegalStateException("Synthetic write failure")))
+        assertFalse(controller.state.active)
+        assertNotNull(controller.state.recordingError)
+        assertTrue(HudScene.frame(controller.state).marks.any { it is org.aerovision.hub.maverick.HudCaption && it.value == "CHECK PI" })
     }
 
     @Test fun noSampleCanCrossOffStopOrARecordingGenerationAndModesCannotMix() {

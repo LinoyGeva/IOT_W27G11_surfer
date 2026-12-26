@@ -15,13 +15,19 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 
 - A side **tap starts recording**; another side **tap pauses capture**. While
   still signed in, tapping again resumes the same session UUID and start time.
-  **End session**, next to Sign out, finalizes it; the following tap starts a
-  fresh session. Signing out also ends a paused session.
-- A side **swipe switches HUD windows**. It never starts/stops a recording or
-  changes its session ID. Keep the existing page order and source availability.
-- The top recording sign follows actual local recording state. It is on only
-  after local session creation commits or resume succeeds; it turns off once
-  pause drains accepted callbacks, or a final end commits.
+  Swiping while paused, or **End session** next to Sign out, finalizes it; the
+  following tap starts a fresh session. Signing out also ends a paused session.
+- A side **swipe switches HUD windows while recording**. Either swipe direction
+  **ends a paused session immediately**, without another confirmation. A swipe
+  with no open session does nothing. Keep the existing active page order and
+  source availability. Ignore gestures during disk/account work and debounce
+  taps following a swipe so its tail cannot start a fresh session accidentally.
+- The top session sign follows actual local recording state: gray hollow circle
+  with no open session, red filled circle only after local creation commits or
+  resume succeeds, amber pause bars after pause drains accepted callbacks.
+  Final end switches to the gray circle only after its local transaction commits.
+  Routine start/paused labels are absent from the glasses HUD; accessibility
+  descriptions and PU controls still name the state and actions.
   It does not represent Wi-Fi, cloud synchronization or glasses connectivity.
 - The Pi saves telemetry only while recording is on. The HUD/sensor connection
   state is separate; displaying a value does not imply it was recorded.
@@ -40,10 +46,12 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 | ON + sample callback | In one serialized recording generation, assign ID and Pi reception time once; durably append the original sample and queue its upload. |
 | ON + tap | Close the capture boundary and drain accepted callbacks, then show OFF. Retain the open session; do not set `ended_at` or queue an end. |
 | Open or paused session + confirmed End session | Drain accepted callbacks, commit immutable `ended_at` and an end intent, then clear the open session. |
+| Paused session + swipe (either direction) | Commit the final end and end upload intent without another confirmation, then clear the open session; next tap creates a fresh UUID. |
 | Paused session + Sign out | Commit the final end before clearing authentication; retain the original owner and queued data. |
 | Successful explicit sign-in | Finish any paused session before unlocking Start. The next Start creates a new UUID, including when signing in as the same surfer. |
 | Failed/canceled sign-in | Keep the prior account and paused session. Show a retryable error in the popup; only a verified surfer connection closes it automatically. |
-| Any state + swipe | Change HUD window only. |
+| ON + swipe | Change HUD window only; retain session UUID and recording state. |
+| No open session + swipe | Do nothing; ignore an immediate trailing tap using the gesture debounce. |
 | ON + Wi-Fi/glasses/sensor loss | Keep the recording state; other sensors continue. Show source/transport status independently. |
 | OFF + sample callback | Do not append session telemetry, including callbacks queued from an older recording generation. |
 | OFF + pending uploads | Keep syncing retained session data; capture stays OFF. |
