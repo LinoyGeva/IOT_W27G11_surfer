@@ -1,8 +1,9 @@
-# Wi-Fi provisioning — first implementation checkpoint
+# Wi-Fi provisioning — Android/Chrome prototype
 
-Status: **protocol engine and Android Wi-Fi adapter implemented; transport not
-connected yet**. No GATT service, browser page, startup advertising, credential
-handoff or production authorization flow is enabled by this checkpoint. The
+Status: **protocol engine, Android GATT service and Chrome browser page implemented;
+physical Pi verification pending**. Android pairing is approved only for this
+debug test prototype. Production headless authorization and automatic surfer
+account transfer are not implemented. The
 [phone setup proposal](../Documentation/PHONE_SETUP_PROPOSAL.md) owns the full
 interface and deferred QR/custom naming decisions. The hub remains Android on Pi.
 
@@ -20,11 +21,19 @@ recording or account mutation dependency and never starts, pauses or ends a sess
   credential-safe status. `ProvisioningWifi` is the platform boundary.
 - `main/AndroidProvisioningWifi.kt`: main-thread Android scan/connect/cancel
   operations, capability checks, explicit managed-device restriction and cleanup.
-- No runtime owner creates these classes yet. The next checkpoint must add the
-  BLE owner/lifecycle, authorized access, MTU framing and Android Chrome client.
+- `main/ProvisioningGatt.kt`, `ProvisioningWire.kt`: Bluetooth GATT ownership,
+  public device capabilities, protected framed commands and paged status.
+- `main/PhoneSetupService.kt`, `PhoneSetupActivity.kt`, `PhoneSetupBoot.kt`:
+  explicit opt-in foreground setup service, initial permission controls and
+  restart after boot when previously enabled. No automatic recording start.
+- `flutter_app/lib/device_setup_*.dart`: surfer-menu setup page, Web Bluetooth
+  adapter, transport validation and connection-safe UI state.
 
-The future service must pass verified authorization to `submit`; the Boolean
-argument is an internal trust boundary, not an implemented login/bonding scheme.
+The GATT service passes authorization to `submit` only in the enabled debug
+prototype for a bonded peer. Protected Android GATT permissions additionally
+require authenticated encryption (MITM protection), not a plain connection.
+This is local testing authorization, not Firebase/device enrollment. The Boolean
+argument remains an internal trust boundary, not a public browser assertion.
 An unauthorized request receives `UNAUTHORIZED`, exposes no status/network list
 and causes no radio operation. A discovered device or browser connection alone
 must never set this argument to true. No real credentials may be exposed over
@@ -35,7 +44,7 @@ an unprotected, unauthenticated public GATT write.
 Complete UTF-8 JSON messages, at most 4,096 bytes, version integer `1`, canonical
 lowercase UUID `request_id`. Unknown fields, invalid types, malformed UTF-8 and
 unsupported operations are rejected. Transport fragmentation is not implemented
-here; the future GATT owner must reconstruct one bounded message first.
+by the engine; the GATT framing below reconstructs one bounded message first.
 
 ```json
 {"version":1,"request_id":"00000000-0000-4000-8000-000000000001","op":"scan_wifi"}
@@ -93,7 +102,8 @@ does not disconnect the saved network.
 The adapter requires enabled Pi Wi-Fi, required Wi-Fi/location permissions and
 system location services for scans/SSID visibility. Android 13+ also checks
 Nearby Wi-Fi permission. These are operation prerequisites, not prerequisites
-for the future BLE connection. Runtime permission UI is not wired yet.
+for the BLE connection. The initial Pi **Phone setup** screen requests these
+permissions; denial of optional Wi-Fi permissions does not prevent discovery.
 
 Headless configuration requires device/profile owner or system-app eligibility;
 actual APIs can still deny access. Ordinary apps return MANAGED_DEVICE_REQUIRED;
@@ -113,6 +123,105 @@ Internet availability is conservative: only a matching default-route Wi-Fi
 network identity with Android validation can set it true; redacted/unknown
 identity is not treated as internet proof. Backend readiness is never inferred.
 
+## BLE framing and ownership
+
+One custom service with the following UUIDs (also defined in the browser adapter):
+
+| Attribute | UUID suffix within `47b1xxxx-76c1-4d45-a4e4-66a8ea62d185` | Access |
+| --- | --- | --- |
+| Service | `0001` | Advertised, connectable, independent of Wi-Fi. |
+| Device info | `0002` | Public read; version, controls mode and capability reasons only. |
+| State | `0003` | Authenticated encrypted read/notifications. |
+| Command | `0004` | Authenticated encrypted write with response. |
+
+UUIDs are not a claim of identity. Public info has no surfer/account identity,
+SSID, password or recording data. The browser's Firebase login is not forwarded
+to the Pi by this prototype; the existing Pi recording account stays unchanged.
+
+Command characteristic writes carry application frames:
+
+- `01 <payload length: uint16 little-endian> <UTF-8 JSON>`: submit one command.
+  A partial command can span multiple ATT writes; max 4,096 JSON bytes and a
+  30-second assembly deadline. Prepared writes and nonzero ATT write offsets
+  are rejected. Invalid frames clear partial state; they are never logged.
+- `02`: freeze the latest reply for a coherent paged read, cursor zero.
+- `03 <cursor: uint16 little-endian>`: select a page in that frozen reply.
+
+Each read of State returns a page encoded as
+`01 <total bytes: uint16 LE> <cursor: uint16 LE> <up to 384 payload bytes>`.
+The complete frozen reply is capped at 8,192 bytes and wraps the command result:
+`{"version":1,"error":null,"status":{...engine state...}}`.
+Android handles ATT read offsets using the negotiated MTU; pages stay below the
+512-byte attribute limit. Device info is also frozen for each long read.
+Browser commands use conservative 20-byte writes because Web Bluetooth does
+not expose the negotiated MTU. UTF-8 is decoded after full reassembly, not per
+fragment. Notifications are coalesced one-byte change hints; this browser
+prototype refreshes status every two seconds while the setup page is active.
+
+One phone owns the active connection. An authorized lease survives a transient
+disconnect for 120 seconds, so accepted Wi-Fi work can finish and the same phone
+can read its result after reconnecting. Other phones cannot take over that lease.
+Expiry cancels unfinished work and clears private status. Explicitly stopping
+phone setup, or turning Bluetooth off, closes its GATT state; neither action
+starts/stops recording. Bluetooth re-enabling resumes an opted-in service.
+Service/OS restart and boot re-advertising still require actual-image testing.
+UNCONFIGURED means no setup operation in this lease, not proof that Android has
+no existing saved/connected network.
+
+## Prototype build and tomorrow's Pi check
+
+The user approved one-time Pi-screen pairing confirmation **for testing only**.
+The final setup must not depend on that screen. Default debug and all release
+builds have protected Wi-Fi controls disabled; release cannot opt into this
+prototype through the build flag. The approved test APK is built with:
+
+```sh
+JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+ANDROID_HOME="$PWD/local_data/android-sdk" \
+GRADLE_USER_HOME="$PWD/local_data/android-gradle" \
+raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon \
+  -PfirebaseConfig=../local_data/firebase/aerovision.web.json \
+  -PpairedWifiSetup=true assembleDebug
+```
+
+1. Check that recording is OFF and resolve any open session explicitly before
+   updating; retain a consistent backup. Install the debug APK in place, keeping
+   existing app data and the signed-in recording account.
+2. In the Pi hub, open **Phone setup → Enable phone setup**. Grant initial Android
+   permissions. Bluetooth must be on. Pi Wi-Fi need not be connected and may be
+   off for the discovery check. Return to the normal hub screen; the separate
+   setup service keeps running. Its notification can stop setup without touching
+   the recording worker. Once enabled, boot tries to resume setup if permissions
+   remain granted; unsupported/denied OS starts need reporting, not a success claim.
+3. Open the new dashboard bundle over HTTPS in Android Chrome, signed in as a
+   verified surfer. **Menu → Connect a device → Find Pi** opens Chrome's chooser.
+   Select the advertised service and confirm public device info loads with Pi
+   Wi-Fi off. Unsupported browser/HTTP and an unverified account cannot proceed.
+4. **Authorize Wi-Fi controls** accesses protected attributes. Confirm Android's
+   matching pairing request on phone/Pi for this test. If the image/client cannot
+   establish authenticated pairing, keep controls unavailable; do not lower
+   encryption requirements to make the test pass.
+5. Inspect capability status. The normal debug APK may lack Android permission
+   to save Wi-Fi networks. The user need not know whether it is a system/device-
+   owner app: runtime metadata reports the restriction. No factory reset, root
+   change or device-owner provisioning is performed automatically. A source build
+   alone cannot establish headless Wi-Fi permission on this image.
+6. With scan permission and Wi-Fi radio enabled (no network connection needed),
+   scan the Pi-visible networks. Credential inputs stay disabled if direct
+   network changes are unavailable. On an eligible image, try a new personal
+   network and confirm actual requested SSID/IP. Existing saved SSID replacement
+   is deliberately refused. An operation failure retains recordings.
+7. Check disconnect/reconnect during scan/connect, failed credentials/timeouts,
+   app refresh, stop/re-enable, Bluetooth off/on and boot restart. Verify the
+   original recording account/queue remain intact and sensor/glasses connections
+   can coexist. Keep injected tests separate from real sensor evidence.
+
+The browser prototype was published to
+[aerovision-iot Firebase Hosting](https://aerovision-iot.web.app) on 2026-12-26
+using a Hosting-only deployment. Backend functions and database rules were not
+deployed in this checkpoint. Future local builds still require an explicit
+Hosting deployment before their changes appear online.
+
 ## Verification and next review
 
 JVM tests use synthetic credentials and a fake Wi-Fi port; they exercise request
@@ -121,10 +230,15 @@ bounded results/ledger, cancellation, stale callbacks, wrong-network rejection
 and secret-safe failures. Android adapter compilation does not establish its
 actual scan, permission, profile cleanup or connection behavior on the Pi image.
 
-Debug/release and native test APK builds pass. The local suite passes 100 JVM
-tests, with one opt-in emulator integration test skipped. This checkpoint was
-not installed on the unavailable Pi and has no new physical-device evidence.
+Debug/release and native test APK builds pass. The local suite passes 104 JVM
+tests, with one opt-in emulator integration test skipped. Flutter analysis is
+clean and 133 Flutter tests pass, including framing, stale replies, read-only
+mode, unverified accounts, 390-pixel layout and clearing password text on
+disconnect. The real-project web release build also passes. This prototype has
+not been installed on the unavailable Pi and has no new physical-device evidence.
 
-Pi runtime checks, BLE advertising/MTU/authentication, browser integration,
-headless permission provisioning and equipment coexistence are pending. QR and
-custom names remain deferred; no extra Linux process is introduced.
+Pi/browser runtime interoperability, advertising/MTU/authenticated pairing,
+headless permission provisioning and equipment coexistence are pending. So are
+automatic surfer enrollment, remote sensor selection/session controls, production
+headless authorization and independent multi-owner backlog upload. QR/custom
+names remain deferred; no extra Linux process is introduced.

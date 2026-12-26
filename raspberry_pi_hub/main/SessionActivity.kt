@@ -173,6 +173,7 @@ class SessionActivity : ComponentActivity() {
         status = label("Disconnected", 13f)
         displayPanel.addView(status)
         displayPanel.addView(button("Connect glasses") { connectGlasses() })
+        displayPanel.addView(button("Phone setup") { startActivity(Intent(this, PhoneSetupActivity::class.java)) })
         sensorStatus = label("Select sensors for live data", 13f)
         displayPanel.addView(sensorStatus)
         displayPanel.addView(button("Select HR band") { selectSensor(SensorKind.HR) })
@@ -406,6 +407,7 @@ class SessionActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        PhoneSetupService.resumeIfEnabled(this)
         sensorServiceRequested = false
         controller.monitorSensors(intent.getBooleanExtra(EXTRA_AUTO_CONNECT_SENSORS, true))
         controller.expireEndConfirmation(now())

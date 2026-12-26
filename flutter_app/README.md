@@ -1,5 +1,11 @@
 # AeroVision web client
 
+Verified surfers can open **Connect a device** for the Android Chrome BLE/Wi-Fi
+prototype. Pi Wi-Fi is optional for Bluetooth discovery. Pairing requirements,
+current limits and the hardware test sequence are documented in the
+[provisioning contract](../contracts/wifi-provisioning.md). This page does not
+yet transfer the browser's recording account or configure the three sensors.
+
 The client provides Firebase sign-in/registration, password visibility/reset, email
 verification, interrupted-profile recovery, own profile editing, groups,
 invitation preview/consent, member/request management and Head Coach transfer.

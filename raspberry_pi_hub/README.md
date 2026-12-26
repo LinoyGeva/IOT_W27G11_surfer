@@ -351,9 +351,10 @@ reserved space. Capture errors remain separate from network/authentication statu
 
 ## Verification
 
-The first BLE Wi-Fi provisioning checkpoint implements the command engine and
-Android Wi-Fi adapter without enabling a GATT service or browser controls yet.
-Its current limits, verification and next checkpoint are owned by the
+The BLE Wi-Fi provisioning prototype includes the command engine, Android GATT
+service and Chrome browser controls. Authenticated Android pairing is enabled
+only in the explicitly selected debug test build; production headless access
+and actual Pi interoperability remain pending. Its limits and test procedure are owned by the
 [Wi-Fi provisioning contract](../contracts/wifi-provisioning.md).
 
 Paused-swipe final end and the three session-state icons passed debug/release

@@ -10,6 +10,7 @@ import 'settings.dart';
 import 'sessions.dart';
 import 'layout_guard.dart';
 import 'logs_view.dart';
+import 'device_setup_page.dart';
 
 enum Destination {
   live,
@@ -19,6 +20,7 @@ enum Destination {
   groups,
   management,
   settings,
+  deviceSetup,
 }
 
 const titles = {
@@ -29,6 +31,7 @@ const titles = {
   Destination.groups: 'Groups',
   Destination.management: 'Group Management',
   Destination.settings: 'Settings',
+  Destination.deviceSetup: 'Connect a device',
 };
 
 class CloseMenuIntent extends Intent {
@@ -72,6 +75,7 @@ class _DashboardShellState extends State<DashboardShell> {
   List<Destination> get allowed => [
     if (role != 'surfer') Destination.live,
     Destination.history,
+    if (role == 'surfer') Destination.deviceSetup,
     if (role == 'admin') ...[Destination.liveLogs, Destination.historicalLogs],
     Destination.groups,
     if (role != 'surfer' && canManage) Destination.management,
@@ -84,6 +88,9 @@ class _DashboardShellState extends State<DashboardShell> {
     if (screen == 'history') selected = Destination.history;
     if (screen == 'live' && role != 'surfer') selected = Destination.live;
     if (screen == 'settings') selected = Destination.settings;
+    if (screen == 'deviceSetup' && role == 'surfer') {
+      selected = Destination.deviceSetup;
+    }
     if (role == 'admin' && screen == 'liveLogs') {
       selected = Destination.liveLogs;
     }
@@ -237,6 +244,14 @@ class _DashboardShellState extends State<DashboardShell> {
     ),
   );
   Widget page(Destination destination) {
+    if (destination == Destination.deviceSetup &&
+        allowed.contains(destination) &&
+        visited.contains(destination)) {
+      return DeviceSetupPage(
+        verified: widget.me['email_verified'] == true,
+        active: selected == destination,
+      );
+    }
     if ((destination == Destination.live ||
             destination == Destination.history) &&
         visited.contains(destination) &&

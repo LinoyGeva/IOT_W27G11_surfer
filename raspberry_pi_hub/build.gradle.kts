@@ -33,6 +33,9 @@ repositories {
 val simulatorEnabled = providers.gradleProperty("simulatorEnabled").getOrElse("false").also {
     require(it == "true" || it == "false") { "simulatorEnabled must be true or false" }
 }
+val pairedWifiSetup = providers.gradleProperty("pairedWifiSetup").getOrElse("false").also {
+    require(it == "true" || it == "false") { "pairedWifiSetup must be true or false" }
+}
 val speedUnit = providers.gradleProperty("speedUnit").getOrElse("km/h").also {
     require(it == "km/h" || it == "knots") { "speedUnit must be km/h or knots" }
 }
@@ -107,6 +110,7 @@ android {
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
+        buildConfigField("boolean", "PAIRED_WIFI_SETUP", "false")
         buildConfigField("String", "SPEED_UNIT", "\"$speedUnit\"")
         buildConfigField("String", "RECORDING_OWNER_ID", "\"$recordingOwnerId\"")
         buildConfigField("String", "CONTROLLER_HOST", "\"$controllerHost\"")
@@ -116,6 +120,7 @@ android {
         buildConfigField("int", "HUD_BRIGHTNESS", hudBrightness.toString())
     }
     buildFeatures { buildConfig = true }
+    buildTypes.getByName("debug") { buildConfigField("boolean", "PAIRED_WIFI_SETUP", pairedWifiSetup) }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
