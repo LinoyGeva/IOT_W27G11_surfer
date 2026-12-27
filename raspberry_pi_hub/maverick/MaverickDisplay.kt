@@ -39,9 +39,12 @@ class MaverickDisplay(
     private var closed = false
     private var connecting = false
     private var connectionWanted = false
+    private var retryPending = false
+    val attemptingConnection get() = !closed && (connecting || scanCallback != null || retryPending)
     private var retryDelay = 3_000L
     private val handler = Handler(Looper.getMainLooper())
     private val retry: Runnable = Runnable {
+        retryPending = false
         if (!closed && connectionWanted && !ready) {
             if (runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled }.getOrDefault(false) != true) status("Bluetooth off or permission required")
             else connect()
@@ -81,6 +84,7 @@ class MaverickDisplay(
     fun connect() {
         connectionWanted = true
         handler.removeCallbacks(retry)
+        retryPending = false
         if (!started || closed || connecting || scanCallback != null) return
         try {
             val app = Evs.instance()
@@ -175,6 +179,7 @@ class MaverickDisplay(
         ready = true
         retryDelay = 3_000L
         handler.removeCallbacks(retry)
+        retryPending = false
         handler.removeCallbacks(connectionTimeout)
         val app = Evs.instance()
         // Touch only in the glasses SDK; HR/Atlas acquisition belongs to the sensor service.
@@ -217,6 +222,7 @@ class MaverickDisplay(
             onStatus(message)
             if (!connecting && connectionWanted && started) {
                 handler.removeCallbacks(retry)
+                retryPending = true
                 handler.postDelayed(retry, retryDelay)
                 retryDelay = (retryDelay * 2).coerceAtMost(30_000L)
             }
@@ -235,6 +241,7 @@ class MaverickDisplay(
 
     fun disconnect() {
         connectionWanted = false
+        retryPending = false
         connecting = false
         stopScan()
         handler.removeCallbacksAndMessages(null)
@@ -244,6 +251,7 @@ class MaverickDisplay(
 
     fun close() {
         publishBattery(GlassesBattery())
+        retryPending = false
         closed = true
         connectionWanted = false
         stopScan()

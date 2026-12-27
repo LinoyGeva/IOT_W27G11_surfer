@@ -772,3 +772,7 @@ are under the ignored `local_data/session-ui/` directory.
 ### Phone-assigned surfer accounts
 
 The [account contract](../contracts/controller-accounts.md) describes Keystore identity, encrypted scoped grants and SQLite recording bindings. Configure public `HUB_SIGNING_PUBLIC_KEY` with the Firebase build configuration; keep the backend private key out of APKs. The December 27 account checkpoint builds locally; its APK installation, real offline phone handover and sequential physical device setup remain pending.
+
+### Physical button and status pixels
+
+The [physical controls contract](../contracts/physical-controls.md) owns the tested button/LED logic, configuration and next bench checklist. GPIO driver integration is pending; the current APK does not drive the pins.

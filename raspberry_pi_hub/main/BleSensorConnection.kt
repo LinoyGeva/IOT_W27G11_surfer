@@ -21,6 +21,7 @@ class BleSensorConnection(
     private val clear: () -> Unit,
     private val packet: (UUID, ByteArray, Long) -> Boolean,
 ) {
+    var connectionState = ConnectionState.DISCONNECTED; private set
     private val handler = Handler(Looper.getMainLooper())
     private var target: String? = null
     private var scanner: BluetoothLeScanner? = null
@@ -41,6 +42,7 @@ class BleSensorConnection(
 
     fun stop() {
         target = null
+        connectionState = ConnectionState.DISCONNECTED
         handler.removeCallbacksAndMessages(null)
         disposeConnection()
     }
@@ -58,6 +60,7 @@ class BleSensorConnection(
 
     private fun findTarget() = guard {
         val address = target ?: return@guard
+        connectionState = ConnectionState.ATTEMPTING
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         check(adapter?.isEnabled == true) { "Enable Bluetooth" }
         val activeScanner = checkNotNull(adapter.bluetoothLeScanner) { "BLE scanner unavailable" }
@@ -109,6 +112,7 @@ class BleSensorConnection(
     private fun fail(message: String) {
         disposeConnection()
         if (target == null) return
+        connectionState = ConnectionState.ATTEMPTING
         status("$message; retry in ${retryDelay / 1000}s")
         handler.removeCallbacks(retry)
         handler.postDelayed(retry, retryDelay)
@@ -159,6 +163,7 @@ class BleSensorConnection(
             check(result == BluetoothGatt.GATT_SUCCESS) { "GATT status $result" }
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    connectionState = ConnectionState.CONNECTED
                     status("Discovering services")
                     check(connection.discoverServices()) { "Service discovery rejected" }
                     deadline()

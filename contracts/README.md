@@ -151,3 +151,5 @@ semantics and synthetic review commands live in the
 [backend log guide](../cloud/README.md#admin-logs).
 
 - [Phone controller accounts](controller-accounts.md): signed BLE handover, offline upload authority and sequential coach setup.
+
+- [Physical session controls](physical-controls.md): button/LED logic, proposed wiring and pending Android driver/bench work.

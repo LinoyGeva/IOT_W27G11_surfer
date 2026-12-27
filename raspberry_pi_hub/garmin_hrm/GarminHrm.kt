@@ -13,6 +13,7 @@ class GarminHrm(context: Context, status: (String) -> Unit, clear: () -> Unit,
         if (sample != null) reading(sample, receivedMs)
         sample != null
     }
+    val connectionState get() = connection.connectionState
     fun start(address: String) = connection.start(address)
     fun stop() = connection.stop()
 }

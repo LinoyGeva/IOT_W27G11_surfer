@@ -93,6 +93,14 @@ val hudBrightness = providers.gradleProperty("hudBrightness").getOrElse("200").t
     require(it in 1..255) { "hudBrightness must be between 1 and 255" }
 }
 
+// Pin claims remain disabled until the Android hardware driver is verified.
+val physicalButtonBcm = providers.gradleProperty("physicalButtonBcm").getOrElse("17").toInt().also { require(it in 0..27) }
+val physicalPixelsBcm = providers.gradleProperty("physicalPixelsBcm").getOrElse("18").toInt().also { require(it in 0..27 && it != physicalButtonBcm) }
+val physicalLongPressMillis = providers.gradleProperty("physicalLongPressMillis").getOrElse("1500").toLong().also { require(it in 500..10000) }
+val physicalPixelOrder = providers.gradleProperty("physicalPixelOrder").getOrElse("GLASSES,ATLAS,HR,WIFI,SESSION").also {
+    require(it.split(',').size == 5 && it.split(',').toSet() == setOf("GLASSES", "ATLAS", "HR", "WIFI", "SESSION"))
+}
+
 abstract class PrepareSdkKey : DefaultTask() {
     @get:Optional @get:InputFile abstract val key: RegularFileProperty
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
@@ -123,6 +131,10 @@ android {
         versionCode = 1
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("int", "PHYSICAL_BUTTON_BCM", physicalButtonBcm.toString())
+        buildConfigField("int", "PHYSICAL_PIXELS_BCM", physicalPixelsBcm.toString())
+        buildConfigField("long", "PHYSICAL_LONG_PRESS_MILLIS", "${physicalLongPressMillis}L")
+        buildConfigField("String", "PHYSICAL_PIXEL_ORDER", "\"$physicalPixelOrder\"")
         buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
         buildConfigField("boolean", "PAIRED_WIFI_SETUP", "false")
         buildConfigField("boolean", "MANAGED_WIFI_SETUP", "false")

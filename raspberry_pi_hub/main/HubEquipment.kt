@@ -16,6 +16,7 @@ class HubEquipment(private val hub: HubApplication) {
     private val main = Handler(Looper.getMainLooper())
     private val selection = SensorSelection(hub)
     private val preferences = hub.getSharedPreferences("equipment-setup", Context.MODE_PRIVATE)
+    private val connections = mutableMapOf<SensorKind, Pair<String?, ConnectionState>>()
     private val links = mutableMapOf<SensorKind, Pair<String?, String>>()
     private val listeners = mutableSetOf<(String) -> Unit>()
     private var checkedRecovery = false
@@ -94,6 +95,17 @@ class HubEquipment(private val hub: HubApplication) {
             if (reconnect != null) intent.setAction(LiveSensorService.RECONNECT_SOURCE).putExtra(LiveSensorService.EXTRA_SOURCE, reconnect.name)
             hub.startForegroundService(intent)
         }
+    }
+    fun sensorConnection(kind: SensorKind, address: String?, state: ConnectionState) { connections[kind] = address to state }
+    fun sensorConnection(kind: SensorKind): ConnectionState {
+        val address = selection.address(kind) ?: return ConnectionState.DISCONNECTED
+        return connections[kind]?.takeIf { it.first == address }?.second ?: ConnectionState.DISCONNECTED
+    }
+    fun glassesConnection(): ConnectionState = when {
+        glassesDisabled -> ConnectionState.DISCONNECTED
+        runCatching { glasses.linkConnected }.getOrDefault(false) -> ConnectionState.CONNECTED
+        glasses.attemptingConnection -> ConnectionState.ATTEMPTING
+        else -> ConnectionState.DISCONNECTED
     }
     fun sensorStatus(kind: SensorKind, address: String?, status: String) { links[kind] = address to status }
     fun sensor(kind: EquipmentKind) = when (kind) {

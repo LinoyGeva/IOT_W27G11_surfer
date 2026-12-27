@@ -112,6 +112,8 @@ class LiveSensorService : Service() {
                 atlasAddress = selectedAtlas
                 selectedAtlas?.let(atlas::start)
             }
+            (application as HubApplication).equipment.sensorConnection(SensorKind.HR, hrAddress, hr.connectionState)
+            (application as HubApplication).equipment.sensorConnection(SensorKind.ATLAS, atlasAddress, atlas.connectionState)
             val now = SystemClock.elapsedRealtime()
             if (now >= renewWakeAt) {
                 wakeLock?.acquire(WAKE_LEASE_MS)
@@ -150,6 +152,8 @@ class LiveSensorService : Service() {
         atlas.stop()
         (application as HubApplication).equipment.sensorStatus(SensorKind.HR, hrAddress, "Disconnected")
         (application as HubApplication).equipment.sensorStatus(SensorKind.ATLAS, atlasAddress, "Disconnected")
+        (application as HubApplication).equipment.sensorConnection(SensorKind.HR, hrAddress, ConnectionState.DISCONNECTED)
+        (application as HubApplication).equipment.sensorConnection(SensorKind.ATLAS, atlasAddress, ConnectionState.DISCONNECTED)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         controller.sensorsStopped("Sensors stopped; reopen AeroVision to reconnect")
