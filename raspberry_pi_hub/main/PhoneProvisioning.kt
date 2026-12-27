@@ -16,6 +16,7 @@ class PhoneProvisioning(private val wifiPort: ProvisioningWifi, private val equi
     }
     fun snapshot(): ByteArray = JSONObject().put("version", 1).put("error", error?.name ?: JSONObject.NULL)
         .put("status", JSONObject(wifi.state.json())).put("equipment", equipment.snapshot())
+        .put("wifi_link", wifiPort.link().json())
         .put("capabilities", wifiPort.capabilities().let { JSONObject().put("scan_available", it.scan)
             .put("configure_available", it.configure).put("wifi_reason", it.reason?.name ?: JSONObject.NULL) })
         .toString().toByteArray(Charsets.UTF_8)

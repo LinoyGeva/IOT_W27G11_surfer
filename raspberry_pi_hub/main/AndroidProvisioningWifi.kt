@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import org.json.JSONObject
+import java.net.Inet4Address
 
 /** Main-thread adapter used by the authorized provisioning service. */
 class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
@@ -39,6 +40,46 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
         val canUse = reason == null || reason == WifiSetupError.WIFI_OFF && managed()
         return WifiSetupCapabilities(canUse, canUse && managed(),
             reason ?: if (!managed()) WifiSetupError.MANAGED_DEVICE_REQUIRED else null)
+    }
+
+    /** Current Android association, independent of the last setup command or phone lease. */
+    override fun link(): SetupWifiLink {
+        checkThread()
+        return try {
+            if (wifi?.isWifiEnabled != true) SetupWifiLink(WifiLinkState.OFF)
+            else {
+                val active = connectivity.activeNetwork
+                val networks = (listOfNotNull(active) + connectivity.allNetworks).distinct().filter { network ->
+                    val caps = connectivity.getNetworkCapabilities(network)
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().any {
+                            it.address is Inet4Address && !it.address.isAnyLocalAddress && !it.address.isLoopbackAddress
+                        }
+                }
+                val network = networks.firstOrNull()
+                if (network == null) SetupWifiLink(if (accessError() != null) WifiLinkState.UNKNOWN else WifiLinkState.DISCONNECTED)
+                else {
+                    val caps = connectivity.getNetworkCapabilities(network)!!
+                    val info = caps.transportInfo as? WifiInfo
+                    // Android may redact SSID/networkId outside a visible Activity. That does not mean disconnected.
+                    val name = sequenceOf(info?.ssid, if (networks.size == 1) runCatching { wifi.connectionInfo.ssid }.getOrNull() else null)
+                        .mapNotNull { it?.removeSurrounding("\"")?.takeIf { name ->
+                            name != "<unknown ssid>" && WifiProvisioning.validSsid(name) } }.firstOrNull()
+                    SetupWifiLink(WifiLinkState.CONNECTED, name, network == active &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                }
+            }
+        } catch (_: Exception) { SetupWifiLink(WifiLinkState.UNKNOWN) }
+    }
+
+    private fun internetFor(id: Int): Boolean {
+        val caps = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+        val routed = caps?.transportInfo as? WifiInfo
+        return caps != null && routed?.networkId == id && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun accessError(): WifiSetupError? = when {
@@ -153,14 +194,9 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
                         val info = wifi.connectionInfo
                         if (info.networkId == id && matchesSsid(info.ssid, ssid) && info.supplicantState == SupplicantState.COMPLETED &&
                             info.ipAddress != 0) {
-                            val caps = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
-                            val routed = caps?.transportInfo as? WifiInfo
-                            val internet = caps != null && routed?.networkId == id && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                             // Successful OS profile remains saved; cancellation/failure removes only our new profile.
                             addedNetwork = null
-                            finish(Result.success(SetupConnection(ssid, internet)))
+                            finish(Result.success(SetupConnection(ssid, internetFor(id))))
                         } else if (SystemClock.elapsedRealtime() >= deadline) finish(failure(WifiSetupError.CONNECT_TIMEOUT))
                         else handler.postDelayed(this, POLL_MS)
                     } catch (_: SecurityException) { finish(failure(WifiSetupError.PERMISSION_REQUIRED)) }

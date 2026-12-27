@@ -9,22 +9,53 @@ import java.util.UUID
 class EquipmentProvisioningTest {
     private class Port : ProvisioningEquipment {
         var open = false
+        var pending = false
+        var signedIn = false
         var scans = 0; var connects = 0; var saves = 0; var cancels = 0
         var scanDone: ((Result<List<EquipmentCandidate>>) -> Unit)? = null
         var connectDone: ((Result<Unit>) -> Unit)? = null
         var rows = EquipmentKind.entries.map { EquipmentSource(it, null, null, false, false, "NOT_SELECTED") }
         override fun sources() = rows
         override fun sessionOpen() = open
+        override fun configurationPending() = pending
+        override fun surferSignedIn() = signedIn
         override fun scan(kind: EquipmentKind, done: (Result<List<EquipmentCandidate>>) -> Unit) { scans++; scanDone = done }
         override fun connect(candidate: EquipmentCandidate, done: (Result<Unit>) -> Unit) { connects++; connectDone = done }
         override fun remove(kind: EquipmentKind) = Result.success(Unit)
-        override fun finish(): Result<Unit> { saves++; return Result.success(Unit) }
+        override fun finish(): Result<Unit> { saves++; pending = false; return Result.success(Unit) }
         override fun cancel() { cancels++ }
     }
     private fun command(op: String, id: String = UUID.randomUUID().toString(), vararg fields: Pair<String, Any>): ByteArray =
         JSONObject().put("version", 1).put("request_id", id).put("op", op).also { json -> fields.forEach { json.put(it.first, it.second) } }
             .toString().toByteArray()
     private val hr = EquipmentCandidate(EquipmentKind.HR, "AA:BB:CC:DD:EE:01", "Synthetic HR", -45)
+
+    @Test fun liveWifiAndRecordingReadinessAreIndependentOfOldSetupCommands() {
+        var link = SetupWifiLink(WifiLinkState.CONNECTED, "Synthetic current", true)
+        val wifi = object : ProvisioningWifi {
+            override fun capabilities() = WifiSetupCapabilities(true, true, null)
+            override fun link() = link
+            override fun scan(done: (Result<List<SetupNetwork>>) -> Unit) = done(Result.success(emptyList()))
+            override fun connect(credentials: WifiSetupCredentials, done: (Result<SetupConnection>) -> Unit) { fail("Unexpected radio operation") }
+            override fun cancel() { }
+        }
+        val gear = Port().apply { pending = true; rows = rows.map { it.copy(connected = it.kind == EquipmentKind.HR) } }
+        val phone = PhoneProvisioning(wifi, gear)
+        fun snapshot() = JSONObject(String(phone.snapshot()))
+        assertEquals("UNCONFIGURED", snapshot().getJSONObject("status").getString("state"))
+        assertEquals("Synthetic current", snapshot().getJSONObject("wifi_link").getString("ssid"))
+        assertTrue(snapshot().getJSONObject("equipment").getBoolean("configuration_pending"))
+        assertFalse(snapshot().getJSONObject("equipment").getBoolean("surfer_signed_in"))
+        phone.submit(command("scan_wifi"), true)
+        link = SetupWifiLink(WifiLinkState.OFF)
+        gear.signedIn = true
+        val current = snapshot()
+        assertEquals("OFF", current.getJSONObject("wifi_link").getString("state"))
+        assertTrue(current.getJSONObject("wifi_link").isNull("ssid"))
+        assertTrue(current.getJSONObject("equipment").getBoolean("surfer_signed_in"))
+        phone.submit(command("finish_equipment", fields = arrayOf("review_token" to current.getJSONObject("equipment").getString("review_token"))), true)
+        assertFalse(snapshot().getJSONObject("equipment").getBoolean("configuration_pending"))
+    }
 
     @Test fun unauthorizedMalformedAndOpenSessionRequestsNeverReachTheRadio() {
         val port = Port(); val setup = EquipmentProvisioning(port)

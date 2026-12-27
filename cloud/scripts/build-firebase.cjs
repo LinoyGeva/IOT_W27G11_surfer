@@ -35,6 +35,7 @@ const result = spawnSync(
     "build",
     "web",
     "--release",
+    "--web-content-hash",
     `--dart-define-from-file=${file}`,
     `--output=${resolve(root, output)}`,
   ],

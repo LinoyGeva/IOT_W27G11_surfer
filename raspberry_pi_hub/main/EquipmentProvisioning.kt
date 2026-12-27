@@ -22,6 +22,8 @@ interface ProvisioningEquipment {
     fun sessionOpen(): Boolean
     fun wifiConnected(): Boolean = false
     fun recoveryProblem(): Boolean = false
+    fun configurationPending(): Boolean = false
+    fun surferSignedIn(): Boolean? = null
     fun scan(kind: EquipmentKind, done: (Result<List<EquipmentCandidate>>) -> Unit)
     fun connect(candidate: EquipmentCandidate, done: (Result<Unit>) -> Unit)
     fun remove(kind: EquipmentKind): Result<Unit>
@@ -66,6 +68,8 @@ class EquipmentProvisioning(private val port: ProvisioningEquipment) : AutoClose
     val working get() = state.state in setOf("SCANNING", "CONNECTING")
     fun snapshot() = state.json(port.sources(), port.sessionOpen(), port.wifiConnected())
         .put("recovery_failed", port.recoveryProblem())
+        .put("configuration_pending", port.configurationPending())
+        .put("surfer_signed_in", port.surferSignedIn() ?: JSONObject.NULL)
 
     fun submit(bytes: ByteArray, authorized: Boolean): WifiSetupError? {
         if (!authorized) return WifiSetupError.UNAUTHORIZED

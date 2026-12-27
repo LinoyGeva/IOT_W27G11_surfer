@@ -126,6 +126,157 @@ class FakeEquipment extends FakeSetup {
 }
 
 void main() {
+  testWidgets(
+    'current Wi-Fi survives phone reconnect and hides network choices until Change',
+    (tester) async {
+      final port = FakeSetup()..wifiReady = true;
+      port.answer['wifi_link'] = {
+        'state': 'CONNECTED',
+        'ssid': 'Synthetic current',
+        'internet_available': true,
+      };
+      port.answer['status']['networks'] = [
+        {
+          'ssid': 'Synthetic other',
+          'security': 'wpa2',
+          'rssi': -40,
+          'saved': false,
+        },
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeviceSetupPage(
+              verified: true,
+              active: true,
+              transport: port,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Find Pi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Authorize Wi-Fi controls'));
+      await tester.pumpAndSettle();
+      expect(find.text('Connected · Synthetic current'), findsOneWidget);
+      expect(find.text('Synthetic other'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      await tester.ensureVisible(find.text('Change network'));
+      await tester.tap(find.text('Change network'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Synthetic other'));
+      await tester.tap(find.text('Synthetic other'));
+      await tester.pumpAndSettle();
+      expect(find.text('Password for Synthetic other'), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+      final rowY = tester.getTopLeft(find.text('Synthetic other')).dy;
+      final passwordY = tester.getTopLeft(find.byType(TextField)).dy;
+      expect(passwordY, greaterThan(rowY));
+      expect(passwordY - rowY, lessThan(140));
+      await tester.ensureVisible(find.text('Connect to Synthetic other'));
+      await tester.tap(find.text('Connect to Synthetic other'));
+      await tester.pumpAndSettle();
+      expect(port.sent.where((c) => c['op'] == 'connect_wifi'), isEmpty);
+      expect(find.text('Use 8–63 printable characters.'), findsOneWidget);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'synthetic-password');
+      port.answer['wifi_link'] = {
+        'state': 'CONNECTED',
+        'ssid': null,
+        'internet_available': true,
+      };
+      port.answer['status']['state'] = 'CONNECTED';
+      port.answer['status']['connection'] = {
+        'ssid': 'Synthetic other',
+        'internet_available': true,
+      };
+      await tester.ensureVisible(find.text('Connect to Synthetic other'));
+      await tester.tap(find.text('Connect to Synthetic other'));
+      await tester.pumpAndSettle();
+      expect(port.sent.last['op'], 'connect_wifi');
+      expect(find.text('Change network'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      port.answer['wifi_link'] = {
+        'state': 'OFF',
+        'ssid': null,
+        'internet_available': false,
+      };
+      port.answer['status']['state'] =
+          'CONNECTED'; // Historical command must not override current link.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Wi-Fi is off'), findsOneWidget);
+      expect(find.text('Connected · Synthetic current'), findsNothing);
+      port.answer['status']['error'] = 'CONNECT_TIMEOUT';
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      final error = find.textContaining(
+        'The Pi could not confirm the requested network.',
+      );
+      expect(error, findsOneWidget);
+      expect(
+        find.ancestor(of: error, matching: find.byType(Card)),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'recording blockers are explicit and Wi-Fi precedes final setup review',
+    (tester) async {
+      final port = FakeEquipment();
+      port.answer['equipment']['configuration_pending'] = true;
+      port.answer['equipment']['surfer_signed_in'] = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeviceSetupPage(
+              verified: true,
+              active: true,
+              transport: port,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Find Pi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Authorize device setup'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Setup has unsaved changes.'), findsOneWidget);
+      expect(find.textContaining('Surfer sign-in required'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Pi Wi-Fi')).dy,
+        lessThan(tester.getTopLeft(find.text('Continue')).dy),
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  test(
+    'invalid live Wi-Fi state cannot authorize and disconnect clears its SSID',
+    () async {
+      final port = FakeSetup();
+      final store = DeviceSetupStore(port)..polling = false;
+      addTearDown(store.dispose);
+      await store.connect();
+      port.answer['wifi_link'] = {
+        'state': 'OFF',
+        'ssid': 'Synthetic private',
+        'internet_available': true,
+      };
+      await store.authorize();
+      expect(store.authorized, isFalse);
+      expect(store.error, 'INVALID_REPLY');
+      port.answer['wifi_link'] = {
+        'state': 'CONNECTED',
+        'ssid': 'Synthetic private',
+        'internet_available': false,
+      };
+      await store.authorize();
+      expect(store.wifiLink?['ssid'], 'Synthetic private');
+      store.disconnect();
+      expect(store.wifiLink, isNull);
+    },
+  );
   test('protected capabilities refresh controls without replacing authorization mode', () async {
     final port = FakeSetup();
     final store = DeviceSetupStore(port)..polling = false;
@@ -184,25 +335,30 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Authorize Wi-Fi controls'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Find Wi-Fi networks'));
+      await tester.tap(find.text('Find Wi-Fi networks'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Synthetic saved'));
       await tester.tap(find.text('Synthetic saved'));
       await tester.pumpAndSettle();
-      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
       await tester.ensureVisible(find.text('Connect using saved Wi-Fi'));
       await tester.tap(find.text('Connect using saved Wi-Fi'));
       await tester.pumpAndSettle();
-      expect(port.sent.single['op'], 'connect_saved_wifi');
-      expect(port.sent.single['ssid'], 'Synthetic saved');
-      expect(port.sent.single.keys.toSet(), {
+      expect(port.sent.last['op'], 'connect_saved_wifi');
+      expect(port.sent.last['ssid'], 'Synthetic saved');
+      expect(port.sent.last.keys.toSet(), {
         'version',
         'request_id',
         'op',
         'ssid',
       });
-      await tester.ensureVisible(find.byType(TextField).first);
+      await tester.ensureVisible(find.text('Add network manually'));
+      await tester.tap(find.text('Add network manually'));
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'Synthetic new');
       await tester.pumpAndSettle();
-      expect(find.text('Wi-Fi password'), findsOneWidget);
+      expect(find.text('Password for this network'), findsOneWidget);
       expect(find.text('Connect using saved Wi-Fi'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
@@ -336,6 +492,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Authorize Wi-Fi controls'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Find Wi-Fi networks'));
+      await tester.tap(find.text('Find Wi-Fi networks'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add network manually'));
+      await tester.tap(find.text('Add network manually'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.byType(TextField).last);
       await tester.enterText(
         find.byType(TextField).last,
@@ -348,6 +510,12 @@ void main() {
       await tester.tap(find.text('Find Pi'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Authorize Wi-Fi controls'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Find Wi-Fi networks'));
+      await tester.tap(find.text('Find Wi-Fi networks'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add network manually'));
+      await tester.tap(find.text('Add network manually'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField).last).controller!.text,
@@ -499,8 +667,11 @@ void main() {
       );
       await tester.tap(find.text('Authorize Wi-Fi controls'));
       await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(find.byType(TextField).last);
-      expect(field.enabled, isFalse);
+      expect(find.byType(TextField), findsNothing);
+      final findWifi = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, 'Find Wi-Fi networks'),
+      );
+      expect(findWifi.onPressed, isNull);
       await tester.pumpWidget(const SizedBox()); // Dispose the poll timer.
     },
   );

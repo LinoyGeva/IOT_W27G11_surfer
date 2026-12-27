@@ -23,6 +23,14 @@ Commands retain version 1, canonical UUID request IDs and the 4,096-byte limit. 
 The protected reply adds an `equipment` object beside the existing Wi-Fi `status`:
 version, sequence, request ID, state (`IDLE`, `SCANNING`, `CONNECTING`, `READY`, `ERROR`, `SAVED`), kind, safe error, candidates, three distinct sources, `session_open`, `wifi_connected`, `can_continue`, `review_token`, and `recovery_failed`. The public info attribute adds only `equipment_supported: true`, with no addresses/account data.
 
+Protected readiness also includes `configuration_pending` (unfinished equipment
+draft or recording setup lock) and nullable `surfer_signed_in` (current cached
+Pi account presence; null means an older/unspecified adapter). These expose no
+account identity or token, and do not promise successful cloud authorization.
+The phone explicitly explains either recording blocker. Wi-Fi uses the separate
+[current connection card](wifi-provisioning.md#states-retries-and-cleanup) before
+Continue and final review. Finishing equipment does not sign in a surfer.
+
 Candidates contain kind, uppercase Bluetooth address, bounded name and RSSI. Scans run eight seconds, return at most 16 deduplicated matching candidates and bound UTF-8 names to 48 bytes. A connection has a 30-second deadline. Selecting the same address for different source roles is rejected. Real profiles/SDK handshakes must succeed: a candidate advertisement alone never means connected. `connected` and `data_available` are distinct. HR/Atlas can be subscribed while waiting for valid samples; silence retains their existing 15-second timeout/retry behavior. Glasses readiness comes from the SDK, without claiming a motion capture stream.
 
 Live source snapshots are rebuilt from the hub on each protected read; the operation sequence describes command progress, not a durable sensor event log. Browser polling is quiet, does not flicker busy indicators, clears private state on disconnect and rejects replies from old connections. Reconnect reads actual Pi state.
@@ -56,3 +64,15 @@ Pure fixtures cover authorization, strict fields, open-session guards, candidate
 Debug/release/test APKs built; 112 JVM tests passed with one opt-in integration test skipped. Flutter analysis was clean, 136 tests passed, and the web release build passed. Four native Pi tests passed: two HUD renderer cases, isolated injected pause/resume/paused-swipe persistence, and the shared SDK owner through Pi Activity recreation/closure. Normal data stayed empty, with all five original account/sensor preference files identical after these native checks. The app and approved Hosting-only page were installed/published; served JavaScript matched the tested bundle.
 
 The user reported the phone feature works. Exact per-device results were not recorded, so this does not establish all three physical source handshakes, sustained samples, cancel/restart restoration or optical timing. A final explicit-connect retry correction was debug/JVM-tested after the installed APK; its installation/runtime review is carried into the next Wi-Fi phase. Private evidence and APK hashes are under `local_data/phone-setup/equipment-20261227/`.
+
+During the later status-card review, the Pi explicitly reported “Configure a
+surfer before starting a live recording.” Its current-project saved credentials
+were empty and no equipment draft was pending; no cause for the earlier sign-out
+was established. After the user signed in on the Pi, a private backup showed an
+open recording, so the update was held until they ended it normally. The final
+update preserved the newly saved credentials and selections; Pi UI showed Ready
+to record with Start enabled. The user subsequently confirmed the red recording
+dot appeared and the session ended normally. Phone account handover is still
+not implemented. See the
+[Wi-Fi follow-up](wifi-provisioning.md#status-card-follow-up--2026-12-27) for the
+owning verification record.

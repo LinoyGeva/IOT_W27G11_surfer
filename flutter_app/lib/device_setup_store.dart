@@ -11,7 +11,7 @@ class DeviceSetupStore extends ChangeNotifier {
     transport.onDisconnect = () => disconnect(reason: 'DISCONNECTED');
   }
   final DeviceSetupTransport transport;
-  Map<String, dynamic>? info, status, equipment;
+  Map<String, dynamic>? info, status, equipment, wifiLink;
   String? error;
   bool busy = false, authorized = false;
   bool polling = true;
@@ -134,6 +134,23 @@ class DeviceSetupStore extends ChangeNotifier {
           key: capabilities[key],
       };
     }
+    final link = reply['wifi_link'];
+    if (link != null) {
+      if (link is! Map<String, dynamic> ||
+          !const {
+            'UNKNOWN',
+            'OFF',
+            'DISCONNECTED',
+            'CONNECTED',
+          }.contains(link['state']) ||
+          link['ssid'] != null && !_ssid(link['ssid']) ||
+          link['internet_available'] is! bool ||
+          link['state'] != 'CONNECTED' &&
+              (link['ssid'] != null || link['internet_available'] == true)) {
+        throw const DeviceSetupException('INVALID_REPLY');
+      }
+      wifiLink = link;
+    }
     final code = reply['error'] ?? equipment?['error'] ?? status?['error'];
     error = code == null ? null : _safeError(code is String ? code : null);
   }
@@ -212,6 +229,7 @@ class DeviceSetupStore extends ChangeNotifier {
     info = null;
     status = null;
     equipment = null;
+    wifiLink = null;
     authorized = false;
     busy = false;
     _refreshing = false;
@@ -290,6 +308,10 @@ class DeviceSetupStore extends ChangeNotifier {
             utf8.encode(v).length <= 48 &&
             v.runes.every((c) => c >= 32 && c != 127);
     return value['version'] == 1 &&
+        (value['surfer_signed_in'] == null ||
+            value['surfer_signed_in'] is bool) &&
+        (!value.containsKey('configuration_pending') ||
+            value['configuration_pending'] is bool) &&
         const {
           'IDLE',
           'SCANNING',

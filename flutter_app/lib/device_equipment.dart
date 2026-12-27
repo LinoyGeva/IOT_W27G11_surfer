@@ -3,8 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'device_setup_store.dart';
 
 class DeviceEquipment extends StatefulWidget {
-  const DeviceEquipment({super.key, required this.store});
+  const DeviceEquipment({super.key, required this.store, this.wifi});
   final DeviceSetupStore store;
+  final Widget? wifi;
   @override
   State<DeviceEquipment> createState() => _DeviceEquipmentState();
 }
@@ -40,6 +41,23 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
         const Text(
           'Connect any of these devices, in any order. At least one must be connected to continue.',
         ),
+        if (gear['surfer_signed_in'] == false)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(Icons.person_outline),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Surfer sign-in required before recording. Sign in on the Pi for now; connecting this phone does not sign in its dashboard account.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (gear['recovery_failed'] == true)
           const Text(
             'The previous setup could not be fully restored. Retry Cancel, or review all connections before saving.',
@@ -47,6 +65,23 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
         if (gear['session_open'] == true)
           const Text(
             'End the current session before changing equipment. A paused session is still open.',
+          ),
+        if (gear['configuration_pending'] == true)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(Icons.lock_outline),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Setup has unsaved changes. Finish setup below to enable recording, or cancel your equipment changes.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         for (final source in store.sources)
           Card(
@@ -134,6 +169,7 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
             padding: EdgeInsets.symmetric(vertical: 8),
             child: Text('Equipment saved. Recording has not started.'),
           ),
+        if (widget.wifi != null) ...[const SizedBox(height: 12), widget.wifi!],
         if (!reviewing)
           FilledButton(
             onPressed: enabled && gear['can_continue'] == true
@@ -156,7 +192,7 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
           ),
           Text(
             store.info?['configure_available'] == true
-                ? 'You can configure Pi Wi-Fi below. The Pi’s signed-in surfer stays unchanged.'
+                ? 'The Pi’s signed-in surfer stays unchanged.'
                 : 'Wi-Fi settings are managed on the Pi for now. The Pi’s signed-in surfer stays unchanged.',
           ),
           FilledButton(

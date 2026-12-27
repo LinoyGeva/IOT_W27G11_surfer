@@ -10,6 +10,10 @@ Atlas and HR selection, connection status and reviewed Finish. Phone Wi-Fi
 controls are available on an explicitly provisioned managed Pi, as described in
 the provisioning contract; phone recording controls are a later checkpoint.
 
+Firebase release builds use content-hashed web bundles and an inline Flutter
+bootstrap. Hosting revalidates the entry HTML and legacy startup scripts so a
+reload picks up a new deployment without clearing sign-in/browser storage.
+
 The client provides Firebase sign-in/registration, password visibility/reset, email
 verification, interrupted-profile recovery, own profile editing, groups,
 invitation preview/consent, member/request management and Head Coach transfer.

@@ -37,6 +37,9 @@ class ManagedWifiEligibilityTest {
             val capabilities = AndroidProvisioningWifi(context).capabilities()
             assertEquals("Permissions/location must be ready for the phone test", true, capabilities.scan)
             assertEquals(true, capabilities.configure)
+            val link = AndroidProvisioningWifi(context).link()
+            assertEquals("Wi-Fi should be connected for this bench check", WifiLinkState.CONNECTED, link.state)
+            link.ssid?.let { assertEquals(true, WifiProvisioning.validSsid(it)) }
         }
     }
     @Test fun reportAccountCompatibilityWithoutChangingOwnershipOrLicensing() {

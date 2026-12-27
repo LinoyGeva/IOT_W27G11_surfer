@@ -86,6 +86,23 @@ include current `capabilities` (`scan_available`, `configure_available`,
 `wifi_reason`) so the browser refreshes controls after permission/radio changes.
 Only these capability fields are merged; they never change the authorization mode.
 
+Protected snapshots also carry `wifi_link`, rebuilt from Android on every read:
+`state` (`UNKNOWN`, `OFF`, `DISCONNECTED`, `CONNECTED`), nullable `ssid`, and
+`internet_available`. This is current connection state, independent of historical
+setup operations and BLE lease replacement. Connected status requires a non-VPN
+Wi-Fi network with an assigned IPv4 address. Internet confirmation requires that
+network to be the validated default route. Android can hide the SSID/network ID;
+an unavailable name is shown without falsely marking the Pi disconnected. See
+[Android WifiInfo permissions](https://developer.android.com/reference/android/net/wifi/WifiInfo).
+
+The phone presents Wi-Fi as a status card beside the sensor cards. Connected
+networks stay collapsed behind **Change network**. Scanning opens selectable
+rows; password entry and Connect sit directly below the selected row. Saved
+personal profiles need no password, and manual SSID/security entry is an explicit
+**Add network manually** action. Password validation happens before BLE submission;
+the field clears on submission, closing selection or phone disconnection. The
+final equipment review follows this card rather than appearing above Wi-Fi.
+
 States: UNCONFIGURED, SCANNING, SCAN_COMPLETE, CONNECTING, CONNECTED, ERROR, CLOSED.
 State JSON includes version, monotonic sequence, operation request ID, networks,
 connection, safe error code and `backend_status: NOT_CHECKED`. Wi-Fi association
@@ -213,6 +230,30 @@ saved network reconnected without re-entering its password or returning to Pi
 settings. These are user-observed results, without a synchronized ADB capture.
 Failed-password rollback, IPv6-only operation and sustained concurrent recording
 remain unverified. No real recording was started for this Wi-Fi test.
+
+### Status-card follow-up — 2026-12-27
+
+The Wi-Fi card and inline credentials passed clean Flutter analysis, 142 full
+client tests and the final 19 focused setup tests after adding inline error
+feedback. Synthetic 390px previews were rendered and visually inspected. The
+current-link/readiness extension passed 115 JVM tests (one integration test
+skipped), debug/release/native-test builds, and two native Pi checks.
+
+The first native check reported DISCONNECTED while Android's system status
+reported enabled Wi-Fi, completed supplicant negotiation and active Wi-Fi
+network agents. Replacing the legacy identifier-based status check with current
+network/link properties corrected this; the repeated native check passed.
+The corrected management APK is installed and the Hosting-only release is live;
+served JavaScript matches the built artifact. No backend/rule deployment occurred.
+The post-update private backup passed integrity, with zero open sessions/pending
+rows and unchanged preference files including surfer credentials and selections.
+The user confirmed a red dot on recording start and normal session end after
+signing in. They initially still saw the old phone layout; HTTP checks found
+one-hour caching of startup scripts. The Firebase release now uses the
+[client startup/cache policy](../flutter_app/README.md), with content-hashed
+bundles, inline bootstrap and entry-page revalidation. Final phone layout
+acceptance remains pending after this cache correction.
+Evidence: `local_data/phone-setup/wifi-ui-20261227/`.
 Private evidence is under `local_data/phone-setup/wifi-managed-20261227/`.
 
 Android's [testing setup guidance](https://source.android.com/docs/devices/admin/testing-setup)

@@ -4,6 +4,7 @@ import 'device_setup_platform.dart';
 import 'device_setup_store.dart';
 import 'device_setup_transport.dart';
 import 'device_equipment.dart';
+import 'device_wifi.dart';
 
 class DeviceSetupPage extends StatefulWidget {
   const DeviceSetupPage({
@@ -20,9 +21,6 @@ class DeviceSetupPage extends StatefulWidget {
 
 class _DeviceSetupPageState extends State<DeviceSetupPage> {
   late final DeviceSetupStore store;
-  final ssid = TextEditingController(), password = TextEditingController();
-  String security = 'wpa2';
-  bool selectedSaved = false;
   @override
   void initState() {
     super.initState();
@@ -38,10 +36,6 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   }
 
   void _changed() {
-    if (!store.connected) {
-      password.clear();
-      selectedSaved = false;
-    }
     if (mounted) setState(() {});
   }
 
@@ -49,18 +43,17 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   void dispose() {
     store.removeListener(_changed);
     store.dispose();
-    ssid.dispose();
-    password.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.verified && store.transport.supported && !store.busy;
-    final controls = enabled && store.authorized && !store.working;
-    final canScan = controls && store.info?['scan_available'] == true;
-    final canConfigure = controls && store.info?['configure_available'] == true;
-    final connection = store.status?['connection'] as Map<String, dynamic>?;
+    final wifiError = store.status?['error'];
+    final wifi = DeviceWifi(
+      store: store,
+      errorText: wifiError is String ? _error(wifiError) : null,
+    );
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Align(
@@ -106,9 +99,10 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                 )
               else ...[
                 const Text('Phone → Pi: connected over Bluetooth'),
-                Text(
-                  'Pi Wi-Fi: ${_reason(store.info?['wifi_reason'] as String?)}',
-                ),
+                if (!store.authorized)
+                  Text(
+                    'Pi Wi-Fi: ${_reason(store.info?['wifi_reason'] as String?)}',
+                  ),
                 const SizedBox(height: 12),
                 if (!store.pairingEnabled)
                   const Text(
@@ -130,137 +124,14 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                   ),
                 ],
                 if (store.authorized) ...[
-                  if (store.supportsEquipment) DeviceEquipment(store: store),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Pi Wi-Fi',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  if (store.supportsEquipment &&
-                      store.info?['configure_available'] != true)
-                    const Text(
-                      'Wi-Fi configuration is manual in this version. Use the Pi settings to join a network; you can still scan Pi-visible networks below.',
-                    ),
-                  const Text(
-                    'Pi Wi-Fi is optional. Without it, recording stays local; connect later to upload.',
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: canScan
-                        ? () => store.command('scan_wifi')
-                        : null,
-                    child: const Text('Scan Pi Wi-Fi networks'),
-                  ),
-                  for (final network in store.networks)
-                    ListTile(
-                      title: Text(network['ssid'] as String),
-                      subtitle: Text(
-                        network['security'] == 'unsupported'
-                            ? 'Network type not supported'
-                            : '${(network['security'] as String).toUpperCase()}${network['saved'] == true ? ' · saved on Pi' : ''}',
-                      ),
-                      enabled:
-                          canConfigure && network['security'] != 'unsupported',
-                      onTap: () => setState(() {
-                        ssid.text = network['ssid'] as String;
-                        security = network['security'] as String;
-                        selectedSaved =
-                            network['saved'] == true &&
-                            store.info?['saved_wifi_supported'] == true;
-                        password.clear();
-                      }),
-                    ),
-                  if (!store.supportsEquipment ||
-                      store.info?['configure_available'] == true) ...[
-                    TextField(
-                      controller: ssid,
-                      enabled: canConfigure,
-                      maxLength: 32,
-                      onChanged: (_) => setState(() => selectedSaved = false),
-                      decoration: const InputDecoration(
-                        labelText: 'Pi Wi-Fi network name (SSID)',
-                      ),
-                    ),
-                    if (!selectedSaved)
-                      DropdownButton<String>(
-                        value: security,
-                        isExpanded: true,
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'wpa2',
-                            child: Text('WPA2 personal'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'wpa3',
-                            child: Text('WPA3 personal'),
-                          ),
-                        ],
-                        onChanged: canConfigure
-                            ? (value) => setState(() {
-                                security = value!;
-                                selectedSaved = false;
-                              })
-                            : null,
-                      ),
-                    if (selectedSaved)
-                      const Text(
-                        'The Pi will use its saved Wi-Fi settings. No password is sent from your phone.',
-                      )
-                    else
-                      TextField(
-                        controller: password,
-                        enabled: canConfigure,
-                        obscureText: true,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Wi-Fi password',
-                        ),
-                      ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: canConfigure
-                          ? () {
-                              final secret = password.text;
-                              password.clear();
-                              if (selectedSaved) {
-                                store.command('connect_saved_wifi', {
-                                  'ssid': ssid.text,
-                                });
-                              } else {
-                                store.command('connect_wifi', {
-                                  'ssid': ssid.text,
-                                  'security': security,
-                                  'password': secret,
-                                });
-                              }
-                            }
-                          : null,
-                      child: Text(
-                        selectedSaved
-                            ? 'Connect using saved Wi-Fi'
-                            : 'Connect Pi to Wi-Fi',
-                      ),
-                    ),
-                  ],
-                  Text(_stateLabel(store.status?['state'] as String?)),
-                  if (connection != null)
-                    Text(
-                      'Joined ${connection['ssid']} · Internet ${connection['internet_available'] == true ? 'confirmed' : 'not confirmed'}',
-                    ),
-                  const Text(
-                    'Cloud sign-in and upload readiness have not been checked by this step.',
-                  ),
-                  if (store.wifiWorking)
-                    OutlinedButton(
-                      onPressed: enabled ? () => store.command('cancel') : null,
-                      child: const Text('Cancel Wi-Fi operation'),
-                    ),
+                  if (store.supportsEquipment)
+                    DeviceEquipment(store: store, wifi: wifi)
+                  else
+                    wifi,
                 ],
                 const SizedBox(height: 12),
                 OutlinedButton(
                   onPressed: () {
-                    password.clear();
                     store.disconnect();
                   },
                   child: const Text('Disconnect phone'),
@@ -271,7 +142,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: LinearProgressIndicator(),
                 ),
-              if (store.error != null)
+              if (store.error != null && store.error != wifiError)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Text(
@@ -299,16 +170,6 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
     'LOCATION_REQUIRED' =>
       'Android location services are needed for Wi-Fi scanning',
     _ => 'Wi-Fi operations unavailable',
-  };
-  String _stateLabel(String? state) => switch (state) {
-    'UNCONFIGURED' => 'No Wi-Fi setup operation in this connection yet',
-    'SCANNING' => 'Scanning Pi-visible networks…',
-    'SCAN_COMPLETE' => 'Network scan finished',
-    'CONNECTING' => 'Connecting the Pi to Wi-Fi…',
-    'CONNECTED' => 'The Pi joined the requested network',
-    'ERROR' => 'Wi-Fi setup needs attention',
-    'CLOSED' => 'Setup connection closed',
-    _ => 'Waiting for Pi status',
   };
   String _error(String code) => switch (code) {
     'SESSION_OPEN' => 'End the current session before changing equipment, including a paused session.',

@@ -19,6 +19,11 @@ class WifiSetupException(val code: WifiSetupError) : Exception(code.name)
 
 data class SetupNetwork(val ssid: String, val security: String, val rssi: Int, val saved: Boolean = false)
 data class SetupConnection(val ssid: String, val internetAvailable: Boolean)
+enum class WifiLinkState { UNKNOWN, OFF, DISCONNECTED, CONNECTED }
+data class SetupWifiLink(val state: WifiLinkState, val ssid: String? = null, val internetAvailable: Boolean = false) {
+    fun json(): JSONObject = JSONObject().put("state", state.name).put("ssid", ssid ?: JSONObject.NULL)
+        .put("internet_available", internetAvailable)
+}
 data class WifiSetupCapabilities(val scan: Boolean, val configure: Boolean, val reason: WifiSetupError?)
 
 /** Deliberately not a data class: credentials must not appear in generated diagnostics. */
@@ -34,6 +39,7 @@ class WifiSetupCredentials(val ssid: String, val security: String, private val s
 /** Callbacks and methods run on the owning thread (Android adapter: main). No recording dependency. */
 interface ProvisioningWifi {
     fun capabilities(): WifiSetupCapabilities
+    fun link(): SetupWifiLink = SetupWifiLink(WifiLinkState.UNKNOWN)
     fun scan(done: (Result<List<SetupNetwork>>) -> Unit)
     fun connect(credentials: WifiSetupCredentials, done: (Result<SetupConnection>) -> Unit)
     fun connectSaved(ssid: String, done: (Result<SetupConnection>) -> Unit) {

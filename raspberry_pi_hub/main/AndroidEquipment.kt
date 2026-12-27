@@ -27,6 +27,8 @@ class AndroidEquipment(private val hub: HubApplication) : ProvisioningEquipment 
     override fun sessionOpen() = hub.controller.state.let { it.hasSession || it.recordingBusy || it.accountBusy }
     override fun wifiConnected() = hub.controller.state.wifi == WifiStatus.CONNECTED
     override fun recoveryProblem() = equipment.recoveryFailed
+    override fun configurationPending() = equipment.hasDraft || hub.controller.state.configurationBusy
+    override fun surferSignedIn() = hub.controllerAuth?.current != null
     private fun begin() {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (sessionOpen()) throw WifiSetupException(WifiSetupError.SESSION_OPEN)
