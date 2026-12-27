@@ -27,6 +27,7 @@ class FakeSetup extends DeviceSetupTransport {
   bool paired = true;
   bool wifiReady = false;
   int connects = 0, writes = 0, disconnects = 0;
+  final sent = <Map<String, dynamic>>[];
   Completer<Map<String, dynamic>>? pending;
   Map<String, dynamic> answer = reply();
   @override
@@ -39,6 +40,7 @@ class FakeSetup extends DeviceSetupTransport {
       'scan_available': wifiReady,
       'configure_available': wifiReady,
       'wifi_reason': wifiReady ? null : 'WIFI_OFF',
+      'saved_wifi_supported': true,
     };
   }
 
@@ -50,6 +52,7 @@ class FakeSetup extends DeviceSetupTransport {
   @override
   Future<Map<String, dynamic>> send(Map<String, dynamic> command) async {
     writes++;
+    sent.add(Map.of(command));
     return answer;
   }
 
@@ -123,6 +126,87 @@ class FakeEquipment extends FakeSetup {
 }
 
 void main() {
+  test('protected capabilities refresh controls without replacing authorization mode', () async {
+    final port = FakeSetup();
+    final store = DeviceSetupStore(port)..polling = false;
+    addTearDown(store.dispose);
+    await store.connect();
+    port.answer['capabilities'] = {
+      'scan_available': true,
+      'configure_available': true,
+      'wifi_reason': 'WIFI_OFF',
+      'controls': 'READ_ONLY',
+    };
+    await store.authorize();
+    expect(store.authorized, isTrue);
+    expect(store.info!['configure_available'], isTrue);
+    expect(store.pairingEnabled, isTrue);
+    port.answer['capabilities']['scan_available'] = 'invalid';
+    await store.refresh();
+    expect(store.error, 'INVALID_REPLY');
+  });
+  test('malformed saved flags cannot authorize a phone', () async {
+    final port = FakeSetup();
+    port.answer['status']['networks'] = [
+      {'ssid': 'Synthetic', 'security': 'wpa2', 'rssi': -40, 'saved': 'yes'},
+    ];
+    final store = DeviceSetupStore(port)..polling = false;
+    addTearDown(store.dispose);
+    await store.connect();
+    await store.authorize();
+    expect(store.authorized, isFalse);
+    expect(store.error, 'INVALID_REPLY');
+  });
+  testWidgets(
+    'saved Wi-Fi selection sends only its SSID and manual edits require a password',
+    (tester) async {
+      final port = FakeSetup()..wifiReady = true;
+      port.answer['status']['networks'] = [
+        {
+          'ssid': 'Synthetic saved',
+          'security': 'wpa2',
+          'rssi': -40,
+          'saved': true,
+        },
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeviceSetupPage(
+              verified: true,
+              active: true,
+              transport: port,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Find Pi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Authorize Wi-Fi controls'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Synthetic saved'));
+      await tester.tap(find.text('Synthetic saved'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.ensureVisible(find.text('Connect using saved Wi-Fi'));
+      await tester.tap(find.text('Connect using saved Wi-Fi'));
+      await tester.pumpAndSettle();
+      expect(port.sent.single['op'], 'connect_saved_wifi');
+      expect(port.sent.single['ssid'], 'Synthetic saved');
+      expect(port.sent.single.keys.toSet(), {
+        'version',
+        'request_id',
+        'op',
+        'ssid',
+      });
+      await tester.ensureVisible(find.byType(TextField).first);
+      await tester.enterText(find.byType(TextField).first, 'Synthetic new');
+      await tester.pumpAndSettle();
+      expect(find.text('Wi-Fi password'), findsOneWidget);
+      expect(find.text('Connect using saved Wi-Fi'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   test('equipment data must contain three distinct typed sources before authorization', () async {
     final port = FakeEquipment();
     port.answer['equipment']['sources'][1]['kind'] = 'GLASSES';

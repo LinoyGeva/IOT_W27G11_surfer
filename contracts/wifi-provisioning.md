@@ -2,8 +2,10 @@
 
 Status: **protocol engine, Android GATT service and Chrome browser page implemented;
 Pi/Android Chrome discovery, protected scanning and reconnect verified on
-2026-12-27**. Direct Wi-Fi configuration is blocked on the current ordinary APK
-by the Android capability gate. Android pairing is approved only for this
+2026-12-27**. Phone Wi-Fi configuration and saved personal-profile reuse are
+implemented for a managed Pi; actual network switching is awaiting phone review.
+The test Pi has been provisioned as device owner with explicit user authorization.
+Ordinary APKs still enforce the Android capability gate. Android pairing is approved only for this
 debug test prototype. Production headless authorization and automatic surfer
 account transfer are not implemented. The
 [phone setup proposal](../Documentation/PHONE_SETUP_PROPOSAL.md) owns the full
@@ -57,6 +59,7 @@ by the engine; the GATT framing below reconstructs one bounded message first.
 | `get_status` | None | Returns latest state without needing Wi-Fi or changing the radio. |
 | `scan_wifi` | None | SCANNING → SCAN_COMPLETE or ERROR. |
 | `connect_wifi` | `ssid`, `security`, `password` | CONNECTING → CONNECTED only for the requested SSID, or ERROR. |
+| `connect_saved_wifi` | `ssid` | Reuses exactly one saved personal profile; no password field accepted. Same connection confirmation as new credentials. |
 | `cancel` | None | Cancels current platform work; its last operation becomes ERROR/CANCELLED. |
 
 SSID is 1–32 UTF-8 bytes without control characters; it is not trimmed. This
@@ -77,8 +80,10 @@ profiles are retained by Android's Wi-Fi configuration storage.
 The transport now also supports the [equipment setup extension](phone-equipment.md).
 Its shared request namespace permits 30 ordinary Wi-Fi/equipment operations and
 reserves two cancel IDs. The standalone Wi-Fi engine behavior below remains
-unchanged; the shared transport limit is applied first. Wi-Fi configuration is
-manual for the equipment checkpoint by user choice.
+unchanged; the shared transport limit is applied first. Protected snapshots also
+include current `capabilities` (`scan_available`, `configure_available`,
+`wifi_reason`) so the browser refreshes controls after permission/radio changes.
+Only these capability fields are merged; they never change the authorization mode.
 
 States: UNCONFIGURED, SCANNING, SCAN_COMPLETE, CONNECTING, CONNECTED, ERROR, CLOSED.
 State JSON includes version, monotonic sequence, operation request ID, networks,
@@ -94,7 +99,10 @@ additional slot for cancellation, then returns REQUEST_LIMIT until a fresh
 authorized lease is established. Old IDs are not silently evicted/reused.
 
 Scan results are deduplicated by SSID/security, sorted by signal and limited to
-32. The Android adapter waits for a successful scan-results broadcast instead
+32. Each result includes `saved: boolean`, true when a matching personal profile
+is available on the managed Pi. Public info advertises `saved_wifi_supported`;
+the phone sends the saved-profile operation only with that support flag.
+The Android adapter waits for a successful scan-results broadcast instead
 of immediately labeling cached results as a new scan. Errors/exception strings
 are mapped to fixed codes; arbitrary exception messages cannot leak passwords.
 
@@ -107,25 +115,30 @@ does not disconnect the saved network.
 
 ## Android capability limits
 
-The adapter requires enabled Pi Wi-Fi, required Wi-Fi/location permissions and
+The adapter requires required Wi-Fi/location permissions and
 system location services for scans/SSID visibility. Android 13+ also checks
 Nearby Wi-Fi permission. These are operation prerequisites, not prerequisites
 for the BLE connection. The initial Pi **Phone setup** screen requests these
 permissions; denial of optional Wi-Fi permissions does not prevent discovery.
+On a managed Pi only, an explicit Scan/Connect request can enable a disabled
+Wi-Fi radio and wait up to ten seconds. Discovery, authorization and status reads
+never enable it. Cancel stops waiting but does not switch Wi-Fi back off.
 
 Headless configuration requires device/profile owner or system-app eligibility;
 actual APIs can still deny access. Ordinary apps return MANAGED_DEVICE_REQUIRED;
 there is no fallback that opens a confirmation on an unattended Pi. An optional
 debug management build is prepared below; it never assigns itself a role.
 
-Current adapter deliberately refuses to overwrite a matching saved SSID
-(SAVED_NETWORK_EXISTS). Reusing/replacing saved profiles is a later explicit
-operation. Failed/cancelled new attempts try to remove only the profile added
+The adapter deliberately refuses to overwrite a matching saved SSID
+(SAVED_NETWORK_EXISTS). Select a saved scan entry to reuse its personal profile.
+Missing saved profiles return SAVED_NETWORK_NOT_FOUND; multiple matching personal
+profiles return AMBIGUOUS_NETWORK. Password replacement remains manual on the Pi.
+Failed/cancelled new attempts try to remove only the profile added
 by this operation and restore the previous network. This is best-effort OS
 cleanup, not a guarantee of atomic rollback across network changes.
 
 Scan deadline is 15 seconds; connect is 30 seconds with 500 ms polling. Current
-connection confirmation requires the added network ID, requested SSID, completed
+connection confirmation requires the selected network ID, requested SSID, completed
 supplicant state and IPv4 assignment. IPv6-only validation remains future work.
 Internet availability is conservative: only a matching default-route Wi-Fi
 network identity with Android validation can set it true; redacted/unknown
@@ -161,17 +174,33 @@ native installed-package opt-in/test-only/binding-permission check. A separate
 read-only account-feature probe saw zero app-visible accounts while the shell
 reported one, so its compatibility result was explicitly inconclusive.
 
-Android refused the real provisioning command because accounts already exist.
+The initial real provisioning command was refused because accounts already exist.
 The sole system account provider was `emteria.license`. Android automatically
 rolled back the attempted admin registration: no owner and no active AeroVision
-admin remained. The licensing account was not removed. Final SQLite integrity
+admin remained. The licensing account was preserved at that checkpoint. SQLite integrity
 passed with zero open sessions/pending uploads; all five pre-attempt surfer
 account/sensor preference files matched exactly. The normal hub was reopened.
-The opt-in test APK is installed but has no management privileges; Wi-Fi inputs
-remain unavailable. Further provisioning requires a separately approved
-license/account or first-boot deployment decision. No reset, root/reflash,
-network change or successful managed connection is claimed. Private evidence
-is under `local_data/phone-setup/wifi-managed-20261227/`.
+After the user separately approved a temporary licensing-account logout and
+confirmed reactivation access, Android account settings removed only that account.
+The supported device-owner command then succeeded for AeroVision on user 0.
+The user reactivated Emteria using their own code; a later reconnect confirmed
+one system account with the licensing provider restored and AeroVision still
+device owner. No reset, root/reflash or license credential collection occurred.
+
+The Wi-Fi controls update passed 114 JVM tests (one opt-in integration test
+skipped), 139 Flutter tests, clean analysis and debug/release/native-test/web
+builds. The pre-update private backup passed SQLite integrity with zero open
+recordings and zero pending rows. Actual managed network switching and physical
+radio-off recovery are still pending; these local tests do not establish them.
+The update is installed on the Pi and published to Firebase Hosting. Two
+read-only native checks passed: installed debug management receiver/test-only
+metadata, and current owner eligibility/available scan and configuration controls.
+The hosted JavaScript SHA-256 matches the tested web build. Backend functions
+and database rules were not deployed by this checkpoint.
+The post-install private backup again passed SQLite integrity with zero open
+sessions/pending rows. All account/sensor preferences were preserved; only the
+normal UTC calibration cache changed among nine preference files.
+Private evidence is under `local_data/phone-setup/wifi-managed-20261227/`.
 
 Android's [testing setup guidance](https://source.android.com/docs/devices/admin/testing-setup)
 describes account-free device-owner provisioning. Emteria's

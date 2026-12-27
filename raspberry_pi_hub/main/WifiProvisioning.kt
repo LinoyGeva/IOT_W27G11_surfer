@@ -13,10 +13,11 @@ enum class WifiSetupError {
     LOCATION_REQUIRED, MANAGED_DEVICE_REQUIRED, SCAN_FAILED, SCAN_THROTTLED,
     CONNECT_FAILED, CONNECT_TIMEOUT, SAVED_NETWORK_EXISTS, UNSUPPORTED_SECURITY,
     SESSION_OPEN, DEVICE_NOT_FOUND, SOURCE_IN_USE, NO_CONNECTED_DEVICE, BLUETOOTH_OFF, LIVE_MODE_REQUIRED, CONFIGURATION_CHANGED,
+    SAVED_NETWORK_NOT_FOUND, AMBIGUOUS_NETWORK,
 }
 class WifiSetupException(val code: WifiSetupError) : Exception(code.name)
 
-data class SetupNetwork(val ssid: String, val security: String, val rssi: Int)
+data class SetupNetwork(val ssid: String, val security: String, val rssi: Int, val saved: Boolean = false)
 data class SetupConnection(val ssid: String, val internetAvailable: Boolean)
 data class WifiSetupCapabilities(val scan: Boolean, val configure: Boolean, val reason: WifiSetupError?)
 
@@ -35,6 +36,9 @@ interface ProvisioningWifi {
     fun capabilities(): WifiSetupCapabilities
     fun scan(done: (Result<List<SetupNetwork>>) -> Unit)
     fun connect(credentials: WifiSetupCredentials, done: (Result<SetupConnection>) -> Unit)
+    fun connectSaved(ssid: String, done: (Result<SetupConnection>) -> Unit) {
+        done(Result.failure(WifiSetupException(WifiSetupError.SAVED_NETWORK_NOT_FOUND)))
+    }
     fun cancel()
 }
 
@@ -53,7 +57,7 @@ data class WifiSetupState(
         .put("connection", connection?.let { JSONObject().put("ssid", it.ssid)
             .put("internet_available", it.internetAvailable) } ?: JSONObject.NULL)
         .put("networks", JSONArray(networks.map { JSONObject().put("ssid", it.ssid)
-            .put("security", it.security).put("rssi", it.rssi) })).toString()
+            .put("security", it.security).put("rssi", it.rssi).put("saved", it.saved) })).toString()
 }
 data class WifiSetupReply(val state: WifiSetupState? = null, val error: WifiSetupError? = null)
 
@@ -82,12 +86,17 @@ class WifiProvisioning(private val wifi: ProvisioningWifi) : AutoCloseable {
         if (id == null || runCatching { UUID.fromString(id).toString() != id }.getOrDefault(true))
             return WifiSetupReply(error = WifiSetupError.INVALID_REQUEST)
         val op = command.opt("op") as? String
-        val fields = if (op == "connect_wifi") setOf("version", "request_id", "op", "ssid", "security", "password")
-            else setOf("version", "request_id", "op")
-        if (command.keys().asSequence().toSet() != fields || op !in setOf("get_status", "scan_wifi", "connect_wifi", "cancel"))
+        val fields = setOf("version", "request_id", "op") + when (op) {
+            "connect_wifi" -> setOf("ssid", "security", "password")
+            "connect_saved_wifi" -> setOf("ssid")
+            else -> emptySet()
+        }
+        if (command.keys().asSequence().toSet() != fields || op !in setOf("get_status", "scan_wifi", "connect_wifi", "connect_saved_wifi", "cancel"))
             return WifiSetupReply(error = WifiSetupError.INVALID_REQUEST)
         if (op == "get_status") return WifiSetupReply(state = state)
         val credentials = if (op == "connect_wifi") parseCredentials(command)
+            ?: return WifiSetupReply(error = WifiSetupError.INVALID_REQUEST) else null
+        val savedSsid = if (op == "connect_saved_wifi") (command.opt("ssid") as? String)?.takeIf(::validSsid)
             ?: return WifiSetupReply(error = WifiSetupError.INVALID_REQUEST) else null
         // Canonical content fingerprint is memory-only and never returned/logged. Raw passwords are not cached.
         val canonical = JSONArray(fields.sorted().map { command.get(it) }).toString().toByteArray(Charsets.UTF_8)
@@ -133,6 +142,10 @@ class WifiProvisioning(private val wifi: ProvisioningWifi) : AutoCloseable {
                 onSuccess = { rows -> complete(networks = rows.filter { validSsid(it.ssid) }
                     .sortedByDescending { it.rssi }.distinctBy { it.ssid to it.security }.take(MAX_NETWORKS)) },
                 onFailure = { complete(error = (it as? WifiSetupException)?.code ?: WifiSetupError.SCAN_FAILED) }) }
+            else if (op == "connect_saved_wifi") wifi.connectSaved(savedSsid!!) { result -> result.fold(
+                onSuccess = { connection -> complete(connection = connection.takeIf { it.ssid == savedSsid },
+                    error = if (connection.ssid != savedSsid) WifiSetupError.CONNECT_FAILED else null) },
+                onFailure = { complete(error = (it as? WifiSetupException)?.code ?: WifiSetupError.CONNECT_FAILED) }) }
             else wifi.connect(credentials!!) { result -> result.fold(
                 onSuccess = { connection -> complete(connection = connection.takeIf { it.ssid == credentials.ssid },
                     error = if (connection.ssid != credentials.ssid) WifiSetupError.CONNECT_FAILED else null) },

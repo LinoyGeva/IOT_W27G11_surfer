@@ -10,6 +10,7 @@ class WifiProvisioningTest {
     private class Wifi : ProvisioningWifi {
         var scans = 0
         var connects = 0
+        var savedConnects = 0
         var cancels = 0
         var available = false
         lateinit var scanned: (Result<List<SetupNetwork>>) -> Unit
@@ -17,6 +18,7 @@ class WifiProvisioningTest {
         override fun capabilities() = WifiSetupCapabilities(available, available, if (available) null else WifiSetupError.WIFI_OFF)
         override fun scan(done: (Result<List<SetupNetwork>>) -> Unit) { scans++; scanned = done }
         override fun connect(credentials: WifiSetupCredentials, done: (Result<SetupConnection>) -> Unit) { connects++; connected = done }
+        override fun connectSaved(ssid: String, done: (Result<SetupConnection>) -> Unit) { savedConnects++; connected = done }
         override fun cancel() { cancels++ }
     }
     private fun command(op: String, id: String = UUID.randomUUID().toString()): JSONObject =
@@ -24,6 +26,41 @@ class WifiProvisioningTest {
     private fun connection(id: String = UUID.randomUUID().toString()) = command("connect_wifi", id)
         .put("ssid", "Synthetic network").put("security", "wpa2").put("password", "fixture-password")
     private fun WifiProvisioning.send(json: JSONObject, authorized: Boolean = true) = submit(json.toString().toByteArray(), authorized)
+
+    @Test fun savedConnectionRequiresOnlyAnSsidAndRetriesNeverRepeatRadioWork() {
+        val wifi = Wifi(); val engine = WifiProvisioning(wifi)
+        val request = command("connect_saved_wifi").put("ssid", "Synthetic saved")
+        assertEquals(WifiSetupError.UNAUTHORIZED, engine.send(request, false).error)
+        assertEquals(WifiSetupError.INVALID_REQUEST, engine.send(JSONObject(request.toString()).put("password", "fixture-password")).error)
+        assertEquals(WifiSetupError.INVALID_REQUEST, engine.send(JSONObject(request.toString()).put("ssid", "")).error)
+        assertEquals(0, wifi.savedConnects)
+        assertEquals("CONNECTING", engine.send(request).state!!.state)
+        engine.send(JSONObject(request.toString()))
+        assertEquals(1, wifi.savedConnects)
+        assertEquals(0, wifi.connects)
+        assertEquals(WifiSetupError.ID_CONFLICT, engine.send(JSONObject(request.toString()).put("ssid", "Another")).error)
+        wifi.connected(Result.success(SetupConnection("Synthetic saved", true)))
+        assertEquals("CONNECTED", engine.send(request).state!!.state)
+        assertEquals(1, wifi.savedConnects)
+    }
+
+    @Test fun savedConnectionDoesNotAcceptWrongNetworkAndPreservesSafeProfileErrors() {
+        val wifi = Wifi(); val engine = WifiProvisioning(wifi)
+        fun request() = command("connect_saved_wifi").put("ssid", "Synthetic saved")
+        engine.send(request())
+        wifi.connected(Result.success(SetupConnection("Wrong network", true)))
+        assertEquals(WifiSetupError.CONNECT_FAILED, engine.state.error)
+        assertNull(engine.state.connection)
+        engine.send(request())
+        wifi.connected(Result.failure(WifiSetupException(WifiSetupError.AMBIGUOUS_NETWORK)))
+        assertEquals(WifiSetupError.AMBIGUOUS_NETWORK, engine.state.error)
+        engine.send(request())
+        wifi.connected(Result.failure(WifiSetupException(WifiSetupError.SAVED_NETWORK_NOT_FOUND)))
+        assertEquals(WifiSetupError.SAVED_NETWORK_NOT_FOUND, engine.state.error)
+        engine.send(command("scan_wifi"))
+        wifi.scanned(Result.success(listOf(SetupNetwork("Synthetic saved", "wpa2", -40, true))))
+        assertTrue(JSONObject(engine.state.json()).getJSONArray("networks").getJSONObject(0).getBoolean("saved"))
+    }
 
     @Test fun statusDoesNotNeedWifiButUnauthorizedCommandsNeverReachTheRadio() {
         val wifi = Wifi(); val engine = WifiProvisioning(wifi)

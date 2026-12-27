@@ -154,8 +154,10 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
           Text(
             gear['wifi_connected'] == true ? 'Pi Wi-Fi has internet access.' : 'Pi Wi-Fi is unavailable. You can connect it later to upload.',
           ),
-          const Text(
-            'Wi-Fi settings are managed on the Pi for now. The Pi’s signed-in surfer stays unchanged.',
+          Text(
+            store.info?['configure_available'] == true
+                ? 'You can configure Pi Wi-Fi below. The Pi’s signed-in surfer stays unchanged.'
+                : 'Wi-Fi settings are managed on the Pi for now. The Pi’s signed-in surfer stays unchanged.',
           ),
           FilledButton(
             onPressed: enabled && gear['can_continue'] == true ? _finish : null,

@@ -27,6 +27,18 @@ class ManagedWifiEligibilityTest {
         assertEquals(BuildConfig.MANAGED_WIFI_SETUP, context.applicationInfo.flags and ApplicationInfo.FLAG_TEST_ONLY != 0)
         assertEquals("android.permission.BIND_DEVICE_ADMIN", receiver.permission)
     }
+    @Test fun provisionedOwnerCanOfferWifiControlsWithoutChangingTheNetwork() {
+        assumeTrue("Requires managedNetworkCheck=true",
+            InstrumentationRegistry.getArguments().getString("managedNetworkCheck") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        assertEquals(true, context.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(context.packageName))
+        instrumentation.runOnMainSync {
+            val capabilities = AndroidProvisioningWifi(context).capabilities()
+            assertEquals("Permissions/location must be ready for the phone test", true, capabilities.scan)
+            assertEquals(true, capabilities.configure)
+        }
+    }
     @Test fun reportAccountCompatibilityWithoutChangingOwnershipOrLicensing() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue("Requires managedEligibility=true", args.getString("managedEligibility") == "true")

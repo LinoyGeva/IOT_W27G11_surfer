@@ -3,7 +3,7 @@ package org.aerovision.hub
 import org.json.JSONObject
 
 /** Shared request namespace and operation gate for Wi-Fi and equipment on one phone lease. */
-class PhoneProvisioning(wifiPort: ProvisioningWifi, private val equipmentPort: ProvisioningEquipment) : AutoCloseable {
+class PhoneProvisioning(private val wifiPort: ProvisioningWifi, private val equipmentPort: ProvisioningEquipment) : AutoCloseable {
     private val wifi = WifiProvisioning(wifiPort)
     private val equipment = EquipmentProvisioning(equipmentPort)
     private val families = linkedMapOf<String, String>()
@@ -16,6 +16,8 @@ class PhoneProvisioning(wifiPort: ProvisioningWifi, private val equipmentPort: P
     }
     fun snapshot(): ByteArray = JSONObject().put("version", 1).put("error", error?.name ?: JSONObject.NULL)
         .put("status", JSONObject(wifi.state.json())).put("equipment", equipment.snapshot())
+        .put("capabilities", wifiPort.capabilities().let { JSONObject().put("scan_available", it.scan)
+            .put("configure_available", it.configure).put("wifi_reason", it.reason?.name ?: JSONObject.NULL) })
         .toString().toByteArray(Charsets.UTF_8)
     fun submit(bytes: ByteArray, authorized: Boolean) {
         if (!authorized) { error = WifiSetupError.UNAUTHORIZED; return }
@@ -26,7 +28,7 @@ class PhoneProvisioning(wifiPort: ProvisioningWifi, private val equipmentPort: P
         val id = body?.opt("request_id") as? String
         val family = when (op) {
             "scan_equipment", "connect_equipment", "remove_equipment", "finish_equipment", "cancel_equipment" -> "equipment"
-            "scan_wifi", "connect_wifi", "cancel", "get_status" -> "wifi"
+            "scan_wifi", "connect_wifi", "connect_saved_wifi", "cancel", "get_status" -> "wifi"
             else -> { error = WifiSetupError.INVALID_REQUEST; return }
         }
         val old = families[id]

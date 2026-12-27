@@ -23,7 +23,7 @@ import android.os.Looper
 import android.os.SystemClock
 import org.json.JSONObject
 
-/** Main-thread adapter. Created only by the future authorized provisioning service. */
+/** Main-thread adapter used by the authorized provisioning service. */
 class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
     private val context = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
@@ -36,7 +36,8 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
 
     override fun capabilities(): WifiSetupCapabilities {
         val reason = accessError()
-        return WifiSetupCapabilities(reason == null, reason == null && managed(),
+        val canUse = reason == null || reason == WifiSetupError.WIFI_OFF && managed()
+        return WifiSetupCapabilities(canUse, canUse && managed(),
             reason ?: if (!managed()) WifiSetupError.MANAGED_DEVICE_REQUIRED else null)
     }
 
@@ -46,8 +47,8 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
             WifiSetupError.PERMISSION_REQUIRED
         Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED ->
             WifiSetupError.PERMISSION_REQUIRED
-        wifi?.isWifiEnabled != true -> WifiSetupError.WIFI_OFF
         context.getSystemService(LocationManager::class.java)?.isLocationEnabled != true -> WifiSetupError.LOCATION_REQUIRED
+        wifi?.isWifiEnabled != true -> WifiSetupError.WIFI_OFF
         else -> null
     }
 
@@ -60,6 +61,7 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
     override fun scan(done: (Result<List<SetupNetwork>>) -> Unit) {
         checkThread()
         if (pending != null) { done(failure(WifiSetupError.BUSY)); return }
+        if (enableIfNeeded({ scan(done) }, { done(failure(it)) })) return
         accessError()?.let { done(failure(it)); return }
         fun finish(result: Result<List<SetupNetwork>>) { cleanup(restore = false); done(result) }
         val callback = object : BroadcastReceiver() {
@@ -69,7 +71,9 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
                     finish(failure(WifiSetupError.SCAN_FAILED)); return
                 }
                 try {
-                    val rows = wifi!!.scanResults.map { result -> SetupNetwork(result.SSID, security(result.capabilities), result.level) }
+                    val saved = if (managed()) wifi!!.configuredNetworks.orEmpty() else emptyList()
+                    val rows = wifi!!.scanResults.map { result -> SetupNetwork(result.SSID, security(result.capabilities), result.level,
+                        saved.any { matchesSsid(it.SSID, result.SSID) && personal(it) }) }
                     finish(Result.success(rows))
                 } catch (_: SecurityException) { finish(failure(WifiSetupError.PERMISSION_REQUIRED)) }
                 catch (_: Exception) { finish(failure(WifiSetupError.SCAN_FAILED)) }
@@ -90,6 +94,7 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
     override fun connect(credentials: WifiSetupCredentials, done: (Result<SetupConnection>) -> Unit) {
         checkThread()
         if (pending != null) { done(failure(WifiSetupError.BUSY)); return }
+        if (enableIfNeeded({ connect(credentials, done) }, { done(failure(it)) })) return
         accessError()?.let { done(failure(it)); return }
         if (!managed()) { done(failure(WifiSetupError.MANAGED_DEVICE_REQUIRED)); return }
         fun finish(result: Result<SetupConnection>) { cleanup(restore = result.isFailure); done(result) }
@@ -99,7 +104,7 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
             }
             val ssid = JSONObject.quote(credentials.ssid)
             // Android may update a matching saved profile in addNetwork. Do not overwrite working credentials.
-            if (wifi!!.configuredNetworks.any { matchesSsid(it.SSID, credentials.ssid) }) {
+            if (wifi!!.configuredNetworks.orEmpty().any { matchesSsid(it.SSID, credentials.ssid) }) {
                 done(failure(WifiSetupError.SAVED_NETWORK_EXISTS)); return
             }
             previousNetwork = wifi.connectionInfo?.networkId?.takeIf { it >= 0 }
@@ -111,14 +116,42 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
             val id = wifi.addNetwork(configuration)
             if (id < 0) { finish(failure(WifiSetupError.CONNECT_FAILED)); return }
             addedNetwork = id
-            if (!wifi.enableNetwork(id, true)) { finish(failure(WifiSetupError.CONNECT_FAILED)); return }
+            connectNetwork(id, credentials.ssid, done)
+        } catch (_: SecurityException) { finish(failure(WifiSetupError.PERMISSION_REQUIRED)) }
+        catch (_: Exception) { finish(failure(WifiSetupError.CONNECT_FAILED)) }
+    }
+
+    override fun connectSaved(ssid: String, done: (Result<SetupConnection>) -> Unit) {
+        checkThread()
+        if (pending != null) { done(failure(WifiSetupError.BUSY)); return }
+        if (enableIfNeeded({ connectSaved(ssid, done) }, { done(failure(it)) })) return
+        accessError()?.let { done(failure(it)); return }
+        if (!managed()) { done(failure(WifiSetupError.MANAGED_DEVICE_REQUIRED)); return }
+        try {
+            val profiles = wifi!!.configuredNetworks.orEmpty().filter { matchesSsid(it.SSID, ssid) && personal(it) }
+            if (profiles.size != 1) {
+                done(failure(if (profiles.isEmpty()) WifiSetupError.SAVED_NETWORK_NOT_FOUND else WifiSetupError.AMBIGUOUS_NETWORK)); return
+            }
+            previousNetwork = wifi.connectionInfo?.networkId?.takeIf { it >= 0 }
+            connectNetwork(profiles.single().networkId, ssid, done)
+        } catch (_: SecurityException) { cleanup(true); done(failure(WifiSetupError.PERMISSION_REQUIRED)) }
+        catch (_: Exception) { cleanup(true); done(failure(WifiSetupError.CONNECT_FAILED)) }
+    }
+
+    private fun personal(profile: WifiConfiguration) = profile.allowedKeyManagement[WifiConfiguration.KeyMgmt.WPA_PSK] ||
+        profile.allowedKeyManagement[WifiConfiguration.KeyMgmt.SAE]
+
+    private fun connectNetwork(id: Int, ssid: String, done: (Result<SetupConnection>) -> Unit) {
+        fun finish(result: Result<SetupConnection>) { cleanup(restore = result.isFailure); done(result) }
+        try {
+            if (!wifi!!.enableNetwork(id, true)) { finish(failure(WifiSetupError.CONNECT_FAILED)); return }
             val deadline = SystemClock.elapsedRealtime() + CONNECT_TIMEOUT_MS
             val poll = object : Runnable {
                 override fun run() {
                     if (pending == null) return
                     try {
                         val info = wifi.connectionInfo
-                        if (info.networkId == id && matchesSsid(info.ssid, credentials.ssid) && info.supplicantState == SupplicantState.COMPLETED &&
+                        if (info.networkId == id && matchesSsid(info.ssid, ssid) && info.supplicantState == SupplicantState.COMPLETED &&
                             info.ipAddress != 0) {
                             val caps = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
                             val routed = caps?.transportInfo as? WifiInfo
@@ -127,7 +160,7 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
                                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                             // Successful OS profile remains saved; cancellation/failure removes only our new profile.
                             addedNetwork = null
-                            finish(Result.success(SetupConnection(credentials.ssid, internet)))
+                            finish(Result.success(SetupConnection(ssid, internet)))
                         } else if (SystemClock.elapsedRealtime() >= deadline) finish(failure(WifiSetupError.CONNECT_TIMEOUT))
                         else handler.postDelayed(this, POLL_MS)
                     } catch (_: SecurityException) { finish(failure(WifiSetupError.PERMISSION_REQUIRED)) }
@@ -138,6 +171,28 @@ class AndroidProvisioningWifi(context: Context) : ProvisioningWifi {
             handler.post(poll)
         } catch (_: SecurityException) { finish(failure(WifiSetupError.PERMISSION_REQUIRED)) }
         catch (_: Exception) { finish(failure(WifiSetupError.CONNECT_FAILED)) }
+    }
+
+    /** Only an explicitly requested scan/connect enables Wi-Fi; BLE discovery never does. */
+    private fun enableIfNeeded(next: () -> Unit, failed: (WifiSetupError) -> Unit): Boolean {
+        if (accessError() != WifiSetupError.WIFI_OFF || !managed()) return false
+        fun fail(code: WifiSetupError) { cleanup(false); failed(code) }
+        try {
+            if (!wifi!!.setWifiEnabled(true)) { failed(WifiSetupError.CONNECT_FAILED); return true }
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            pending = { fail(WifiSetupError.WIFI_OFF) }
+            val poll = object : Runnable {
+                override fun run() {
+                    if (pending == null) return
+                    if (wifi.isWifiEnabled) { cleanup(false); next() }
+                    else if (SystemClock.elapsedRealtime() >= deadline) fail(WifiSetupError.WIFI_OFF)
+                    else handler.postDelayed(this, 250)
+                }
+            }
+            handler.post(poll)
+        } catch (_: SecurityException) { fail(WifiSetupError.PERMISSION_REQUIRED) }
+        catch (_: Exception) { fail(WifiSetupError.CONNECT_FAILED) }
+        return true
     }
 
     override fun cancel() { checkThread(); cleanup(restore = true) }

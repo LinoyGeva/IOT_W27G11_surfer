@@ -92,7 +92,8 @@ class DeviceSetupStore extends ChangeNotifier {
                   'wpa3',
                   'unsupported',
                 }.contains(row['security']) ||
-                row['rssi'] is! int,
+                row['rssi'] is! int ||
+                row.containsKey('saved') && row['saved'] is! bool,
           ) ||
           connection != null &&
               (connection is! Map<String, dynamic> ||
@@ -113,6 +114,25 @@ class DeviceSetupStore extends ChangeNotifier {
         throw const DeviceSetupException('INVALID_REPLY');
       }
       equipment = gear;
+    }
+    final capabilities = reply['capabilities'];
+    if (capabilities != null) {
+      if (capabilities is! Map<String, dynamic> ||
+          capabilities['scan_available'] is! bool ||
+          capabilities['configure_available'] is! bool ||
+          capabilities['wifi_reason'] != null &&
+              capabilities['wifi_reason'] is! String) {
+        throw const DeviceSetupException('INVALID_REPLY');
+      }
+      info = {
+        ...?info,
+        for (final key in [
+          'scan_available',
+          'configure_available',
+          'wifi_reason',
+        ])
+          key: capabilities[key],
+      };
     }
     final code = reply['error'] ?? equipment?['error'] ?? status?['error'];
     error = code == null ? null : _safeError(code is String ? code : null);
@@ -226,6 +246,8 @@ class DeviceSetupStore extends ChangeNotifier {
         'CONNECT_FAILED',
         'CONNECT_TIMEOUT',
         'SAVED_NETWORK_EXISTS',
+        'SAVED_NETWORK_NOT_FOUND',
+        'AMBIGUOUS_NETWORK',
         'UNSUPPORTED_SECURITY',
         'DISCONNECTED',
         'TIMEOUT',

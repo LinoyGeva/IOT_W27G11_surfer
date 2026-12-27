@@ -97,6 +97,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         return JSONObject().put("version", 1).put("wire_version", 1).put("platform", "android")
             .put("controls", if (pairedControls) "ANDROID_AUTHENTICATED_PAIRING" else "READ_ONLY")
             .put("equipment_supported", true)
+            .put("saved_wifi_supported", true)
             .put("scan_available", capability?.scan == true).put("configure_available", capability?.configure == true)
             .put("wifi_reason", capability?.reason?.name ?: if (capability == null) "UNAVAILABLE" else JSONObject.NULL)
             .put("backend_status", "NOT_CHECKED").toString().toByteArray(Charsets.UTF_8)

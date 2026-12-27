@@ -22,6 +22,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   late final DeviceSetupStore store;
   final ssid = TextEditingController(), password = TextEditingController();
   String security = 'wpa2';
+  bool selectedSaved = false;
   @override
   void initState() {
     super.initState();
@@ -37,7 +38,10 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   }
 
   void _changed() {
-    if (!store.connected) password.clear();
+    if (!store.connected) {
+      password.clear();
+      selectedSaved = false;
+    }
     if (mounted) setState(() {});
   }
 
@@ -128,6 +132,10 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                 if (store.authorized) ...[
                   if (store.supportsEquipment) DeviceEquipment(store: store),
                   const SizedBox(height: 16),
+                  Text(
+                    'Pi Wi-Fi',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                   if (store.supportsEquipment &&
                       store.info?['configure_available'] != true)
                     const Text(
@@ -149,13 +157,16 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                       subtitle: Text(
                         network['security'] == 'unsupported'
                             ? 'Network type not supported'
-                            : (network['security'] as String).toUpperCase(),
+                            : '${(network['security'] as String).toUpperCase()}${network['saved'] == true ? ' · saved on Pi' : ''}',
                       ),
                       enabled:
                           canConfigure && network['security'] != 'unsupported',
                       onTap: () => setState(() {
                         ssid.text = network['ssid'] as String;
                         security = network['security'] as String;
+                        selectedSaved =
+                            network['saved'] == true &&
+                            store.info?['saved_wifi_supported'] == true;
                         password.clear();
                       }),
                     ),
@@ -165,51 +176,71 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                       controller: ssid,
                       enabled: canConfigure,
                       maxLength: 32,
+                      onChanged: (_) => setState(() => selectedSaved = false),
                       decoration: const InputDecoration(
                         labelText: 'Pi Wi-Fi network name (SSID)',
                       ),
                     ),
-                    DropdownButton<String>(
-                      value: security,
-                      isExpanded: true,
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'wpa2',
-                          child: Text('WPA2 personal'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'wpa3',
-                          child: Text('WPA3 personal'),
-                        ),
-                      ],
-                      onChanged: canConfigure
-                          ? (value) => setState(() => security = value!)
-                          : null,
-                    ),
-                    TextField(
-                      controller: password,
-                      enabled: canConfigure,
-                      obscureText: true,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Wi-Fi password',
+                    if (!selectedSaved)
+                      DropdownButton<String>(
+                        value: security,
+                        isExpanded: true,
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'wpa2',
+                            child: Text('WPA2 personal'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'wpa3',
+                            child: Text('WPA3 personal'),
+                          ),
+                        ],
+                        onChanged: canConfigure
+                            ? (value) => setState(() {
+                                security = value!;
+                                selectedSaved = false;
+                              })
+                            : null,
                       ),
-                    ),
+                    if (selectedSaved)
+                      const Text(
+                        'The Pi will use its saved Wi-Fi settings. No password is sent from your phone.',
+                      )
+                    else
+                      TextField(
+                        controller: password,
+                        enabled: canConfigure,
+                        obscureText: true,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Wi-Fi password',
+                        ),
+                      ),
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: canConfigure
                           ? () {
                               final secret = password.text;
                               password.clear();
-                              store.command('connect_wifi', {
-                                'ssid': ssid.text,
-                                'security': security,
-                                'password': secret,
-                              });
+                              if (selectedSaved) {
+                                store.command('connect_saved_wifi', {
+                                  'ssid': ssid.text,
+                                });
+                              } else {
+                                store.command('connect_wifi', {
+                                  'ssid': ssid.text,
+                                  'security': security,
+                                  'password': secret,
+                                });
+                              }
                             }
                           : null,
-                      child: const Text('Connect Pi to Wi-Fi'),
+                      child: Text(
+                        selectedSaved
+                            ? 'Connect using saved Wi-Fi'
+                            : 'Connect Pi to Wi-Fi',
+                      ),
                     ),
                   ],
                   Text(_stateLabel(store.status?['state'] as String?)),
@@ -259,7 +290,10 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
 
   String _reason(String? code) => switch (code) {
     null => 'Wi-Fi operations available',
-    'WIFI_OFF' => 'Wi-Fi is off; Bluetooth remains connected',
+    'WIFI_OFF' =>
+      store.info?['configure_available'] == true
+          ? 'Wi-Fi is off; Bluetooth remains connected. Scan or Connect will turn Wi-Fi on.'
+          : 'Wi-Fi is off; Bluetooth remains connected',
     'MANAGED_DEVICE_REQUIRED' => 'Configured on the Pi in this version',
     'PERMISSION_REQUIRED' => 'Wi-Fi permissions need to be granted on the Pi',
     'LOCATION_REQUIRED' =>
@@ -291,10 +325,15 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
       'Authorize the phone’s protected connection before changing Wi-Fi.',
     'MANAGED_DEVICE_REQUIRED' => 'This Pi needs device-administrator permission to change networks. Bluetooth discovery still works.',
     'PERMISSION_REQUIRED' || 'LOCATION_REQUIRED' || 'WIFI_OFF' => _reason(code),
-    'SAVED_NETWORK_EXISTS' => 'This network is already saved. Replacing saved credentials is not available in this setup step.',
+    'SAVED_NETWORK_EXISTS' => 'This network is already saved. Scan and choose its saved entry. To replace its password, use Pi settings.',
+    'SAVED_NETWORK_NOT_FOUND' => 'That personal network is no longer saved on the Pi. Scan again or enter its password.',
+    'AMBIGUOUS_NETWORK' => 'The Pi has multiple saved profiles for this network. Resolve them in Pi settings before connecting.',
     'SCAN_THROTTLED' => 'Android delayed the scan. Wait briefly and try again.',
-    'CONNECT_TIMEOUT' => 'The Pi could not confirm the requested network. Check its range and credentials, then retry.',
-    'BUSY' => 'A Wi-Fi operation is already running.',
+    'CONNECT_TIMEOUT' =>
+      store.equipment?['error'] == code
+          ? 'The Pi could not confirm the selected device. Check its power and range, then retry.'
+          : 'The Pi could not confirm the requested network. Check its range and credentials, then retry.',
+    'BUSY' => 'A setup operation is already running.',
     'REQUEST_LIMIT' => 'The setup session reached its operation limit. Restart phone setup on the Pi before reconnecting.',
     'CANCELLED' => 'Wi-Fi operation cancelled. Saved recordings are unchanged.',
     'UNSUPPORTED_SECURITY' =>

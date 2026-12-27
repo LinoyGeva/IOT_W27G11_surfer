@@ -365,7 +365,8 @@ The BLE Wi-Fi provisioning prototype includes the command engine, Android GATT
 service and Chrome browser controls. Authenticated Android pairing is enabled
 only in the explicitly selected debug test build. Bounded Pi/Android Chrome
 discovery, protected Wi-Fi scanning and reconnect checks passed on 2026-12-27;
-production headless access and direct network configuration remain pending.
+the managed Pi Wi-Fi controls now support new and saved personal networks.
+Production headless authorization and actual network-switch acceptance remain pending.
 Its evidence, limits and test procedure are owned by the
 [Wi-Fi provisioning contract](../contracts/wifi-provisioning.md).
 
