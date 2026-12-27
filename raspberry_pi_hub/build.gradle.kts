@@ -101,6 +101,25 @@ val physicalPixelOrder = providers.gradleProperty("physicalPixelOrder").getOrEls
     require(it.split(',').size == 5 && it.split(',').toSet() == setOf("GLASSES", "ATLAS", "HR", "WIFI", "SESSION"))
 }
 
+// Debug-only, read-only native evaluation. This never enables pixel output.
+val nativePhysicalProbe = providers.gradleProperty("nativePhysicalProbe").getOrElse("false").also {
+    require(it == "true" || it == "false")
+}
+val physicalProbeOutput = layout.buildDirectory.dir("physicalProbe")
+abstract class BuildPhysicalProbe : Exec() {
+    @get:OutputDirectory abstract val libraries: DirectoryProperty
+}
+val buildPhysicalProbe = if (nativePhysicalProbe == "true") tasks.register<BuildPhysicalProbe>("buildPhysicalProbe") {
+    libraries.set(physicalProbeOutput.map { it.dir("jniLibs") })
+    inputs.dir("main/native")
+    inputs.file("tools/build-physical-probe.sh")
+    outputs.dir(physicalProbeOutput)
+    val sdk = providers.environmentVariable("ANDROID_HOME").getOrElse(rootDir.resolve("../local_data/android-sdk").absolutePath)
+    inputs.file("$sdk/ndk/28.2.13676358/source.properties")
+    commandLine("sh", rootDir.resolve("tools/build-physical-probe.sh").absolutePath,
+        "$sdk/ndk/28.2.13676358", physicalProbeOutput.get().asFile.absolutePath)
+} else null
+
 abstract class PrepareSdkKey : DefaultTask() {
     @get:Optional @get:InputFile abstract val key: RegularFileProperty
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
@@ -131,6 +150,7 @@ android {
         versionCode = 1
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "NATIVE_PHYSICAL_PROBE", "false")
         buildConfigField("int", "PHYSICAL_BUTTON_BCM", physicalButtonBcm.toString())
         buildConfigField("int", "PHYSICAL_PIXELS_BCM", physicalPixelsBcm.toString())
         buildConfigField("long", "PHYSICAL_LONG_PRESS_MILLIS", "${physicalLongPressMillis}L")
@@ -150,6 +170,7 @@ android {
     }
     buildFeatures { buildConfig = true }
     buildTypes.getByName("debug") {
+        buildConfigField("boolean", "NATIVE_PHYSICAL_PROBE", nativePhysicalProbe)
         buildConfigField("boolean", "PAIRED_WIFI_SETUP", pairedWifiSetup)
         buildConfigField("boolean", "MANAGED_WIFI_SETUP", managedWifiSetup)
         manifestPlaceholders["managedWifiSetup"] = managedWifiSetup
@@ -186,4 +207,12 @@ dependencies {
     testImplementation("org.xerial:sqlite-jdbc:3.51.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
+}
+
+if (buildPhysicalProbe != null) {
+    androidComponents.onVariants { variant ->
+        if (variant.buildType == "debug") variant.sources.jniLibs?.addGeneratedSourceDirectory(buildPhysicalProbe, BuildPhysicalProbe::libraries)
+    }
+    // Include license and every file-specific copyright notice with the evaluation APK.
+    android.sourceSets.getByName("debug").assets.srcDir("main/native/notices")
 }

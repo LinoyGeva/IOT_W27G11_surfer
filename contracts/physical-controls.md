@@ -2,10 +2,11 @@
 
 Status (2026-12-27): shared session/button logic, indicator mapping, typed sensor
 connection states, configurable pins/order and isolated Android I/O host are
-implemented and locally tested. **No GPIO driver is bundled or attached. This
-checkpoint does not yet operate the physical button or pixels.** The Pi is
+implemented and locally tested. **No hardware output path is enabled or attached. This
+checkpoint does not yet operate the physical button or pixels.** The optional
+read-only native evaluation described below bundles upstream code only in a debug APK. The Pi is
 unavailable until the next bench session. Pin ownership, Android permissions,
-internal pull-up, WS2812 timing and electrical markings remain unverified.
+internal pull-up and WS2812 timing remain unverified. The user confirmed WS2812B pixels.
 
 This document owns this hardware boundary. The existing
 [recording contract](controller-integration.md) owns persistence and upload.
@@ -60,7 +61,7 @@ current tests use synthetic inputs; physical coach delivery remains pending.
 
 ## Hardware boundary and configuration
 
-Proposed wiring, **pending actual markings and pin-usage verification**:
+Proposed wiring for user-confirmed WS2812B pixels, **pending pin-usage and electrical verification**:
 
 - Five 5 V WS2812B/NeoPixel pixels, DIN at pixel 1; default order glasses,
   Atlas, HR, Wi-Fi, session.
@@ -89,9 +90,9 @@ remains Android directly on Pi; no separate Linux sensor bridge is introduced.
 access and controlled privileged access. It does not establish this installed
 image's application permissions or WS2812 support. A possible native PWM/DMA
 implementation, [rpi_ws281x](https://github.com/jgarff/rpi_ws281x), documents
-peripheral/pin restrictions and PWM audio conflicts; it has not been selected,
-bundled or tested here. First inspect the actual kernel, GPIO interfaces,
-permissions and pin consumers. Driver implementation plus an Android foreground
+peripheral/pin restrictions and PWM audio conflicts. It now compiles in the
+opt-in debug evaluation, with no hardware initialization entry point. First inspect the actual kernel, GPIO interfaces,
+permissions and pin consumers. A hardware-writing JNI adapter plus an Android foreground
 service/wake policy for continuous hardware input are still required before
 standalone physical operation. Any privileged image configuration needs a
 concrete review; do not reset/reflash or weaken device-wide permissions as a
@@ -131,3 +132,99 @@ markings before changes. Back up local records and leave recording stopped.
    backend reachable; no samples during pause. Verify a network interruption
    leaves the recording running. Record measured timing, observations and any
    failures rather than describing synthetic tests as hardware acceptance.
+
+## Native Android evaluation (2026-12-27)
+
+The Pi is not present. **Its installed emteria release, kernel, GPIO permissions,
+GPIO17/18 availability and PWM/DMA/SPI compatibility have not been inspected.**
+No installed-image failure is inferred from upstream requirements. Old Android
+bench observations are not substituted for a current hardware inventory.
+
+Upstream rpi_ws281x revision `1ecd80b800cbd2664e1781ce616b06762fee677a` is pinned
+under `main/native/rpi_ws281x/`, with its original source licenses and packaged
+file-specific notices. Its C sources compile unmodified with Android NDK
+28.2.13676358 / API 30 for ARM64, and link into an Android JNI shared library.
+The probe/CLI use a private statically linked C++ runtime and 16 KiB ELF load
+alignment. Building this code establishes compile/link compatibility only;
+loading JNI and hardware output have not been tested on Android.
+
+`-PnativePhysicalProbe=true` adds a **debug-only read-only probe**, not a pixel or
+button driver. Release APKs contain no probe. `NativePhysicalProbe.inspect()`
+is the sole JNI entry point: it reads selected public build properties, uname,
+UID/SELinux/capability metadata, upstream model detection, read-open errors for
+hardware nodes and GPIO chip/line-info ioctls. GPIO v2 query failure is reported
+with a v1 metadata fallback. It never requests a GPIO line, changes a pull-up,
+maps physical memory, initializes PWM/DMA or calls upstream init/render. A
+successful read-open does not prove write or mmap authority. GPIO offsets are
+reported alongside chip labels; they are not assumed to equal global BCM IDs.
+
+Build with the existing Firebase/managed-Wi-Fi options and add
+`-PnativePhysicalProbe=true assembleDebug assembleDebugAndroidTest`.
+The Gradle variant API generates the library under
+`build/physicalProbe/jniLibs/arm64-v8a/`. A separately runnable, read-only
+`build/physicalProbe/aerovision-physical-probe` is built too. Manual compilation:
+
+```sh
+raspberry_pi_hub/tools/build-physical-probe.sh <NDK-directory> <output-directory>
+```
+
+For a stopped, backed-up Pi, first capture shell-domain discovery without root
+or configuration changes:
+
+```sh
+raspberry_pi_hub/tools/inspect-physical-hardware.sh <adb-executable> <device-serial> > <private-report-file>
+```
+
+After installing the matching debug/test APKs, capture the app's actual UID and
+SELinux domain (a shell/root result does not establish app access):
+
+```sh
+adb -s <device-serial> shell am instrument -w -e physicalProbe true \
+  -e class org.aerovision.hub.PhysicalHardwareProbeTest \
+  org.aerovision.hub.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The native report is in app-private `files/physical-hardware-probe.txt` and the
+`AeroVisionPhysicalProbe` log tag. The instrumentation case skips unless explicitly
+requested. No root, su prompt, account change, image update or GPIO enable is
+performed by these tools. Missing debugfs access is unknown ownership, not a free
+pin or DMA channel. Supplement evidence with supported emteria access only after
+reviewing the exact installed version and policy.
+
+### Source findings to verify against the Pi
+
+| Candidate | Required evidence before use | Current status |
+| --- | --- | --- |
+| GPIO18 / PWM0 + DMA | Upstream detects actual Pi4 revision; `/dev/vcio` mailbox and `/dev/mem` mmap authority in the app; available DMA channel; no PWM0/audio/PCM-clock pin consumer | Native compile succeeds; runtime unknown |
+| GPIO17 button | BCM-to-chip mapping, line unclaimed, GPIO character-device request support, internal bias pull-up supported and applied | Metadata probe prepared; request/read not enabled |
+| SPI0 `/dev/spidev0.0` | Kernel spidev support, SELinux/read-write ioctl permission, available SPI bus and stable encoded waveform timing | Source supports it; installed interface unknown; would require GPIO10 DIN wiring approval |
+| PCM | Available PCM peripheral and GPIO21 output, no I2S/audio conflict | Source candidate only; no wiring change selected |
+
+Upstream's PWM path maps memory and uses mailbox allocation. Its GPIO setup
+bypasses character-device line ownership: an eventual writing adapter must claim
+and validate resources as well as check pinctrl/PWM/DMA consumers. Ordinary PWM
+sysfs duty-cycle control alone does not encode a WS2812 pixel stream. Neither
+Java GPIO bit-banging nor a change to SPI wiring is an automatic fallback.
+
+Upstream has unbounded register/clock/DMA wait loops in `ws2811.c` and a fallback
+that creates a mailbox node when `/dev/vcio` cannot open. These are concrete
+**source-level integration limitations**, not observed Pi failures. A production
+writing adapter must use bounded hardware waits, explicit existing-device access
+and complete cleanup/ownership handling. None of these upstream writing paths is
+reachable through the current Java probe. Do not simply expose init/render as a
+session JNI method or select a guessed DMA channel.
+
+### Minimal hardware acceptance before session integration
+
+Once the inventory and approved adapter establish compatible resources, run a
+separate bench mode with no active session and reduced brightness. First display
+five distinct pixels: red, green, blue, orange, white. Then blink one indexed
+pixel at a time while the other four hold their colors, verifying index order,
+GRB encoding and independence. Measure/observe the waveform and stability under
+CPU/BLE/Wi-Fi load; record driver errors and timings. Verify GPIO17 high/low and
+pull-up independently. **This write test has not run and its writing adapter is
+not yet implemented.** Only after that result passes should the existing
+`PhysicalIo` host be attached to session/connection state, with foreground/wake
+lifetime verified. A failure report must distinguish a missing kernel interface,
+DAC/memory/SELinux denial, resource conflict, unsupported revision and an actual
+timing error; compile success is none of those runtime results.

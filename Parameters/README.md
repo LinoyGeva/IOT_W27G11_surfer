@@ -89,3 +89,5 @@ admin credentials stay outside Git and client bundles.
 Phone account assignment optionally uses public `HUB_SIGNING_PUBLIC_KEY` (base64 EC SPKI) in the Firebase client configuration. Backend private `HUB_SIGNING_KEY_B64` is a Secret Manager secret, never a client setting or Git file. Preserve the key across deployments; see [account contract](../contracts/controller-accounts.md).
 
 Physical button/pixel build options and their proposed defaults are defined in the [physical controls contract](../contracts/physical-controls.md#hardware-boundary-and-configuration). Pin selection does not enable hardware without a verified Android driver.
+
+`-PnativePhysicalProbe=true` packages the debug-only read-only native hardware probe. Default false; release APKs omit it. It does not enable GPIO, PWM, DMA or pixel output. See the [native evaluation](../contracts/physical-controls.md#native-android-evaluation-2026-12-27).
