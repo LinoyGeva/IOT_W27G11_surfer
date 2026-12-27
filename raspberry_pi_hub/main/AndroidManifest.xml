@@ -16,7 +16,11 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
-    <application android:name=".HubApplication" android:label="AeroVision" android:allowBackup="false" android:supportsRtl="true">
+    <application android:name=".HubApplication" android:label="AeroVision" android:allowBackup="false" android:supportsRtl="true" android:testOnly="${managedWifiSetup}">
+        <receiver android:name=".HubDeviceAdmin" android:enabled="${managedWifiSetup}" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data android:name="android.app.device_admin" android:resource="@xml/hub_device_admin" />
+            <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED" /></intent-filter>
+        </receiver>
         <service android:name=".PhoneSetupService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
         <activity android:name=".PhoneSetupActivity" android:exported="false" android:theme="@style/AppTheme" />
         <receiver android:name=".PhoneSetupBoot" android:exported="false">

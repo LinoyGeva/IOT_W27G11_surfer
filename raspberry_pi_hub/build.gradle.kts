@@ -36,6 +36,10 @@ val simulatorEnabled = providers.gradleProperty("simulatorEnabled").getOrElse("f
 val pairedWifiSetup = providers.gradleProperty("pairedWifiSetup").getOrElse("false").also {
     require(it == "true" || it == "false") { "pairedWifiSetup must be true or false" }
 }
+val managedWifiSetup = providers.gradleProperty("managedWifiSetup").getOrElse("false").also {
+    require(it == "true" || it == "false") { "managedWifiSetup must be true or false" }
+    require(it != "true" || pairedWifiSetup == "true") { "managedWifiSetup requires the protected pairedWifiSetup prototype" }
+}
 val speedUnit = providers.gradleProperty("speedUnit").getOrElse("km/h").also {
     require(it == "km/h" || it == "knots") { "speedUnit must be km/h or knots" }
 }
@@ -111,6 +115,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
         buildConfigField("boolean", "PAIRED_WIFI_SETUP", "false")
+        buildConfigField("boolean", "MANAGED_WIFI_SETUP", "false")
+        manifestPlaceholders["managedWifiSetup"] = "false"
         buildConfigField("String", "SPEED_UNIT", "\"$speedUnit\"")
         buildConfigField("String", "RECORDING_OWNER_ID", "\"$recordingOwnerId\"")
         buildConfigField("String", "CONTROLLER_HOST", "\"$controllerHost\"")
@@ -120,7 +126,11 @@ android {
         buildConfigField("int", "HUD_BRIGHTNESS", hudBrightness.toString())
     }
     buildFeatures { buildConfig = true }
-    buildTypes.getByName("debug") { buildConfigField("boolean", "PAIRED_WIFI_SETUP", pairedWifiSetup) }
+    buildTypes.getByName("debug") {
+        buildConfigField("boolean", "PAIRED_WIFI_SETUP", pairedWifiSetup)
+        buildConfigField("boolean", "MANAGED_WIFI_SETUP", managedWifiSetup)
+        manifestPlaceholders["managedWifiSetup"] = managedWifiSetup
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

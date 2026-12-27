@@ -115,8 +115,8 @@ permissions; denial of optional Wi-Fi permissions does not prevent discovery.
 
 Headless configuration requires device/profile owner or system-app eligibility;
 actual APIs can still deny access. Ordinary apps return MANAGED_DEVICE_REQUIRED;
-there is no fallback that opens a confirmation on an unattended Pi. This phase
-does not provision a device owner, reflash the Pi or bypass OS permissions.
+there is no fallback that opens a confirmation on an unattended Pi. An optional
+debug management build is prepared below; it never assigns itself a role.
 
 Current adapter deliberately refuses to overwrite a matching saved SSID
 (SAVED_NETWORK_EXISTS). Reusing/replacing saved profiles is a later explicit
@@ -130,6 +130,55 @@ supplicant state and IPv4 assignment. IPv6-only validation remains future work.
 Internet availability is conservative: only a matching default-route Wi-Fi
 network identity with Android validation can set it true; redacted/unknown
 identity is not treated as internet proof. Backend readiness is never inferred.
+
+## Optional Android management preparation
+
+`-PmanagedWifiSetup=true` requires `-PpairedWifiSetup=true`. It enables only the
+debug `HubDeviceAdmin` receiver and marks that APK `android:testOnly=true`, so
+installation needs `adb install -r -t`. Default/debug-off and every release
+build keep the receiver disabled and the test-only flag false. The receiver is
+protected by `android.permission.BIND_DEVICE_ADMIN`, declares no password/wipe
+policies and contains no enrollment, account, network or recording actions.
+
+Building/installing the APK does not grant ownership. After a consistent backup,
+no open session and explicit deployment authorization, Android's own command is:
+
+```sh
+adb -s DEVICE shell dpm set-device-owner --user 0 org.aerovision.hub/.HubDeviceAdmin
+adb -s DEVICE shell dpm list-owners
+```
+
+This test-only registration can be removed with
+`dpm remove-active-admin --user 0 org.aerovision.hub/.HubDeviceAdmin`. Never remove
+unrelated admins/accounts or reset/reflash as an automatic fallback. Normal Wi-Fi
+API capability checks still apply after a successful role assignment. This is
+development provisioning, not a finished production enrollment process.
+
+On 2026-12-27 the user requested phone Wi-Fi setup even with the Pi offline.
+The prepared management APK passed debug/release/native-test builds, 112 JVM
+tests (one integration test skipped), release/debug manifest inspection and a
+native installed-package opt-in/test-only/binding-permission check. A separate
+read-only account-feature probe saw zero app-visible accounts while the shell
+reported one, so its compatibility result was explicitly inconclusive.
+
+Android refused the real provisioning command because accounts already exist.
+The sole system account provider was `emteria.license`. Android automatically
+rolled back the attempted admin registration: no owner and no active AeroVision
+admin remained. The licensing account was not removed. Final SQLite integrity
+passed with zero open sessions/pending uploads; all five pre-attempt surfer
+account/sensor preference files matched exactly. The normal hub was reopened.
+The opt-in test APK is installed but has no management privileges; Wi-Fi inputs
+remain unavailable. Further provisioning requires a separately approved
+license/account or first-boot deployment decision. No reset, root/reflash,
+network change or successful managed connection is claimed. Private evidence
+is under `local_data/phone-setup/wifi-managed-20261227/`.
+
+Android's [testing setup guidance](https://source.android.com/docs/devices/admin/testing-setup)
+describes account-free device-owner provisioning. Emteria's
+[first-start provisioning](https://emteria.com/kb/introduction-to-device-provisioning)
+can preinstall an app as device owner, but is not reapplied to an already-set-up
+device. Any license-account logout may require reactivation; user access to a
+valid activation method and separate approval are necessary before considering it.
 
 ## BLE framing and ownership
 

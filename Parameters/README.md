@@ -2,7 +2,7 @@
 
 Build configuration is passed as Gradle project properties to
 `raspberry_pi_hub/gradlew` (for example `-PspeedUnit=knots`). Changes require rebuild
-and reinstall. Sensor addresses are selected on the PU and saved locally without
+and reinstall. Sensor addresses are selected on the phone or PU and saved locally without
 a rebuild. No general settings screen is implemented. `HudAppearanceConfig`
 also accepts color and brightness together for the future settings UI.
 
@@ -10,6 +10,7 @@ also accepts color and brightness together for the future settings UI.
 | --- | --- | --- | --- |
 | `simulatorEnabled` | `false` | `true`, `false`; live sensors by default. The PU **Mock data** switch overrides it in memory; enabled means synthetic metrics on both displays and stops sensor acquisition. No simulation banner is rendered. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SIMULATOR_ENABLED` |
 | `pairedWifiSetup` | `false` | `true` enables authenticated Android pairing for the approved debug-only phone setup prototype. Release builds always disable these controls. This is not production headless authorization or surfer enrollment; see the [provisioning contract](../contracts/wifi-provisioning.md). | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.PAIRED_WIFI_SETUP` |
+| `managedWifiSetup` | `false` | Opt-in debug-only removable device-admin receiver/test APK; requires `pairedWifiSetup=true` and install with `-t`. Building/installing does not assign Android ownership. Explicit `dpm` provisioning is separate and may be blocked by existing accounts. Release always disables the receiver/test-only flag. | `build.gradle.kts` → `BuildConfig.MANAGED_WIFI_SETUP`, manifest placeholders |
 | `speedUnit` | `km/h` | `km/h` or `knots`, displayed as `km/h` or `kts`. One internal speed in m/s; multiply by 3.6 or 3600/1852 for display. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.SPEED_UNIT`; `main/SessionController.kt` |
 | `recordingOwnerId` | Empty | Temporary public lowercase surfer application UUID for local live recording. Fallback for capture-only builds; signed-in surfer mapping takes precedence. Empty blocks live Start if no cached signed-in owner exists. Not an authentication token. | `build.gradle.kts` → `BuildConfig.RECORDING_OWNER_ID` |
 | `controllerHost` | Empty | Debug-only Firebase Emulator host: localhost or an explicitly configured canonical unicast IPv4 address. For direct Wi-Fi, use the Mac's Wi-Fi address with the restricted gateway. Empty disables emulator sync; release builds never use HTTP emulators. | `build.gradle.kts` → `BuildConfig.CONTROLLER_HOST` |
@@ -28,7 +29,7 @@ also accepts color and brightness together for the future settings UI.
 | Queued disk samples | 256 | Bounds in-flight sample work; overflow stops recording and retains committed data. Control writes retain queue space. | `main/RecordingWorker.kt` → `maxQueuedSamples` |
 | `hudColor` | `#FFBF00` (amber) | Opaque `#RRGGBB` color for metric numbers, labels and icons on both displays. Session and battery status retain their own colors. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.HUD_COLOR`; `maverick/HudAppearanceConfig.kt` |
 | `hudBrightness` | `200` | Integer 1–255, applied through the glasses SDK when ready, including reconnects. PU preview reflects color; brightness must be judged on the glasses. | `raspberry_pi_hub/build.gradle.kts` → `BuildConfig.HUD_BRIGHTNESS`; `maverick/MaverickDisplay.kt` |
-| HR / Atlas address | Unassigned | Explicit selection from the PU BLE scan; saved locally per hub. Different addresses required. Changing one reconnects only that source during a live session. | `main/SensorSelection.kt`; `main/SessionActivity.kt` |
+| HR / Atlas address | Unassigned | Explicit phone/PU selection from the Pi's BLE scan; saved locally per hub. Different addresses required. An open session, including paused, blocks equipment changes. Explicit phone Connect retries a non-ready selected source immediately. | `main/SensorSelection.kt`; `main/SessionActivity.kt`; `main/HubEquipment.kt` |
 | HR freshness | 5,000 ms | At or above this age, BPM becomes unavailable. Uses valid notification reception time; reported no-contact or zero BPM also hides HR. Rebuild to change. | `main/LiveTelemetry.kt` → `HR_STALE_MS` |
 | Atlas freshness | 2,000 ms | At or above this age, all Atlas fields become unavailable. Unrelated/malformed packets do not refresh the age. Rebuild to change. | `main/LiveTelemetry.kt` → `ATLAS_STALE_MS` |
 | Live publish interval | 250 ms | Shared HUD/PU metrics and freshness evaluation; host monotonic clock. Rebuild to change. | `main/LiveSensorService.kt` → `PUBLISH_INTERVAL_MS` |
