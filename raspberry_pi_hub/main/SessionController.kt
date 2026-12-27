@@ -56,6 +56,7 @@ data class SessionUiState(
     val recordingId: String? = null,
     val recordingBusy: Boolean = false,
     val accountBusy: Boolean = false,
+    val configurationBusy: Boolean = false,
     val recordingError: String? = null,
     val timeUnverified: Boolean = false,
     val sessionNumber: Int = 0,
@@ -66,12 +67,13 @@ data class SessionUiState(
     val glassesBattery: GlassesBattery = GlassesBattery(),
     val wifi: WifiStatus = WifiStatus.DISCONNECTED,
     val monitoringSensors: Boolean = false,
+    val monitoringEquipment: Boolean = false,
     val inputGeneration: Long = 0,
     val liveStatus: String = "Select HR band and Atlas to check connections",
     val sensors: SensorAvailability = SensorAvailability(),
 ) {
     val hasSession: Boolean get() = active || recordingId != null || startedAtMillis != null
-    val liveSensorsWanted: Boolean get() = !simulatorEnabled && (active || monitoringSensors)
+    val liveSensorsWanted: Boolean get() = !simulatorEnabled && (active || monitoringSensors || monitoringEquipment)
 }
 
 enum class SideInput { TAP, LONG_TAP, FORWARD, BACKWARD, UNKNOWN }
@@ -84,6 +86,7 @@ class SessionController(
     var state = SessionUiState(simulatorEnabled = simulatorEnabled, speedUnit = speedUnit)
         private set
     var onChange: (SessionUiState) -> Unit = {}
+    internal var onDisplayChange: (SessionUiState) -> Unit = {}
     private var automaticBlank = false
     private var lastSideEventAt: Long? = null
 
@@ -115,12 +118,13 @@ class SessionController(
         val resolved = navigable(next)
         if (resolved != state) {
             state = resolved
+            onDisplayChange(state)
             onChange(state)
         }
     }
 
     fun start(nowMillis: Long) {
-        if (state.active || state.recordingBusy || state.accountBusy) return
+        if (state.active || state.recordingBusy || state.accountBusy || state.configurationBusy) return
         if (state.hasSession) {
             val id = state.recordingId
             if (recording != null && id != null) {
@@ -236,7 +240,7 @@ class SessionController(
     }
 
     fun sideInput(input: SideInput, nowMillis: Long) {
-        if (state.recordingBusy || state.accountBusy) return
+        if (state.recordingBusy || state.accountBusy || state.configurationBusy) return
         if (input != SideInput.TAP) expireEndConfirmation(nowMillis)
         when (input) {
             SideInput.TAP -> {
@@ -254,7 +258,7 @@ class SessionController(
     }
 
     fun setSimulatorEnabled(enabled: Boolean) {
-        if (state.recordingBusy || recording != null && state.hasSession) {
+        if (state.recordingBusy || state.configurationBusy || recording != null && state.hasSession) {
             if (enabled != state.simulatorEnabled)
                 update(state.copy(recordingError = "End the session before changing input mode."))
             return
@@ -304,6 +308,8 @@ class SessionController(
     }
 
     fun monitorSensors(enabled: Boolean) = update(state.copy(monitoringSensors = enabled))
+    fun monitorEquipment(enabled: Boolean) = update(state.copy(monitoringEquipment = enabled))
+    fun configureEquipment(enabled: Boolean) = update(state.copy(configurationBusy = enabled))
     fun sensorsStopped(status: String) {
         if (!state.simulatorEnabled) update(state.copy(metrics = UiMetrics(), sensors = SensorAvailability(), liveStatus = status))
     }

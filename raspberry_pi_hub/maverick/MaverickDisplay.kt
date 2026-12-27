@@ -7,8 +7,7 @@ import UIKit.services.IEvsGlassesEvents
 import UIKit.app.data.BatteryLevel
 import UIKit.app.data.BTConstants
 import android.annotation.SuppressLint
-import android.app.Activity
-import android.app.AlertDialog
+import android.content.Context
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
@@ -23,10 +22,10 @@ import org.aerovision.hub.SideInput
 import org.aerovision.hub.GlassesBattery
 import java.util.UUID
 
-// SessionActivity grants Bluetooth/location permission before connect(). No metric sources here.
+// Hub UI/setup service grants Bluetooth permissions. No metric sources here.
 @SuppressLint("MissingPermission")
 class MaverickDisplay(
-    private val activity: Activity,
+    private val context: Context,
     onSideInput: (SideInput) -> Unit,
     private val appearance: HudAppearanceConfig? = configuredHudAppearance(),
     private val onBatteryChanged: (GlassesBattery) -> Unit = {},
@@ -44,7 +43,7 @@ class MaverickDisplay(
     private val handler = Handler(Looper.getMainLooper())
     private val retry: Runnable = Runnable {
         if (!closed && connectionWanted && !ready) {
-            if (runCatching { activity.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled }.getOrDefault(false) != true) status("Bluetooth off or permission required")
+            if (runCatching { context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled }.getOrDefault(false) != true) status("Bluetooth off or permission required")
             else connect()
         }
     }
@@ -56,13 +55,14 @@ class MaverickDisplay(
     }
     private var scanner: BluetoothLeScanner? = null
     private var scanCallback: ScanCallback? = null
-    private var selection: AlertDialog? = null
+    var onChoose: ((List<BluetoothDevice>) -> Unit)? = null
     var ready = false
         private set
 
     fun start() {
+        if (started || closed) return
         try {
-            val app = Evs.init(activity.applicationContext)
+            val app = Evs.init(context.applicationContext)
             initialized = true
             app.registerAppEvents(this)
             app.comm().registerCommunicationEvents(this)
@@ -81,7 +81,7 @@ class MaverickDisplay(
     fun connect() {
         connectionWanted = true
         handler.removeCallbacks(retry)
-        if (!started || closed || connecting || scanCallback != null || selection != null) return
+        if (!started || closed || connecting || scanCallback != null) return
         try {
             val app = Evs.instance()
             if (app.isReady()) {
@@ -89,7 +89,7 @@ class MaverickDisplay(
             } else if (app.comm().hasConfiguredDevice()) {
                 connecting = true
                 handler.postDelayed(connectionTimeout, 30_000)
-                if (!app.comm().connect()) { connecting = false; handler.removeCallbacks(connectionTimeout); discover() }
+                if (!app.comm().connect()) { connecting = false; handler.removeCallbacks(connectionTimeout); status("Connection failed") }
             } else discover()
         } catch (error: Exception) {
             connecting = false
@@ -99,7 +99,7 @@ class MaverickDisplay(
 
     private fun discover() {
         try {
-            val adapter = activity.getSystemService(BluetoothManager::class.java)?.adapter
+            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
             if (adapter == null || !adapter.isEnabled) { status("Bluetooth off"); return }
             if (adapter.isDiscovering) adapter.cancelDiscovery()
             scanner = adapter.bluetoothLeScanner
@@ -130,10 +130,7 @@ class MaverickDisplay(
                     0 -> status("Glasses not found")
                     1 -> connectDevice(found.single())
                     else -> {
-                        selection = AlertDialog.Builder(activity).setTitle("Glasses")
-                            .setItems(found.map { it.name ?: "Maverick" }.toTypedArray()) { _, index -> connectDevice(found[index]) }
-                            .setOnDismissListener { selection = null }
-                            .show()
+                        onChoose?.invoke(found) ?: status("Choose glasses from the phone")
                     }
                 }
             }, 6_000)
@@ -143,11 +140,12 @@ class MaverickDisplay(
         }
     }
 
-    private fun connectDevice(device: BluetoothDevice) {
+    fun connectDevice(device: BluetoothDevice, name: String? = null) {
+        connectionWanted = true
         if (closed) return
         try {
             val app = Evs.instance()
-            app.comm().setDeviceInfo(device.address, device.name ?: "Maverick")
+            app.comm().setDeviceInfo(device.address, name ?: device.name ?: "Maverick")
             connecting = true
             handler.removeCallbacks(connectionTimeout)
             handler.postDelayed(connectionTimeout, 30_000)
@@ -164,13 +162,14 @@ class MaverickDisplay(
         scanCallback = null
         scanner = null
     }
+    fun stopDiscovery() = stopScan()
 
     fun submit(frame: HudFrame) {
         screen.submit(frame)
     }
 
-    override fun onReady() = activity.runOnUiThread {
-        if (closed) return@runOnUiThread
+    override fun onReady() = onMain {
+        if (closed) return@onMain
         stopScan()
         connecting = false
         ready = true
@@ -197,10 +196,10 @@ class MaverickDisplay(
     override fun onBeginAuth(serial: String, fwVersion: Int) = Unit
     override fun onFailedToConnect() = status("Connection failed")
     override fun onError(errCode: AppErrorCode, description: String) = status("SDK error: $errCode")
-    override fun onBatteryChanged(percentage: Int) = activity.runOnUiThread {
+    override fun onBatteryChanged(percentage: Int) = onMain {
         if (!closed && ready) publishBattery(battery.copy(percentage = percentage.takeIf { it in 0..100 }))
     }
-    override fun onChargerStateChanged(isChargerConnected: Boolean) = activity.runOnUiThread {
+    override fun onChargerStateChanged(isChargerConnected: Boolean) = onMain {
         if (!closed && ready) publishBattery(battery.copy(charging = isChargerConnected))
     }
     private fun publishBattery(next: GlassesBattery) {
@@ -209,7 +208,7 @@ class MaverickDisplay(
             onBatteryChanged(next)
         }
     }
-    private fun status(message: String): Unit = activity.runOnUiThread {
+    private fun status(message: String): Unit = onMain {
         if (!closed) {
             ready = false
             publishBattery(GlassesBattery())
@@ -224,14 +223,32 @@ class MaverickDisplay(
         }
     }
 
+    private fun onMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else handler.post(action)
+    }
+    val linkConnected: Boolean get() = started && Evs.instance().comm().isConnected()
+    val address: String? get() = if (started) Evs.instance().comm().getDeviceId()?.takeIf { it.isNotEmpty() } else null
+    val name: String? get() = if (started) Evs.instance().comm().getDeviceName()?.takeIf { it.isNotEmpty() } else null
+    fun configureTarget(address: String?, name: String?) {
+        if (started) Evs.instance().comm().setDeviceInfo(address, name)
+    }
+
+    fun disconnect() {
+        connectionWanted = false
+        connecting = false
+        stopScan()
+        handler.removeCallbacksAndMessages(null)
+        if (started) Evs.instance().comm().disconnect()
+        status("Disconnected")
+    }
+
     fun close() {
         publishBattery(GlassesBattery())
         closed = true
         connectionWanted = false
         stopScan()
         handler.removeCallbacksAndMessages(null)
-        selection?.dismiss()
-        selection = null
+        onChoose = null
         if (!initialized) return
         val app = Evs.instance()
         app.unregisterAppEvents(this)

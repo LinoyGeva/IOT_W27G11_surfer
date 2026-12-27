@@ -77,23 +77,28 @@ offline Canvas renderer; text rasterization can differ from the glasses.
    `02 09 01` activation write, once per connection. Garmin enables `0x2A37`.
 4. Check the status icons before **Start Session**. Idle/paused monitoring updates
    source readiness in memory without saving samples or creating a session. Links
-   stay connected through Start/Pause/Resume/End while the app remains visible.
-   Leaving the app stops idle monitoring; active recording continues in the
+   stay connected through Start/Pause/Resume/End. With phone setup enabled,
+   equipment monitoring also continues without the Pi screen. Otherwise leaving
+   the app stops idle monitoring; active recording continues in the
    foreground service. **Connect sensors** retries service
    startup after permission or foreground-start errors; connection failures
-   retry automatically. Missing selections remain available to choose during a
-   session. On Android 11, enable system location services for scanning.
+   retry automatically. End any open session before changing equipment.
+   On Android 11, enable system location services for scanning.
 
 The [connected-device foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types#connected-device) owns both GATT links and a renewable partial wake lock,
 so live acquisition continues when the Activity pauses or the display sleeps.
-The existing Activity-owned Maverick SDK keeps receiving HUD frames while that
-Activity exists, including while paused; recreation reattaches and resubmits the
-current scene. Finishing/recreating the Activity no longer ends a recording.
+The application-owned Maverick SDK keeps receiving HUD frames independently of
+the optional Pi Activity. The Activity attaches its preview/status listeners;
+finishing/recreating it does not replace the SDK owner or end a recording.
 The foreground sensor service is configured to continue after task removal;
 this lifecycle still needs device verification. After process death/reboot, the
 next app launch recovers durable records and closes any interrupted recording
 at its latest durable reception time (start time if empty), leaving recording OFF.
 Nothing fabricates readings for the downtime.
+
+Phone equipment selection and its cancellation/Finish rules are owned by the
+[equipment setup contract](../contracts/phone-equipment.md). Wi-Fi configuration
+remains manual for this checkpoint; no Android device-owner change is made.
 
 Each source has its own connection, timeout, retry and reception timestamp.
 Disconnects clear only that source. Valid-packet silence makes its fields `--`
@@ -351,6 +356,11 @@ reserved space. Capture errors remain separate from network/authentication statu
 
 ## Verification
 
+The phone equipment checkpoint adds three independent source selectors and an
+application-owned glasses SDK. Its local/native results, published UI review and
+remaining hardware limits are recorded in the
+[equipment contract](../contracts/phone-equipment.md#verification).
+
 The BLE Wi-Fi provisioning prototype includes the command engine, Android GATT
 service and Chrome browser controls. Authenticated Android pairing is enabled
 only in the explicitly selected debug test build. Bounded Pi/Android Chrome
@@ -365,7 +375,7 @@ two `HudReadyUiTest` cases and `PausedSwipeRecordingTest`. The ring-color test
 initially sampled an anti-aliased edge; sampling inside the same stroke corrected
 that assertion without changing the renderer. The gesture test uses injected
 SDK events and synthetic samples in isolated native SQLite; it never uploads
-them. The current debug build and 104 JVM tests also pass, with one opt-in
+them. That debug build and 104 JVM tests also passed, with one opt-in
 emulator integration test skipped.
 
 Separately, the wearer physically tapped Start, paused (amber bars), resumed

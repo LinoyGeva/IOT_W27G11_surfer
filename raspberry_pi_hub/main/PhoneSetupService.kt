@@ -63,6 +63,7 @@ class PhoneSetupService : Service() {
                 .setContentIntent(open).addAction(Notification.Action.Builder(null, "Stop setup", stop).build()).setOngoing(true).build()
             startForeground(21, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             running = true
+            (application as HubApplication).equipment.monitor()
             startGatt()
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("enabled", true).apply()
             return START_STICKY // Only provisioning restarts; recording state is never resumed here.
@@ -76,6 +77,7 @@ class PhoneSetupService : Service() {
     override fun onDestroy() {
         running = false
         gatt?.close(); gatt = null
+        (application as HubApplication).controller.monitorEquipment(false)
         runCatching { unregisterReceiver(bluetooth) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         if (!status.startsWith("Phone setup unavailable")) status = "Phone setup stopped"
@@ -89,8 +91,11 @@ class PhoneSetupService : Service() {
         fun bluetoothPermissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
             arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE)
             else emptyArray()
-        fun permissions() = bluetoothPermissions() + arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION) +
-            if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES) else emptyArray()
+        fun permissions(): Array<String> = (bluetoothPermissions().toList() +
+            LiveSensorService.requiredBluetoothPermissions().toList() +
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION) +
+            if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES) else emptyList())
+            .distinct().toTypedArray()
         fun start(context: Context) {
             try { context.startForegroundService(Intent(context, PhoneSetupService::class.java)) }
             catch (_: Exception) { status = "Android could not start phone setup. Reopen the app, check permissions and try again." }

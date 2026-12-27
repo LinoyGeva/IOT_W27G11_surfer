@@ -11,18 +11,29 @@ class DeviceSetupStore extends ChangeNotifier {
     transport.onDisconnect = () => disconnect(reason: 'DISCONNECTED');
   }
   final DeviceSetupTransport transport;
-  Map<String, dynamic>? info, status;
+  Map<String, dynamic>? info, status, equipment;
   String? error;
   bool busy = false, authorized = false;
   bool polling = true;
   int _generation = 0;
   Timer? _poll;
   bool _disposed = false;
+  bool _refreshing = false;
   bool get connected => info != null;
   bool get pairingEnabled =>
       info?['controls'] == 'ANDROID_AUTHENTICATED_PAIRING';
-  bool get working =>
+  bool get wifiWorking =>
       status?['state'] == 'SCANNING' || status?['state'] == 'CONNECTING';
+  bool get working =>
+      wifiWorking ||
+      equipment?['state'] == 'SCANNING' ||
+      equipment?['state'] == 'CONNECTING';
+  bool get supportsEquipment => info?['equipment_supported'] == true;
+  List<Map<String, dynamic>> get sources =>
+      (equipment?['sources'] as List? ?? const []).cast<Map<String, dynamic>>();
+  List<Map<String, dynamic>> get candidates =>
+      (equipment?['candidates'] as List? ?? const [])
+          .cast<Map<String, dynamic>>();
   List<Map<String, dynamic>> get networks =>
       (status?['networks'] as List? ?? const [])
           .whereType<Map<String, dynamic>>()
@@ -41,6 +52,9 @@ class DeviceSetupStore extends ChangeNotifier {
         error = _safeError(
           failure is DeviceSetupException ? failure.code : null,
         );
+        if (error == 'DISCONNECTED' || error == 'TIMEOUT') {
+          disconnect(reason: error);
+        }
       }
     } finally {
       if (generation == _generation && !_disposed) {
@@ -90,7 +104,17 @@ class DeviceSetupStore extends ChangeNotifier {
     } else if (reply['error'] == null) {
       throw const DeviceSetupException('INVALID_REPLY');
     }
-    final code = reply['error'] ?? status?['error'];
+    final gear = reply['equipment'];
+    if (supportsEquipment && gear == null) {
+      throw const DeviceSetupException('INVALID_REPLY');
+    }
+    if (gear != null) {
+      if (gear is! Map<String, dynamic> || !_validEquipment(gear)) {
+        throw const DeviceSetupException('INVALID_REPLY');
+      }
+      equipment = gear;
+    }
+    final code = reply['error'] ?? equipment?['error'] ?? status?['error'];
     error = code == null ? null : _safeError(code is String ? code : null);
   }
 
@@ -123,10 +147,32 @@ class DeviceSetupStore extends ChangeNotifier {
       if (!busy && authorized && polling) unawaited(refresh());
     });
   });
-  Future<void> refresh() => _run((generation) async {
-    final reply = await transport.refresh();
-    if (generation == _generation) _apply(reply);
-  });
+  Future<void> refresh() async {
+    if (_disposed || busy || _refreshing || !authorized) return;
+    final generation = _generation;
+    _refreshing = true;
+    try {
+      final reply = await transport.refresh();
+      if (generation == _generation && !_disposed && !busy) {
+        _apply(reply);
+        notifyListeners();
+      }
+    } catch (failure) {
+      if (generation == _generation && !_disposed) {
+        error = _safeError(
+          failure is DeviceSetupException ? failure.code : null,
+        );
+        if (error == 'DISCONNECTED' || error == 'TIMEOUT') {
+          disconnect(reason: error);
+        } else {
+          notifyListeners();
+        }
+      }
+    } finally {
+      if (generation == _generation) _refreshing = false;
+    }
+  }
+
   Future<void> command(String op, [Map<String, dynamic> fields = const {}]) =>
       _run((generation) async {
         if (!authorized) throw const DeviceSetupException('UNAUTHORIZED');
@@ -145,8 +191,10 @@ class DeviceSetupStore extends ChangeNotifier {
     transport.disconnect();
     info = null;
     status = null;
+    equipment = null;
     authorized = false;
     busy = false;
+    _refreshing = false;
     error = reason;
     if (!_disposed) notifyListeners();
   }
@@ -184,6 +232,13 @@ class DeviceSetupStore extends ChangeNotifier {
         'UNSUPPORTED_BROWSER',
         'INVALID_REPLY',
         'CONNECTION_FAILED',
+        'SESSION_OPEN',
+        'DEVICE_NOT_FOUND',
+        'SOURCE_IN_USE',
+        'NO_CONNECTED_DEVICE',
+        'BLUETOOTH_OFF',
+        'LIVE_MODE_REQUIRED',
+        'CONFIGURATION_CHANGED',
       }.contains(code)
       ? code!
       : 'CONNECTION_FAILED';
@@ -201,4 +256,54 @@ class DeviceSetupStore extends ChangeNotifier {
       value.isNotEmpty &&
       utf8.encode(value).length <= 32 &&
       value.runes.every((code) => code >= 32 && code != 127);
+
+  bool _validEquipment(Map<String, dynamic> value) {
+    const kinds = {'GLASSES', 'ATLAS', 'HR'};
+    final sources = value['sources'], candidates = value['candidates'];
+    bool address(dynamic v) =>
+        v is String && RegExp(r'^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$').hasMatch(v);
+    bool name(dynamic v) =>
+        v == null ||
+        v is String &&
+            utf8.encode(v).length <= 48 &&
+            v.runes.every((c) => c >= 32 && c != 127);
+    return value['version'] == 1 &&
+        const {
+          'IDLE',
+          'SCANNING',
+          'CONNECTING',
+          'READY',
+          'ERROR',
+          'SAVED',
+        }.contains(value['state']) &&
+        value['can_continue'] is bool &&
+        value['session_open'] is bool &&
+        value['wifi_connected'] is bool &&
+        value['review_token'] is String &&
+        RegExp(r'^[0-9a-f]{64}$').hasMatch(value['review_token']) &&
+        sources is List &&
+        sources.length == 3 &&
+        sources.every(
+          (s) =>
+              s is Map<String, dynamic> &&
+              kinds.contains(s['kind']) &&
+              (s['address'] == null || address(s['address'])) &&
+              name(s['name']) &&
+              s['connected'] is bool &&
+              s['data_available'] is bool &&
+              s['status'] is String,
+        ) &&
+        sources.map((s) => s['kind']).toSet().length == 3 &&
+        candidates is List &&
+        candidates.length <= 16 &&
+        candidates.every(
+          (s) =>
+              s is Map<String, dynamic> &&
+              kinds.contains(s['kind']) &&
+              address(s['address']) &&
+              s['name'] is String &&
+              name(s['name']) &&
+              s['rssi'] is int,
+        );
+  }
 }

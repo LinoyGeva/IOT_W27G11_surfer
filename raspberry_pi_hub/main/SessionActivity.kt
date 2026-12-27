@@ -23,7 +23,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.everysight.evskit.android.internal.ui.preview.PreviewView
 import org.aerovision.hub.maverick.*
 
-/** Display state belongs to the Activity; durable recording belongs to the Application. */
+/** Optional Pi controls and preview. Recording and device links belong to the Application. */
 class SessionRuntime(application: Application) : AndroidViewModel(application) {
     val controller = (application as HubApplication).controller
     val simulator = SessionSimulator()
@@ -68,6 +68,14 @@ class SessionActivity : ComponentActivity() {
         private set
     private var foreground = false
     private var destroyed = false
+    private var glassesPicker: AlertDialog? = null
+    private val glassesStatus: (String) -> Unit = { message ->
+        if (!destroyed) {
+            status.text = message
+            livePreview.visibility = if (glasses.ready) View.VISIBLE else View.GONE
+            offlinePreview.visibility = if (glasses.ready) View.GONE else View.VISIBLE
+        }
+    }
     private val sessionBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() { controller.requestEnd(now()) }
     }
@@ -102,19 +110,17 @@ class SessionActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
         hub.synchronization?.onChange = ::renderSync
-        glasses = MaverickDisplay(this,
-            { input -> runOnUiThread { controller.sideInput(input, now()) } },
-            onBatteryChanged = { controller.updateGlassesBattery(it) },
-        ) { message ->
-            if (!destroyed) {
-                Log.i("AeroVisionGlasses", "ready=${glasses.ready} status=$message")
-                status.text = message
-                livePreview.visibility = if (glasses.ready) View.VISIBLE else View.GONE
-                offlinePreview.visibility = if (glasses.ready) View.GONE else View.VISIBLE
-            }
+        glasses = hub.equipment.glasses
+        hub.equipment.listen(glassesStatus)
+        glasses.onChoose = { devices ->
+            glassesPicker?.dismiss()
+            glassesPicker = AlertDialog.Builder(this).setTitle("Glasses")
+                .setItems(devices.map { it.name ?: "Maverick" }.toTypedArray()) { _, index ->
+                    if (!controller.state.configurationBusy) glasses.connectDevice(devices[index])
+                }.show()
         }
         controller.onChange = ::render
-        glasses.start()
+        hub.equipment.start()
         render(controller.state)
     }
 
@@ -172,7 +178,7 @@ class SessionActivity : ComponentActivity() {
         displayPanel.addView(previewHost, LinearLayout.LayoutParams(-1, -2))
         status = label("Disconnected", 13f)
         displayPanel.addView(status)
-        displayPanel.addView(button("Connect glasses") { connectGlasses() })
+        displayPanel.addView(button("Connect glasses") { hub.equipment.disableGlasses(false); connectGlasses() })
         displayPanel.addView(button("Phone setup") { startActivity(Intent(this, PhoneSetupActivity::class.java)) })
         sensorStatus = label("Select sensors for live data", 13f)
         displayPanel.addView(sensorStatus)
@@ -190,7 +196,7 @@ class SessionActivity : ComponentActivity() {
         displayPanel.addView(clockStatus)
         signIn = button("Sign in surfer") { showSignIn() }
         signOut = button("Sign out surfer") {
-            if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy) {
+            if (!controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy && !controller.state.configurationBusy) {
                 controller.setAccountBusy(true)
                 controller.stop { saved ->
                     if (saved) hub.synchronization?.signOut { controller.setAccountBusy(false); renderSync() }
@@ -250,10 +256,10 @@ class SessionActivity : ComponentActivity() {
         val frame = HudScene.frame(state)
         offlinePreview.frame = frame
         livePreview.contentDescription = frame.description
-        glasses.submit(frame)
         summary.text = when {
             state.recordingError != null -> state.recordingError
             state.recordingBusy -> "Saving recording…"
+            state.configurationBusy -> "Finish or cancel equipment setup on your phone"
             state.active -> "Recording locally · ${state.page.title}\n${if (state.timeUnverified) "Time unverified · using Pi clock" else state.page.requirement}"
             state.hasSession -> "Session paused · ${if (state.timeUnverified) "time unverified · " else ""}resume to continue, or End session to finish"
             else -> "Ready to record · local data retained for synchronization"
@@ -262,12 +268,12 @@ class SessionActivity : ComponentActivity() {
         start.text = if (state.hasSession) "Resume recording" else "Start Session"
         next.visibility = if (state.active) View.VISIBLE else View.GONE
         end.visibility = if (state.active) View.VISIBLE else View.GONE
-        start.isEnabled = !state.recordingBusy && !state.accountBusy
+        start.isEnabled = !state.recordingBusy && !state.accountBusy && !state.configurationBusy
         next.isEnabled = !state.recordingBusy && state.endRequestedAtMillis == null
         end.isEnabled = !state.recordingBusy
         mockControls.visibility = if (state.simulatorEnabled) View.VISIBLE else View.GONE
         simulatorSwitch.isChecked = state.simulatorEnabled
-        simulatorSwitch.isEnabled = !state.hasSession && !state.recordingBusy && !state.accountBusy
+        simulatorSwitch.isEnabled = !state.hasSession && !state.recordingBusy && !state.accountBusy && !state.configurationBusy
         val assignments = "HR band: ${selection.address(SensorKind.HR) ?: "not selected"}\nAtlas: ${selection.address(SensorKind.ATLAS) ?: "not selected"}"
         sensorStatus.text = "$assignments\n${when {
             state.simulatorEnabled -> "Mock data · live sensors stopped"
@@ -297,14 +303,14 @@ class SessionActivity : ComponentActivity() {
             "${account?.email ?: "No surfer signed in"}\n${sync.status.message}\n${sync.status.pending} pending local records"
         signIn.visibility = if (sync == null) View.GONE else View.VISIBLE
         signOut.visibility = if (account == null) View.GONE else View.VISIBLE
-        val enabled = !controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy
+        val enabled = !controller.state.active && !controller.state.recordingBusy && !controller.state.accountBusy && !controller.state.configurationBusy
         signIn.isEnabled = enabled
         signOut.isEnabled = enabled
         endSession.isEnabled = controller.state.hasSession && !controller.state.recordingBusy && !controller.state.accountBusy
     }
 
     private fun showSignIn() {
-        if (controller.state.active || controller.state.recordingBusy || controller.state.accountBusy) return
+        if (controller.state.active || controller.state.recordingBusy || controller.state.accountBusy || controller.state.configurationBusy) return
         val sync = hub.synchronization ?: return
         controller.setAccountBusy(true)
         signInDialog = SurferSignInDialog(this, submit = { email, password, complete ->
@@ -356,6 +362,7 @@ class SessionActivity : ComponentActivity() {
     }
 
     private fun connectGlasses() {
+        if (hub.equipment.glassesDisabled || controller.state.configurationBusy) return
         withBluetoothPermission {
             glasses.connect()
             ensureSensors()
@@ -373,7 +380,9 @@ class SessionActivity : ComponentActivity() {
     }
 
     private fun selectSensor(kind: SensorKind) = withBluetoothPermission {
+        if (controller.state.configurationBusy || controller.state.hasSession || controller.state.recordingBusy) return@withBluetoothPermission
         sensorPicker.open(kind) { address ->
+            if (controller.state.configurationBusy || controller.state.hasSession || controller.state.recordingBusy) return@open
             val other = if (kind == SensorKind.HR) SensorKind.ATLAS else SensorKind.HR
             if (address != null && address == selection.address(other)) {
                 sensorStatus.text = "Choose a different address for each sensor"
@@ -407,7 +416,8 @@ class SessionActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
-        PhoneSetupService.resumeIfEnabled(this)
+        if (intent.getBooleanExtra(EXTRA_AUTO_CONNECT_SENSORS, true) && intent.getBooleanExtra(EXTRA_AUTO_CONNECT_GLASSES, true))
+            PhoneSetupService.resumeIfEnabled(this)
         sensorServiceRequested = false
         controller.monitorSensors(intent.getBooleanExtra(EXTRA_AUTO_CONNECT_SENSORS, true))
         controller.expireEndConfirmation(now())
@@ -434,7 +444,9 @@ class SessionActivity : ComponentActivity() {
         endDialog?.dismiss()
         signInDialog?.dialog?.dismiss()
         sensorPicker.close()
-        glasses.close()
+        hub.equipment.unlisten(glassesStatus)
+        glasses.onChoose = null
+        glassesPicker?.dismiss()
         super.onDestroy()
     }
 

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'device_setup_platform.dart';
 import 'device_setup_store.dart';
 import 'device_setup_transport.dart';
+import 'device_equipment.dart';
 
 class DeviceSetupPage extends StatefulWidget {
   const DeviceSetupPage({
@@ -74,8 +75,10 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                 'Connect your phone to the Pi over Bluetooth. The Pi does not need Wi-Fi for this connection.',
               ),
               const SizedBox(height: 8),
-              const Text(
-                'This step checks connectivity and configures optional Pi Wi-Fi. It does not change the Pi’s recording account.',
+              Text(
+                store.supportsEquipment
+                    ? 'Choose the equipment connected by the Pi. The Pi’s recording account stays unchanged.'
+                    : 'This step checks connectivity and configures optional Pi Wi-Fi. It does not change the Pi’s recording account.',
               ),
               if (!widget.verified)
                 const Padding(
@@ -108,16 +111,28 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                     'Wi-Fi controls are disabled on this Pi. The device administrator must enable them before configuration.',
                   ),
                 if (store.pairingEnabled && !store.authorized) ...[
-                  const Text(
-                    'Protected Wi-Fi controls require Android Bluetooth pairing. A first connection may need confirmation on the Pi.',
+                  Text(
+                    store.supportsEquipment
+                        ? 'Authorize this phone to manage the Pi’s equipment over Bluetooth. First pairing may require confirmation on the Pi.'
+                        : 'Protected Wi-Fi controls require Android Bluetooth pairing. A first connection may need confirmation on the Pi.',
                   ),
                   FilledButton(
                     onPressed: enabled ? store.authorize : null,
-                    child: const Text('Authorize Wi-Fi controls'),
+                    child: Text(
+                      store.supportsEquipment
+                          ? 'Authorize device setup'
+                          : 'Authorize Wi-Fi controls',
+                    ),
                   ),
                 ],
                 if (store.authorized) ...[
+                  if (store.supportsEquipment) DeviceEquipment(store: store),
                   const SizedBox(height: 16),
+                  if (store.supportsEquipment &&
+                      store.info?['configure_available'] != true)
+                    const Text(
+                      'Wi-Fi configuration is manual in this version. Use the Pi settings to join a network; you can still scan Pi-visible networks below.',
+                    ),
                   const Text(
                     'Pi Wi-Fi is optional. Without it, recording stays local; connect later to upload.',
                   ),
@@ -144,56 +159,59 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                         password.clear();
                       }),
                     ),
-                  TextField(
-                    controller: ssid,
-                    enabled: canConfigure,
-                    maxLength: 32,
-                    decoration: const InputDecoration(
-                      labelText: 'Pi Wi-Fi network name (SSID)',
-                    ),
-                  ),
-                  DropdownButton<String>(
-                    value: security,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'wpa2',
-                        child: Text('WPA2 personal'),
+                  if (!store.supportsEquipment ||
+                      store.info?['configure_available'] == true) ...[
+                    TextField(
+                      controller: ssid,
+                      enabled: canConfigure,
+                      maxLength: 32,
+                      decoration: const InputDecoration(
+                        labelText: 'Pi Wi-Fi network name (SSID)',
                       ),
-                      DropdownMenuItem(
-                        value: 'wpa3',
-                        child: Text('WPA3 personal'),
-                      ),
-                    ],
-                    onChanged: canConfigure
-                        ? (value) => setState(() => security = value!)
-                        : null,
-                  ),
-                  TextField(
-                    controller: password,
-                    enabled: canConfigure,
-                    obscureText: true,
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Wi-Fi password',
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: canConfigure
-                        ? () {
-                            final secret = password.text;
-                            password.clear();
-                            store.command('connect_wifi', {
-                              'ssid': ssid.text,
-                              'security': security,
-                              'password': secret,
-                            });
-                          }
-                        : null,
-                    child: const Text('Connect Pi to Wi-Fi'),
-                  ),
+                    DropdownButton<String>(
+                      value: security,
+                      isExpanded: true,
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'wpa2',
+                          child: Text('WPA2 personal'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'wpa3',
+                          child: Text('WPA3 personal'),
+                        ),
+                      ],
+                      onChanged: canConfigure
+                          ? (value) => setState(() => security = value!)
+                          : null,
+                    ),
+                    TextField(
+                      controller: password,
+                      enabled: canConfigure,
+                      obscureText: true,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Wi-Fi password',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: canConfigure
+                          ? () {
+                              final secret = password.text;
+                              password.clear();
+                              store.command('connect_wifi', {
+                                'ssid': ssid.text,
+                                'security': security,
+                                'password': secret,
+                              });
+                            }
+                          : null,
+                      child: const Text('Connect Pi to Wi-Fi'),
+                    ),
+                  ],
                   Text(_stateLabel(store.status?['state'] as String?)),
                   if (connection != null)
                     Text(
@@ -202,7 +220,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                   const Text(
                     'Cloud sign-in and upload readiness have not been checked by this step.',
                   ),
-                  if (store.working)
+                  if (store.wifiWorking)
                     OutlinedButton(
                       onPressed: enabled ? () => store.command('cancel') : null,
                       child: const Text('Cancel Wi-Fi operation'),
@@ -217,7 +235,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                   child: const Text('Disconnect phone'),
                 ),
               ],
-              if (store.busy)
+              if (store.busy || store.working)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: LinearProgressIndicator(),
@@ -242,8 +260,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   String _reason(String? code) => switch (code) {
     null => 'Wi-Fi operations available',
     'WIFI_OFF' => 'Wi-Fi is off; Bluetooth remains connected',
-    'MANAGED_DEVICE_REQUIRED' =>
-      'Network changes need device-administrator permission',
+    'MANAGED_DEVICE_REQUIRED' => 'Configured on the Pi in this version',
     'PERMISSION_REQUIRED' => 'Wi-Fi permissions need to be granted on the Pi',
     'LOCATION_REQUIRED' =>
       'Android location services are needed for Wi-Fi scanning',
@@ -260,6 +277,15 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
     _ => 'Waiting for Pi status',
   };
   String _error(String code) => switch (code) {
+    'SESSION_OPEN' => 'End the current session before changing equipment, including a paused session.',
+    'DEVICE_NOT_FOUND' =>
+      'Scan on the Pi and select a device from its latest results.',
+    'SOURCE_IN_USE' => 'That device is already assigned to another source. Choose the correct sensor.',
+    'NO_CONNECTED_DEVICE' => 'Connect at least one device before continuing.',
+    'BLUETOOTH_OFF' => 'Bluetooth is off on the Pi. Enable it and reconnect.',
+    'LIVE_MODE_REQUIRED' =>
+      'Turn off Mock data on the Pi before configuring live equipment.',
+    'CONFIGURATION_CHANGED' => 'Connections changed during review. Check the equipment and finish again.',
     'INVALID_REQUEST' => 'Check the network name and password. Personal Wi-Fi passwords must be 8–63 printable characters.',
     'UNAUTHORIZED' =>
       'Authorize the phone’s protected connection before changing Wi-Fi.',

@@ -4,7 +4,10 @@ Verified surfers can open **Connect a device** for the Android Chrome BLE/Wi-Fi
 prototype. Pi Wi-Fi is optional for Bluetooth discovery. Pairing requirements,
 current limits and the hardware test sequence are documented in the
 [provisioning contract](../contracts/wifi-provisioning.md). This page does not
-yet transfer the browser's recording account or configure the three sensors.
+yet transfer the browser's recording account. The
+[equipment extension](../contracts/phone-equipment.md) adds Pi-owned Glasses,
+Atlas and HR selection, connection status and reviewed Finish. Wi-Fi stays manual;
+phone recording controls are a later checkpoint.
 
 The client provides Firebase sign-in/registration, password visibility/reset, email
 verification, interrupted-profile recovery, own profile editing, groups,

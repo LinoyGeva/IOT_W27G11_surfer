@@ -24,8 +24,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
     private var advertising: AdvertiseCallback? = null
     private var peer: BluetoothDevice? = null
     private var leaseAddress: String? = null
-    private var engine: WifiProvisioning? = null
-    private var latest = WifiSetupReply(state = WifiSetupState())
+    private var engine: PhoneProvisioning? = null
     private var frames = ProvisioningFrames()
     private var pages = ProvisioningPages()
     private var mtu = 23
@@ -97,29 +96,26 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         val capability = runCatching { AndroidProvisioningWifi(context).capabilities() }.getOrNull()
         return JSONObject().put("version", 1).put("wire_version", 1).put("platform", "android")
             .put("controls", if (pairedControls) "ANDROID_AUTHENTICATED_PAIRING" else "READ_ONLY")
+            .put("equipment_supported", true)
             .put("scan_available", capability?.scan == true).put("configure_available", capability?.configure == true)
             .put("wifi_reason", capability?.reason?.name ?: if (capability == null) "UNAVAILABLE" else JSONObject.NULL)
             .put("backend_status", "NOT_CHECKED").toString().toByteArray(Charsets.UTF_8)
     }
 
-    private fun lease(device: BluetoothDevice): WifiProvisioning {
+    private fun lease(device: BluetoothDevice): PhoneProvisioning {
         check(authorized(device))
         handler.removeCallbacks(expire)
         if (engine == null) {
             leaseAddress = device.address
-            engine = WifiProvisioning(AndroidProvisioningWifi(context)).also { current ->
-                current.onChange = { state -> latest = WifiSetupReply(state = state); notifyHint() }
+            engine = PhoneProvisioning(AndroidProvisioningWifi(context), AndroidEquipment(context as HubApplication)).also { current ->
+                current.onChange = { notifyHint() }
             }
-            latest = WifiSetupReply(state = engine!!.state)
         }
         check(leaseAddress == device.address)
         return engine!!
     }
 
-    private fun snapshot(): ByteArray = JSONObject().put("version", 1)
-        .put("error", latest.error?.name ?: JSONObject.NULL)
-        .put("status", latest.state?.let { JSONObject(it.json()) } ?: JSONObject.NULL)
-        .toString().toByteArray(Charsets.UTF_8)
+    private fun snapshot(): ByteArray = checkNotNull(engine).snapshot()
 
     private fun notifyHint() {
         val device = peer ?: return
@@ -214,7 +210,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
                     handler.removeCallbacks(expireFrame)
                     if (frames.pending) handler.postDelayed(expireFrame, ProvisioningWire.FRAME_TIMEOUT_MS)
                     when (action) {
-                        is ProvisioningAction.Command -> { latest = current.submit(action.bytes, authorized = true); notifyHint() }
+                        is ProvisioningAction.Command -> { current.submit(action.bytes, authorized = true); notifyHint() }
                         ProvisioningAction.Snapshot -> pages.capture(snapshot())
                         is ProvisioningAction.Seek -> pages.seek(action.offset)
                         null -> Unit
@@ -251,7 +247,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
 
     private fun releaseLease() {
         engine?.onChange = {}; engine?.close(); engine = null; leaseAddress = null
-        latest = WifiSetupReply(state = WifiSetupState()); frames.reset(); pages = ProvisioningPages()
+        frames.reset(); pages = ProvisioningPages()
     }
     override fun close() {
         handler.removeCallbacksAndMessages(null)

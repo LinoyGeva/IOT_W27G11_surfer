@@ -33,6 +33,7 @@ class LiveSensorService : Service() {
         hr = GarminHrm(this, {
             if (hrStatus != it) log("source=hr address=$hrAddress status=$it")
             hrStatus = it
+            (application as HubApplication).equipment.sensorStatus(SensorKind.HR, hrAddress, it)
         }, telemetry::clearHeartRate) { sample, received ->
             if (controller.state.liveSensorsWanted) telemetry.heartRate(sample, received)
             if (accepting()) {
@@ -43,6 +44,7 @@ class LiveSensorService : Service() {
         atlas = VakarosAtlas(this, {
             if (atlasStatus != it) log("source=atlas address=$atlasAddress status=$it")
             atlasStatus = it
+            (application as HubApplication).equipment.sensorStatus(SensorKind.ATLAS, atlasAddress, it)
         }, telemetry::clearAtlas) { sample, received ->
             if (controller.state.liveSensorsWanted) telemetry.atlas(sample, received)
             if (accepting()) {
@@ -64,6 +66,14 @@ class LiveSensorService : Service() {
                 "Bluetooth permission required"
             }
             startReceiverForeground()
+            // An explicit phone selection retries now instead of waiting for an old
+            // exponential backoff. Ongoing sessions never accept this reconfiguration.
+            if (intent?.action == RECONNECT_SOURCE && !controller.state.hasSession) {
+                when (intent.getStringExtra(EXTRA_SOURCE)) {
+                    SensorKind.HR.name -> { hr.stop(); hrAddress = null; hrStatus = "Finding selected device" }
+                    SensorKind.ATLAS.name -> { atlas.stop(); atlasAddress = null; atlasStatus = "Finding selected device" }
+                }
+            }
             if (!started) {
                 started = true
                 wakeLock = getSystemService(PowerManager::class.java).newWakeLock(
@@ -138,6 +148,8 @@ class LiveSensorService : Service() {
         handler.removeCallbacksAndMessages(null)
         hr.stop()
         atlas.stop()
+        (application as HubApplication).equipment.sensorStatus(SensorKind.HR, hrAddress, "Disconnected")
+        (application as HubApplication).equipment.sensorStatus(SensorKind.ATLAS, atlasAddress, "Disconnected")
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         controller.sensorsStopped("Sensors stopped; reopen AeroVision to reconnect")
@@ -147,6 +159,8 @@ class LiveSensorService : Service() {
     }
 
     companion object {
+        const val RECONNECT_SOURCE = "org.aerovision.hub.RECONNECT_SOURCE"
+        const val EXTRA_SOURCE = "source"
         const val PUBLISH_INTERVAL_MS = 250L
         private const val WAKE_LEASE_MS = 600_000L
         private const val WAKE_RENEW_MS = 540_000L

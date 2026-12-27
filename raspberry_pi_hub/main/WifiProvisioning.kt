@@ -12,6 +12,7 @@ enum class WifiSetupError {
     REQUEST_LIMIT, CLOSED, CANCELLED, WIFI_OFF, PERMISSION_REQUIRED,
     LOCATION_REQUIRED, MANAGED_DEVICE_REQUIRED, SCAN_FAILED, SCAN_THROTTLED,
     CONNECT_FAILED, CONNECT_TIMEOUT, SAVED_NETWORK_EXISTS, UNSUPPORTED_SECURITY,
+    SESSION_OPEN, DEVICE_NOT_FOUND, SOURCE_IN_USE, NO_CONNECTED_DEVICE, BLUETOOTH_OFF, LIVE_MODE_REQUIRED, CONFIGURATION_CHANGED,
 }
 class WifiSetupException(val code: WifiSetupError) : Exception(code.name)
 
@@ -58,11 +59,13 @@ data class WifiSetupReply(val state: WifiSetupState? = null, val error: WifiSetu
 
 /** One authorized provisioning lease. Bounded retries; no passwords in status or exceptions. */
 class WifiProvisioning(private val wifi: ProvisioningWifi) : AutoCloseable {
+    val working get() = active != null
     var state = WifiSetupState()
         private set
     var onChange: (WifiSetupState) -> Unit = {}
     private class Request(val digest: ByteArray, var result: WifiSetupState)
     private val requests = linkedMapOf<String, Request>()
+    internal fun knowsRequest(id: String) = id in requests
     private var active: String? = null
     private var generation = 0L
     private var closed = false

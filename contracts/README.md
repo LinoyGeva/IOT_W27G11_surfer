@@ -5,6 +5,10 @@ command engine, Android GATT/Wi-Fi boundary and browser integration, including
 debug-only pairing authorization and pending headless/runtime checks. It does
 not alter recording/upload identity.
 
+The [phone equipment contract](phone-equipment.md) defines the Glasses/Atlas/HR
+selectors, Pi-owned discovery, readiness, draft restoration and reviewed Finish.
+Wi-Fi remains manual and the current Pi surfer identity is unchanged.
+
 The [current Firestore database design](firestore.md) is the canonical storage
 reference: actual document paths/fields, backend writers, identity mapping,
 sharing initialization, private receipts/jobs, read behavior and known gaps.

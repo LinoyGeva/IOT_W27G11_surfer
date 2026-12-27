@@ -59,7 +59,164 @@ class FakeSetup extends DeviceSetupTransport {
   }
 }
 
+Map<String, dynamic> equipmentReply({
+  bool connected = false,
+  String state = 'READY',
+  String token = 'a',
+}) => {
+  ...reply(),
+  'equipment': {
+    'version': 1,
+    'state': state,
+    'kind': 'HR',
+    'error': null,
+    'session_open': false,
+    'wifi_connected': false,
+    'can_continue': connected,
+    'review_token': token * 64,
+    'sources': [
+      for (final kind in ['GLASSES', 'ATLAS', 'HR'])
+        {
+          'kind': kind,
+          'name': kind == 'HR' && connected ? 'Synthetic HR' : null,
+          'address': kind == 'HR' && connected ? 'AA:BB:CC:DD:EE:01' : null,
+          'connected': kind == 'HR' && connected,
+          'data_available': kind == 'HR' && connected,
+          'status': kind == 'HR' && connected ? 'LIVE' : 'NOT_SELECTED',
+        },
+    ],
+    'candidates': [
+      {
+        'kind': 'HR',
+        'name': 'Synthetic HR',
+        'address': 'AA:BB:CC:DD:EE:01',
+        'rssi': -45,
+      },
+    ],
+  },
+};
+
+class FakeEquipment extends FakeSetup {
+  FakeEquipment() {
+    answer = equipmentReply();
+  }
+  final commands = <Map<String, dynamic>>[];
+  @override
+  Future<Map<String, dynamic>> connect() async => {
+    ...await super.connect(),
+    'equipment_supported': true,
+  };
+  @override
+  Future<Map<String, dynamic>> send(Map<String, dynamic> command) async {
+    commands.add(Map.of(command));
+    if (command['op'] == 'connect_equipment') {
+      answer = equipmentReply(connected: true);
+    }
+    if (command['op'] == 'finish_equipment') {
+      if (command['review_token'] != answer['equipment']['review_token']) {
+        return {...answer, 'error': 'CONFIGURATION_CHANGED'};
+      }
+      answer = equipmentReply(connected: true, state: 'SAVED');
+    }
+    return answer;
+  }
+}
+
 void main() {
+  test('equipment data must contain three distinct typed sources before authorization', () async {
+    final port = FakeEquipment();
+    port.answer['equipment']['sources'][1]['kind'] = 'GLASSES';
+    final store = DeviceSetupStore(port)..polling = false;
+    addTearDown(store.dispose);
+    await store.connect();
+    await store.authorize();
+    expect(store.authorized, isFalse);
+    expect(store.error, 'INVALID_REPLY');
+  });
+  testWidgets(
+    'phone equipment selection requires an explicit connect and warns only on Finish',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final port = FakeEquipment();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeviceSetupPage(
+              verified: true,
+              active: true,
+              transport: port,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Find Pi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Authorize device setup'));
+      await tester.pumpAndSettle();
+      expect(find.text('Find Glasses'), findsOneWidget);
+      expect(find.text('Find Atlas'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.byType(TextField),
+        findsNothing,
+      ); // Manual Wi-Fi does not present broken inputs.
+      await tester.ensureVisible(find.text('Find HR band'));
+      await tester.tap(find.text('Find HR band'));
+      await tester.pumpAndSettle();
+      expect(port.commands.last['op'], 'scan_equipment');
+      expect(port.commands.last['kind'], 'HR');
+      expect(find.text('Continue with these limitations?'), findsNothing);
+      await tester.ensureVisible(find.text('Connect'));
+      await tester.tap(find.text('Connect'));
+      await tester.pumpAndSettle();
+      expect(port.commands.last['address'], 'AA:BB:CC:DD:EE:01');
+      await tester.ensureVisible(find.text('Continue'));
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Continue with these limitations?'), findsNothing);
+      await tester.ensureVisible(find.text('Finish equipment setup'));
+      await tester.tap(find.text('Finish equipment setup'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No glasses:'), findsOneWidget);
+      expect(find.textContaining('limited local buffer'), findsOneWidget);
+      expect(
+        port.commands.where((c) => c['op'] == 'finish_equipment'),
+        isEmpty,
+      );
+      await tester.tap(find.text('I understand — save equipment'));
+      await tester.pumpAndSettle();
+      expect(port.commands.last['op'], 'finish_equipment');
+      expect(port.commands.last['review_token'], 'a' * 64);
+      expect(
+        find.text('Equipment saved. Recording has not started.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  test(
+    'a new equipment connection clears pending scan data on phone disconnect',
+    () async {
+      final port = FakeEquipment();
+      final store = DeviceSetupStore(port)..polling = false;
+      addTearDown(store.dispose);
+      await store.connect();
+      await store.authorize();
+      expect(store.candidates, hasLength(1));
+      store.disconnect();
+      expect(store.equipment, isNull);
+      expect(store.candidates, isEmpty);
+    },
+  );
   test('spontaneous Bluetooth loss clears private setup state and reports reconnect', () async {
     final port = FakeSetup();
     final store = DeviceSetupStore(port)..polling = false;

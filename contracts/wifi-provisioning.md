@@ -74,6 +74,12 @@ profiles are retained by Android's Wi-Fi configuration storage.
 
 ## States, retries and cleanup
 
+The transport now also supports the [equipment setup extension](phone-equipment.md).
+Its shared request namespace permits 30 ordinary Wi-Fi/equipment operations and
+reserves two cancel IDs. The standalone Wi-Fi engine behavior below remains
+unchanged; the shared transport limit is applied first. Wi-Fi configuration is
+manual for the equipment checkpoint by user choice.
+
 States: UNCONFIGURED, SCANNING, SCAN_COMPLETE, CONNECTING, CONNECTED, ERROR, CLOSED.
 State JSON includes version, monotonic sequence, operation request ID, networks,
 connection, safe error code and `backend_status: NOT_CHECKED`. Wi-Fi association

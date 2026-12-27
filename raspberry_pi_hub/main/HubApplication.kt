@@ -9,8 +9,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.provider.Settings
 
-/** One recording worker shared by the sensor service and recreated Activities. */
+/** Application-owned recording, equipment links and cloud synchronization. */
 class HubApplication : Application() {
+    val equipment: HubEquipment by lazy { HubEquipment(this) }
     private val endpoints: ControllerEndpoints? by lazy {
         when {
             BuildConfig.CONTROLLER_PROJECT_ID.isNotEmpty() -> ControllerEndpoints.cloud(BuildConfig.CONTROLLER_PROJECT_ID)
@@ -75,5 +76,6 @@ class HubApplication : Application() {
     }
     val controller: SessionController by lazy {
         SessionController(BuildConfig.SIMULATOR_ENABLED, SpeedUnit.fromConfiguration(BuildConfig.SPEED_UNIT), recording)
+            .also { it.onDisplayChange = { state -> equipment.frame(state) } }
     }
 }
