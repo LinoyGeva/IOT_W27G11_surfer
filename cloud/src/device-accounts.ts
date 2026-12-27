@@ -9,11 +9,11 @@ import {
   timingSafeEqual,
   verify,
 } from "node:crypto";
-import { FieldValue, Transaction } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Transaction } from "firebase-admin/firestore";
 import { actor, identify } from "./accounts";
 import { auth, db } from "./firebase";
 import { ApiError, Identity, requireCondition } from "./models";
-import { uuid } from "./validation";
+import { cursor, page, uuid } from "./validation";
 import { relationRef } from "./groups";
 
 type Envelope = { payload: string; signature: string };
@@ -77,12 +77,12 @@ async function authorizedTarget(
       "SURFER_REQUIRED",
       "Connect using your own surfer account.",
     );
-  } else {
+  } else if (caller.user.user_type !== "admin") {
     requireCondition(
       caller.user.user_type === "coach",
       403,
       "COACH_REQUIRED",
-      "Device assignment is available to surfers and coaches.",
+      "Device assignment is available to surfers, coaches and admins.",
     );
     const memberships = await tx.get(
       db
@@ -113,6 +113,46 @@ async function authorizedTarget(
     );
   }
   return caller;
+}
+// Assignment directory only: this does not expand session/history visibility.
+export async function listAssignmentSurfers(
+  identity: Identity,
+  query: Record<string, unknown>,
+) {
+  const pagination = page(query);
+  return db.runTransaction(async (tx) => {
+    const caller = await actor(identity, tx);
+    requireCondition(
+      caller.user.user_type === "admin",
+      403,
+      "ADMIN_REQUIRED",
+      "Only admins can browse all surfers for device assignment.",
+    );
+    requireCondition(
+      caller.email_verified,
+      403,
+      "EMAIL_UNVERIFIED",
+      "Verify your email before connecting a device.",
+    );
+    let selection = db
+      .collection("users")
+      .where("user_type", "==", "surfer")
+      .orderBy(FieldPath.documentId())
+      .limit(pagination.limit + 1);
+    if (pagination.after) selection = selection.startAfter(pagination.after);
+    const rows = (await tx.get(selection)).docs;
+    const selected = rows.slice(0, pagination.limit);
+    return {
+      items: selected.map((row) => ({
+        user: { user_id: row.id, display_name: row.get("display_name") },
+        matching_groups: [],
+      })),
+      next_cursor:
+        rows.length > pagination.limit
+          ? cursor(selected[selected.length - 1].id)
+          : null,
+    };
+  });
 }
 function exact(
   value: unknown,

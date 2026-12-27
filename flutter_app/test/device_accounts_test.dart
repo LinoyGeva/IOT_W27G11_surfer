@@ -83,6 +83,15 @@ class DeviceApi extends settings.SettingsApi {
   final requests = <String>[];
   @override
   Future<List<Json>> list(String path) async {
+    if (path == '/controller/surfers') {
+      requests.add(path);
+      return [
+        {
+          'user': {'user_id': surferB, 'display_name': 'Ungrouped Dana'},
+          'matching_groups': [],
+        },
+      ];
+    }
     if (path.startsWith('/surfers')) {
       return [
         {
@@ -324,6 +333,28 @@ void main() {
       await settings.click(tester, find.text('Synthetic Shelly'));
       await settings.click(tester, find.text('Find Pi'));
       expect(pi.target, surferA);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'admin selects an ungrouped surfer and returns Home without session status',
+    (tester) async {
+      final api = DeviceApi('admin'), pi = LinkedPi();
+      await shell(tester, api, pi);
+      await settings.navigate(tester, 'Connect a device');
+      expect(api.requests, contains('/controller/surfers'));
+      expect(find.text('Ungrouped Dana'), findsOneWidget);
+      await settings.click(tester, find.text('Ungrouped Dana'));
+      await settings.click(tester, find.text('Find Pi'));
+      expect(pi.target, surferB);
+      expect(find.text('Connected for Ungrouped Dana'), findsOneWidget);
+      await settings.click(tester, find.text('Continue'));
+      await settings.click(tester, find.text('Finish equipment setup'));
+      await settings.click(tester, find.text('I understand — save equipment'));
+      expect(find.text('AeroVision · Home'), findsOneWidget);
+      expect(find.text('Setup complete for Ungrouped Dana.'), findsOneWidget);
+      expect(find.text('Recording'), findsNothing);
+      expect(find.text('Paused'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     },
   );

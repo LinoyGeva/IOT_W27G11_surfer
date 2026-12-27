@@ -32,12 +32,16 @@ class DeviceSetupPage extends StatefulWidget {
 class _DeviceSetupPageState extends State<DeviceSetupPage> {
   late final DeviceSetupStore store;
   Json? selectedSurfer;
-  bool get coach => widget.me?['user']['user_type'] == 'coach';
+  bool get choosesSurfer =>
+      const {'coach', 'admin'}.contains(widget.me?['user']['user_type']);
+  bool get admin => widget.me?['user']['user_type'] == 'admin';
   String? get target =>
-      (coach ? (selectedSurfer?['user_id']) : (widget.me?['user']['user_id']))
+      (choosesSurfer
+              ? (selectedSurfer?['user_id'])
+              : (widget.me?['user']['user_id']))
           as String?;
   String get surferName =>
-      ((coach
+      ((choosesSurfer
               ? (selectedSurfer?['display_name'])
               : (widget.me?['user']['display_name']))
           as String?) ??
@@ -59,7 +63,10 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   @override
   void didUpdateWidget(covariant DeviceSetupPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (coach && widget.active && !oldWidget.active && !store.connected) {
+    if (choosesSurfer &&
+        widget.active &&
+        !oldWidget.active &&
+        !store.connected) {
       selectedSurfer = null;
     }
     if (widget.store == null) store.polling = widget.active;
@@ -160,15 +167,16 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
               const SizedBox(height: 8),
               Text(
                 widget.api != null
-                    ? coach
+                    ? choosesSurfer
                           ? 'Choose a surfer, then connect the Pi. No second account sign-in is needed.'
                           : 'Your signed-in surfer account connects to the Pi automatically. No second sign-in is needed.'
                     : store.supportsEquipment
                     ? 'Choose the equipment connected by the Pi. The Pi’s recording account stays unchanged.'
                     : 'This step checks connectivity and configures optional Pi Wi-Fi. It does not change the Pi’s recording account.',
               ),
-              if (coach && widget.api != null)
+              if (choosesSurfer && widget.api != null)
                 CoachDeviceSurfer(
+                  allSurfers: admin,
                   api: widget.api!,
                   enabled: !store.busy && !store.working,
                   selected: target,
@@ -180,9 +188,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
               if (!widget.verified)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    'Verify your surfer email before connecting a device.',
-                  ),
+                  child: Text('Verify your email before connecting a device.'),
                 ),
               if (!store.transport.supported)
                 const Padding(

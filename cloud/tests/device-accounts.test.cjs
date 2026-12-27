@@ -433,3 +433,61 @@ test("coaches assign only approved group surfers; issued recording authority sur
     surfer.user.user_id,
   );
 });
+
+test("admins assign ungrouped surfers through the assignment directory without expanding session access", async () => {
+  const { provisionAdmin } = require("../lib/provision-admin");
+  const admin = await account("coach");
+  await provisionAdmin(project, admin.uid, "Synthetic assignment admin");
+  const surfer = await account(),
+    other = await account(),
+    coach = await account("coach"),
+    pi = device();
+  await api(coach, "GET", "/controller/surfers", undefined, 403);
+  await api(surfer, "GET", "/controller/surfers", undefined, 403);
+  await api(null, "GET", "/controller/surfers", undefined, 401);
+  const found = new Set();
+  let next;
+  do {
+    const response = await api(
+      admin,
+      "GET",
+      `/controller/surfers?limit=2${next ? `&cursor=${encodeURIComponent(next)}` : ""}`,
+    );
+    assert.ok(response.items.length <= 2);
+    for (const item of response.items) {
+      assert.equal(found.has(item.user.user_id), false);
+      found.add(item.user.user_id);
+      assert.deepEqual(Object.keys(item.user).sort(), [
+        "display_name",
+        "user_id",
+      ]);
+    }
+    next = response.next_cursor;
+  } while (next);
+  assert.ok(found.has(surfer.user.user_id));
+  assert.ok(found.has(other.user.user_id));
+  assert.equal(found.has(admin.user.user_id), false);
+  assert.equal(found.has(coach.user.user_id), false);
+  const grant = claims(
+    await api(admin, "POST", "/controller/handoffs", pi.challenge(surfer)),
+  );
+  assert.equal(grant.user_id, surfer.user.user_id);
+  assert.equal(grant.uid, surfer.uid);
+  await api(null, "POST", "/controller/handoffs/commit", proof(pi, grant));
+  await api(
+    admin,
+    "POST",
+    "/controller/handoffs",
+    device().challenge(coach),
+    403,
+  );
+  const unverified = await account("surfer", false);
+  await api(
+    admin,
+    "POST",
+    "/controller/handoffs",
+    device().challenge(unverified),
+    403,
+  );
+  assert.deepEqual((await api(admin, "GET", "/surfers?mode=live")).items, []);
+});

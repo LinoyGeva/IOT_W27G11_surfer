@@ -13,6 +13,7 @@ import * as telemetry from "./telemetry";
 import { historyManifest, historySnapshot, historyStep } from "./history";
 import { liveEvents } from "./telemetry-events";
 import {
+  listAssignmentSurfers,
   prepareHandoff,
   commitHandoff,
   identifyUpload,
@@ -133,6 +134,9 @@ export function createApp() {
     logs.logOptions(identity),
   );
   if (controllerUploads) {
+    route("get", "/controller/surfers", async (req, identity) =>
+      listAssignmentSurfers(identity, req.query),
+    );
     route("post", "/controller/handoffs", async (req, identity) =>
       prepareHandoff(identity, req.body),
     );

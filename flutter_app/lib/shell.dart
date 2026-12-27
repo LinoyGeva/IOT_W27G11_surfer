@@ -83,10 +83,10 @@ class _DashboardShellState extends State<DashboardShell> {
   StreamSubscription<void>? updates;
   String get role => widget.me['user']['user_type'] as String;
   List<Destination> get allowed => [
-    if (role != 'admin') Destination.home,
+    Destination.home,
     if (role != 'surfer') Destination.live,
     Destination.history,
-    if (role == 'surfer' || role == 'coach') Destination.deviceSetup,
+    Destination.deviceSetup,
     if (role == 'admin') ...[Destination.liveLogs, Destination.historicalLogs],
     Destination.groups,
     if (role != 'surfer' && canManage) Destination.management,
@@ -103,7 +103,7 @@ class _DashboardShellState extends State<DashboardShell> {
     if (screen == 'history') selected = Destination.history;
     if (screen == 'live' && role != 'surfer') selected = Destination.live;
     if (screen == 'settings') selected = Destination.settings;
-    if (screen == 'deviceSetup' && (role == 'surfer' || role == 'coach')) {
+    if (screen == 'deviceSetup') {
       selected = Destination.deviceSetup;
     }
     if (role == 'admin' && screen == 'liveLogs') {
@@ -273,15 +273,12 @@ class _DashboardShellState extends State<DashboardShell> {
   );
   Widget page(Destination destination) {
     if (destination == Destination.home) {
-      if (role == 'admin') return const SizedBox();
       return DeviceHome(
         store: deviceSetup,
-        coach: role == 'coach',
+        coach: role != 'surfer',
         setupConfirmation: setupConfirmation,
         name: widget.me['user']['display_name'] as String,
-        openSetup: () => navigate(
-          role == 'admin' ? Destination.live : Destination.deviceSetup,
-        ),
+        openSetup: () => navigate(Destination.deviceSetup),
         openHistory: () => navigate(Destination.history),
       );
     }
@@ -295,7 +292,7 @@ class _DashboardShellState extends State<DashboardShell> {
         api: widget.api,
         me: widget.me,
         onFinished: () {
-          if (role == 'coach') {
+          if (role != 'surfer') {
             setupConfirmation =
                 'Setup complete for ${deviceSetup.assignedName ?? 'the selected surfer'}.';
             deviceSetup.disconnect();

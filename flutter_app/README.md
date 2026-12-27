@@ -3,7 +3,7 @@
 Verified surfers can open **Connect a device** for the Android Chrome BLE/Wi-Fi
 prototype. Pi Wi-Fi is optional for Bluetooth discovery. Pairing requirements,
 current limits and the hardware test sequence are documented in the
-[provisioning contract](../contracts/wifi-provisioning.md). Automatic current-surfer and coach-selected surfer assignment follows the [account contract](../contracts/controller-accounts.md), including role-specific Home behavior and sequential coach setup. The
+[provisioning contract](../contracts/wifi-provisioning.md). Automatic current-surfer, coach-selected group surfer and admin-selected any-surfer assignment follows the [account contract](../contracts/controller-accounts.md), including role-specific Home behavior and sequential coach setup. The
 [equipment extension](../contracts/phone-equipment.md) adds Pi-owned Glasses,
 Atlas and HR selection, connection status and reviewed Finish. Phone Wi-Fi
 controls are available on an explicitly provisioned managed Pi, as described in

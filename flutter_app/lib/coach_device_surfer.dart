@@ -7,11 +7,13 @@ class CoachDeviceSurfer extends StatefulWidget {
   const CoachDeviceSurfer({
     super.key,
     required this.api,
+    this.allSurfers = false,
     required this.enabled,
     required this.selected,
     required this.onSelected,
   });
   final DashboardApi api;
+  final bool allSurfers;
   final bool enabled;
   final String? selected;
   final void Function(Json) onSelected;
@@ -35,14 +37,15 @@ class _CoachDeviceSurferState extends State<CoachDeviceSurfer> {
       error = null;
     });
     try {
-      final rows = await widget.api.list('/surfers?mode=live&scope=authorized');
+      final rows = await widget.api.list(
+        widget.allSurfers
+            ? '/controller/surfers'
+            : '/surfers?mode=live&scope=authorized',
+      );
       if (mounted) setState(() => surfers = rows);
     } catch (_) {
       if (mounted) {
-        setState(
-          () => error =
-              'Unable to load your groups and surfers. Retry when online.',
-        );
+        setState(() => error = 'Unable to load surfers. Retry when online.');
       }
     } finally {
       if (mounted) setState(() => loading = false);
@@ -83,40 +86,47 @@ class _CoachDeviceSurferState extends State<CoachDeviceSurfer> {
                 ),
               ],
             ),
-            const Text(
-              'Choose a surfer from your groups. Sessions on this Pi will belong to that surfer.',
+            Text(
+              widget.allSurfers
+                  ? 'Choose any surfer. Sessions on this Pi will belong to that surfer.'
+                  : 'Choose a surfer from your groups. Sessions on this Pi will belong to that surfer.',
             ),
             if (loading) const LinearProgressIndicator(),
             if (error != null) Text(error!),
-            if (!loading && error == null && ordered.isEmpty)
-              const Text('No approved surfers are available in your groups.'),
-            for (final group in ordered)
-              ExpansionTile(
-                key: ValueKey(group['group_id']),
-                initiallyExpanded: ordered.length == 1,
-                title: Text(group['group_name'] as String),
-                children: [
-                  for (final entry in surfers.where(
-                    (s) => (s['matching_groups'] as List).any(
-                      (g) => g['group_id'] == group['group_id'],
-                    ),
-                  ))
-                    ListTile(
-                      leading: Icon(
-                        widget.selected == entry['user']['user_id']
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
+            if (!loading && error == null && surfers.isEmpty)
+              const Text('No surfers are available.'),
+            if (widget.allSurfers)
+              for (final entry in surfers) surferTile(entry),
+            if (!widget.allSurfers)
+              for (final group in ordered)
+                ExpansionTile(
+                  key: ValueKey(group['group_id']),
+                  initiallyExpanded: ordered.length == 1,
+                  title: Text(group['group_name'] as String),
+                  children: [
+                    for (final entry in surfers.where(
+                      (s) => (s['matching_groups'] as List).any(
+                        (g) => g['group_id'] == group['group_id'],
                       ),
-                      title: Text(entry['user']['display_name'] as String),
-                      selected: widget.selected == entry['user']['user_id'],
-                      enabled: widget.enabled,
-                      onTap: () => widget.onSelected(entry['user'] as Json),
-                    ),
-                ],
-              ),
+                    ))
+                      surferTile(entry),
+                  ],
+                ),
           ],
         ),
       ),
     );
   }
+
+  Widget surferTile(Json entry) => ListTile(
+    leading: Icon(
+      widget.selected == entry['user']['user_id']
+          ? Icons.radio_button_checked
+          : Icons.radio_button_unchecked,
+    ),
+    title: Text(entry['user']['display_name'] as String),
+    selected: widget.selected == entry['user']['user_id'],
+    enabled: widget.enabled,
+    onTap: () => widget.onSelected(entry['user'] as Json),
+  );
 }
