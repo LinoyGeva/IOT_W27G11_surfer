@@ -4,7 +4,7 @@ Status: implemented; local checks and four native Pi checks passed on 2026-12-27
 
 ## Scope and ownership
 
-A verified surfer opens **Connect a device** in Android Chrome, connects to the Pi and authorizes its protected setup channel. Three independent cards expose Glasses, Atlas and HR band, in any order. The Pi scans and connects using its existing adapters; the phone does not receive sensor streams or relay telemetry. Names/service hints produce candidates, never automatic selection. The current Pi recording account stays unchanged; this checkpoint does not transfer the browser account or add phone recording controls. Initial Android permissions and the approved test-only Bluetooth pairing may still use the Pi screen. Production headless authorization, QR and custom names remain deferred.
+A verified surfer opens **Connect a device** in Android Chrome, connects to the Pi and authorizes its protected setup channel. Three independent cards expose Glasses, Atlas and HR band, in any order. The Pi scans and connects using its existing adapters; the phone does not receive sensor streams or relay telemetry. Names/service hints produce candidates, never automatic selection. Account assignment follows the [account contract](controller-accounts.md); phone recording controls remain deferred. Initial Android permissions and the approved test-only Bluetooth pairing may still use the Pi screen. Production headless authorization, QR and custom names remain deferred.
 
 `HubEquipment` owns one application-scoped Maverick SDK/HUD instance and sensor readiness. The Pi Activity attaches UI listeners without owning/disconnecting that SDK. `LiveSensorService` remains the sole HR/Atlas acquisition owner. An enabled `PhoneSetupService` maintains equipment monitoring independently of Activity visibility; closing the browser leaves that service enabled. Monitoring updates readiness without recording samples. Process restart never starts recording.
 
@@ -35,7 +35,7 @@ Candidates contain kind, uppercase Bluetooth address, bounded name and RSSI. Sca
 
 Live source snapshots are rebuilt from the hub on each protected read; the operation sequence describes command progress, not a durable sensor event log. Browser polling is quiet, does not flicker busy indicators, clears private state on disconnect and rejects replies from old connections. Reconnect reads actual Pi state.
 
-`PhoneProvisioning` shares a bounded ID namespace across Wi-Fi and equipment. Identical retries do not repeat side effects; changed content or reuse across operation families returns `ID_CONFLICT`. One asynchronous operation runs at a time. A lease permits 30 ordinary operations, reserving two additional IDs for the Wi-Fi/equipment cancel operations. Each cancel affects its named subsystem. The standalone Wi-Fi engine retains its own internal limit; this shared transport limit applies first.
+`PhoneProvisioning` shares a bounded ID namespace across Wi-Fi and equipment. Identical retries do not repeat side effects; changed content or reuse across operation families returns `ID_CONFLICT`. One asynchronous operation runs at a time. A lease permits 29 ordinary operations, reserving three additional IDs for Wi-Fi/equipment/account cancel operations. Each cancel affects its named subsystem. The standalone Wi-Fi engine retains its own internal limit; this shared transport limit applies first.
 
 ## Editing, recording and recovery
 

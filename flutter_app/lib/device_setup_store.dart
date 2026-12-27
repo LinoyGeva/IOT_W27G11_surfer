@@ -5,14 +5,23 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'device_setup_transport.dart';
+import 'api.dart';
 
 class DeviceSetupStore extends ChangeNotifier {
   DeviceSetupStore(this.transport) {
     transport.onDisconnect = () => disconnect(reason: 'DISCONNECTED');
   }
   final DeviceSetupTransport transport;
-  Map<String, dynamic>? info, status, equipment, wifiLink;
+  Map<String, dynamic>? info, status, equipment, wifiLink, account;
   String? error;
+  String? lastSessionState;
+  String? assignedName, _labelOwner;
+  void labelSurfer(String id, String name) {
+    _labelOwner = id;
+    assignedName = name;
+    notifyListeners();
+  }
+
   bool busy = false, authorized = false;
   bool polling = true;
   int _generation = 0;
@@ -27,7 +36,12 @@ class DeviceSetupStore extends ChangeNotifier {
   bool get working =>
       wifiWorking ||
       equipment?['state'] == 'SCANNING' ||
-      equipment?['state'] == 'CONNECTING';
+      equipment?['state'] == 'CONNECTING' ||
+      account?['state'] == 'PREPARING' ||
+      account?['state'] == 'CONNECTING';
+  String get sessionState => authorized
+      ? ((account?['session_state'] as String?) ?? 'UNKNOWN')
+      : 'UNKNOWN';
   bool get supportsEquipment => info?['equipment_supported'] == true;
   List<Map<String, dynamic>> get sources =>
       (equipment?['sources'] as List? ?? const []).cast<Map<String, dynamic>>();
@@ -50,7 +64,11 @@ class DeviceSetupStore extends ChangeNotifier {
     } catch (failure) {
       if (generation == _generation && !_disposed) {
         error = _safeError(
-          failure is DeviceSetupException ? failure.code : null,
+          failure is DeviceSetupException
+              ? failure.code
+              : failure is ApiException
+              ? failure.code
+              : null,
         );
         if (error == 'DISCONNECTED' || error == 'TIMEOUT') {
           disconnect(reason: error);
@@ -151,7 +169,56 @@ class DeviceSetupStore extends ChangeNotifier {
       }
       wifiLink = link;
     }
-    final code = reply['error'] ?? equipment?['error'] ?? status?['error'];
+    final identity = reply['account'];
+    if (info?['account_supported'] == true && identity == null) {
+      throw const DeviceSetupException('INVALID_REPLY');
+    }
+    if (identity != null) {
+      bool envelope(dynamic value, {bool challenge = false}) =>
+          value == null ||
+          value is Map<String, dynamic> &&
+              value['payload'] is String &&
+              (value['payload'] as String).length <= 4096 &&
+              value['signature'] is String &&
+              (value['signature'] as String).length <= 256 &&
+              (!challenge ||
+                  value['public_key'] is String &&
+                      (value['public_key'] as String).length <= 512);
+      if (identity is! Map<String, dynamic> ||
+          identity['version'] != 1 ||
+          !const {
+            'IDLE',
+            'PREPARING',
+            'PREPARED',
+            'CONNECTING',
+            'CONNECTED',
+            'ERROR',
+          }.contains(identity['state']) ||
+          !const {
+            'IDLE',
+            'RECORDING',
+            'PAUSED',
+          }.contains(identity['session_state']) ||
+          !_validUuid(identity['device_id']) ||
+          identity['current_user_id'] != null &&
+              !_validUuid(identity['current_user_id']) ||
+          identity['device_authorized'] is! bool ||
+          !envelope(identity['challenge'], challenge: true) ||
+          !envelope(identity['activation'])) {
+        throw const DeviceSetupException('INVALID_REPLY');
+      }
+      account = identity;
+      if (_labelOwner != null && _labelOwner != identity['current_user_id']) {
+        assignedName = null;
+        _labelOwner = null;
+      }
+      lastSessionState = identity['session_state'] as String;
+    }
+    final code =
+        reply['error'] ??
+        account?['error'] ??
+        equipment?['error'] ??
+        status?['error'];
     error = code == null ? null : _safeError(code is String ? code : null);
   }
 
@@ -221,6 +288,127 @@ class DeviceSetupStore extends ChangeNotifier {
         });
         if (generation == _generation) _apply(reply);
       });
+
+  Future<bool> connectSurfer(
+    String target, {
+    required Future<Map<String, dynamic>> Function(
+      String path,
+      Map<String, dynamic> body,
+    )
+    request,
+    required Future<bool> Function() confirmHandover,
+  }) async {
+    var linked = false;
+    var cancelled = false;
+    await _run((generation) async {
+      if (!authorized || info?['account_supported'] != true) {
+        throw const DeviceSetupException('DEVICE_SETUP_UNAVAILABLE');
+      }
+      void current() {
+        if (generation != _generation || _disposed) {
+          throw const DeviceSetupException('DISCONNECTED');
+        }
+      }
+
+      Future<void> send(
+        String op, [
+        Map<String, dynamic> fields = const {},
+      ]) async {
+        current();
+        final reply = await transport.send({
+          'version': 1,
+          'request_id': _uuid(),
+          'op': op,
+          ...fields,
+        });
+        current();
+        _apply(reply);
+        final code = reply['error'] ?? account?['error'];
+        if (code != null) {
+          throw DeviceSetupException(_safeError(code is String ? code : null));
+        }
+      }
+
+      Future<void> wait(String expected) async {
+        final limit = DateTime.now().add(const Duration(seconds: 90));
+        while (account?['state'] != expected) {
+          current();
+          if (DateTime.now().isAfter(limit)) {
+            throw const DeviceSetupException('TIMEOUT');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          current();
+          final reply = await transport.refresh();
+          current();
+          _apply(reply);
+          final code = reply['error'] ?? account?['error'];
+          if (code != null) {
+            throw DeviceSetupException(
+              _safeError(code is String ? code : null),
+            );
+          }
+          notifyListeners();
+        }
+      }
+
+      try {
+        await send('prepare_surfer_login', {'user_id': target});
+        await wait('PREPARED');
+        final different = account?['current_user_id'] != target;
+        final confirm = different && sessionState != 'IDLE';
+        if (confirm && !await confirmHandover()) {
+          await send('cancel_surfer_login');
+          cancelled = true;
+          return;
+        }
+        current();
+        if (account?['activation'] case final Map<String, dynamic> activation) {
+          await request('/controller/handoffs/commit', activation);
+          current();
+        }
+        final challenge = account?['challenge'];
+        if (challenge is! Map<String, dynamic>) {
+          throw const DeviceSetupException('LOGIN_EXPIRED');
+        }
+        final response = await request('/controller/handoffs', challenge);
+        current();
+        if (response['grant'] is! Map<String, dynamic>) {
+          throw const DeviceSetupException('INVALID_REPLY');
+        }
+        await send('connect_surfer', {
+          'grant': response['grant'],
+          'confirm_end': confirm,
+        });
+        await wait('CONNECTED');
+        linked =
+            account?['device_authorized'] == true &&
+            account?['current_user_id'] == target;
+        if (!linked) throw const DeviceSetupException('INVALID_REPLY');
+        // A lost acknowledgement is recovered by the Pi's own sync worker later.
+        if (account?['activation'] case final Map<String, dynamic> activation) {
+          try {
+            await request('/controller/handoffs/commit', activation);
+          } catch (_) {
+            /* Accepted locally; retry on Pi connectivity. */
+          }
+        }
+      } finally {
+        if (!linked &&
+            !cancelled &&
+            generation == _generation &&
+            authorized &&
+            account?['state'] != 'CONNECTING') {
+          try {
+            await send('cancel_surfer_login');
+          } catch (_) {
+            /* Lease expiry also releases a pending challenge. */
+          }
+        }
+      }
+    });
+    return linked;
+  }
+
   void disconnect({String? reason}) {
     _generation++;
     _poll?.cancel();
@@ -230,6 +418,7 @@ class DeviceSetupStore extends ChangeNotifier {
     status = null;
     equipment = null;
     wifiLink = null;
+    account = null;
     authorized = false;
     busy = false;
     _refreshing = false;
@@ -279,6 +468,19 @@ class DeviceSetupStore extends ChangeNotifier {
         'BLUETOOTH_OFF',
         'LIVE_MODE_REQUIRED',
         'CONFIGURATION_CHANGED',
+        'DEVICE_SETUP_UNAVAILABLE',
+        'INVALID_GRANT',
+        'LOGIN_EXPIRED',
+        'SESSION_CONFIRMATION_REQUIRED',
+        'CONFIGURATION_PENDING',
+        'DEVICE_REVOKED',
+        'HANDOFF_CHANGED',
+        'HANDOFF_CONFLICT',
+        'SURFER_NOT_AUTHORIZED',
+        'VERIFIED_SURFER_REQUIRED',
+        'SURFER_REQUIRED',
+        'EMAIL_UNVERIFIED',
+        'DEVICE_PROOF_REQUIRED',
       }.contains(code)
       ? code!
       : 'CONNECTION_FAILED';
@@ -296,6 +498,11 @@ class DeviceSetupStore extends ChangeNotifier {
       value.isNotEmpty &&
       utf8.encode(value).length <= 32 &&
       value.runes.every((code) => code >= 32 && code != 127);
+
+  bool _validUuid(Object? value) =>
+      value is String &&
+      RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+          .hasMatch(value);
 
   bool _validEquipment(Map<String, dynamic> value) {
     const kinds = {'GLASSES', 'ATLAS', 'HR'};

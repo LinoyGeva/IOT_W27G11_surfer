@@ -98,6 +98,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
             .put("controls", if (pairedControls) "ANDROID_AUTHENTICATED_PAIRING" else "READ_ONLY")
             .put("equipment_supported", true)
             .put("saved_wifi_supported", true)
+            .put("account_supported", BuildConfig.HUB_SIGNING_PUBLIC_KEY.isNotEmpty())
             .put("scan_available", capability?.scan == true).put("configure_available", capability?.configure == true)
             .put("wifi_reason", capability?.reason?.name ?: if (capability == null) "UNAVAILABLE" else JSONObject.NULL)
             .put("backend_status", "NOT_CHECKED").toString().toByteArray(Charsets.UTF_8)
@@ -108,7 +109,8 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         handler.removeCallbacks(expire)
         if (engine == null) {
             leaseAddress = device.address
-            engine = PhoneProvisioning(AndroidProvisioningWifi(context), AndroidEquipment(context as HubApplication)).also { current ->
+            engine = PhoneProvisioning(AndroidProvisioningWifi(context), AndroidEquipment(context as HubApplication),
+                if (BuildConfig.HUB_SIGNING_PUBLIC_KEY.isNotEmpty()) AndroidPhoneAccount(context) else null).also { current ->
                 current.onChange = { notifyHint() }
             }
         }

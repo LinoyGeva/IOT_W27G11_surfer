@@ -337,3 +337,7 @@ also includes a log for a future authorized log path. It is documentation/test
 input, not an uploader or hardware evidence. Record actual verification results
 in the component guide that owns them. Web/UI improvements remain planned work
 after the integration checkpoints; they are not replaced by this branch.
+
+## Phone-assigned controller authorization
+
+The [controller account contract](controller-accounts.md) adds signed device-scoped authorization without copying the dashboard Firebase credentials. Manual original-owner authentication remains supported for legacy unbound queue records; stored surfer UUIDs alone cannot authorize them. Session/sample payload and retry rules remain unchanged.

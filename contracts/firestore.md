@@ -300,3 +300,16 @@ independent motion-vector lookup do not describe this implementation. Production
 device pairing policy, physical sensor interpretation, controller log uploads and
 the validation/reader gaps above remain separate work; this documentation update
 does not implement them.
+
+## Device account assignment (2026-12-27)
+
+See [account contract](controller-accounts.md) for authorization and signatures. Backend-private collections, globally denied to direct clients:
+
+| Path | Fields |
+| --- | --- |
+| `controller_devices/{deviceUUID}` | `device_id`, pinned `public_key` (base64url SPKI), `revoked`, `active_grant_id`, `pending_grant_id`, `created_at`, monotonic `setup_sequence` |
+| `controller_grants/{grantUUID}` | Signed claims except `upload_token`, plus `issuer_uid`, `state` (pending/active/retired/superseded), `token_hash`, `cutoff`, `revoked`, `created_at`, optional `accepted_at` |
+| `controller_grants/{grantUUID}/session_slots/{sequence}` | Immutable `session_id`; positive decimal sequence document ID |
+| `controller_handoffs/{deviceUUID}_{nonceUUID}` | Requester `uid`, `fingerprint`, cached `claims` excluding upload token, `created_at` |
+
+`controller_state/recording` additionally stores optional `device_grant_id` and `device_session_sequence`. The composite handoff ID and decimal slot ID are intentional exceptions to UUID document naming. Grant secrets are reconstructed server-side from the signing key; only their hashes are stored. Assignment uses existing relationship queries, a single-field `auth_identities.user_id` lookup and direct document reads: no new composite index. Existing global deny rules cover all new paths.

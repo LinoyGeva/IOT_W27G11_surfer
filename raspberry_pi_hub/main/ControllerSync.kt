@@ -19,32 +19,41 @@ class ControllerSync(private val store: RecordingStore, private val auth: Contro
     private var attempts = 0
     private var lastOwner: String? = null
     private var lastMessage = "Ready"
+    private var ownerCursor = 0
+    private var attemptOwner: String? = null
 
-    fun networkAvailable() { auth.current?.ownerId?.let { queue.clearDelay(it, transientOnly = true) } }
+    fun networkAvailable() { auth.uploadOwners().forEach { queue.clearDelay(it, transientOnly = true) } }
     fun signedIn() { auth.current?.ownerId?.let(queue::authorized); attempts = 0 }
     fun retryHeld() {
         auth.current?.ownerId?.let(queue::retryHeld)
         attempts = 0
     }
     fun pass(): ControllerSyncStatus {
-        val account = auth.current ?: return status("Sign in to synchronize; local data is retained")
-        if (account.ownerId != lastOwner) { lastOwner = account.ownerId; attempts = 0 }
-        if (clock() < queue.retryAt(account.ownerId)) return status(lastMessage)
+        val owners = auth.uploadOwners()
+        if (owners.isEmpty()) return status("Sign in to synchronize; local data is retained")
+        val current = auth.current?.ownerId
+        if (current != lastOwner) { lastOwner = current; attempts = 0 }
         repeat(4) {
-            val request = queue.next(account.ownerId) ?: return status(
-                if (queue.blocked(account.ownerId)) "Uploads held for review; data retained" else "Connected · no pending uploads for this surfer",
-                queue.blocked(account.ownerId))
+            val request = owners.indices.firstNotNullOfOrNull { index ->
+                val owner = owners[(ownerCursor + index) % owners.size]
+                if (clock() < queue.retryAt(owner)) null else queue.next(owner, requireBinding = !auth.canUploadLegacy(owner))
+            } ?: return status(if (owners.any(queue::blocked)) "Uploads held for review; data retained"
+                else if (owners.any { clock() < queue.retryAt(it) }) lastMessage else "Connected · no pending uploads for this surfer",
+                owners.any(queue::blocked))
+            ownerCursor = (owners.indexOf(request.ownerId) + 1) % owners.size
+            attemptOwner = request.ownerId
             try {
-                var reply = send(request, auth.token(request.ownerId))
-                if (reply.status == 401) reply = send(request, auth.token(request.ownerId, force = true))
+                val binding = store.binding(request.sessionId)
+                var reply = send(request, auth.token(request.ownerId, request = request, binding = binding))
+                if (reply.status == 401) reply = send(request, auth.token(request.ownerId, force = true, request = request, binding = binding))
                 when {
                     reply.status == 200 -> {
                         try { queue.acknowledge(request, reply.body) }
                         catch (_: Exception) { return delayed("Invalid acknowledgment; data retained") }
-                        attempts = 0; queue.clearDelay(account.ownerId)
+                        attempts = 0; queue.clearDelay(request.ownerId)
                     }
                     reply.status in listOf(401, 403) -> {
-                        queue.blockOwner(account.ownerId, "HTTP_${reply.status}")
+                        queue.blockOwner(request.ownerId, "HTTP_${reply.status}")
                         return status("Sign in again as the original surfer; data retained", true)
                     }
                     reply.status in listOf(409, 422) || reply.status in 300..499 && reply.status != 429 -> {
@@ -54,7 +63,7 @@ class ControllerSync(private val store: RecordingStore, private val auth: Contro
                     else -> return delayed("Reconnecting · local data retained", reply.retryAfterMillis)
                 }
             } catch (_: ControllerAuthError) {
-                queue.blockOwner(account.ownerId, "AUTH_REQUIRED")
+                queue.blockOwner(request.ownerId, "AUTH_REQUIRED")
                 return status("Sign in again as the original surfer; data retained", true)
             } catch (failure: ControllerUnavailable) {
                 return delayed("Authentication reconnecting; data retained", failure.retryAfterMillis)
@@ -64,13 +73,13 @@ class ControllerSync(private val store: RecordingStore, private val auth: Contro
                 return delayed("Synchronization unavailable; local data retained")
             }
         }
-        return status("Synchronizing pending records", queue.blocked(account.ownerId))
+        return status("Synchronizing pending records", owners.any(queue::blocked))
     }
     private fun send(request: UploadRequest, token: String) =
         http.send(request.method, endpoints.api + request.path, request.payload, token, false)
     private fun delayed(message: String, serverDelay: Long = 0): ControllerSyncStatus {
         val backoff = ((1000L shl min(attempts++, 6)) * jitter().coerceIn(0.75, 1.25)).toLong().coerceAtMost(60_000)
-        auth.current?.ownerId?.let { queue.delay(it, clock() + maxOf(backoff, serverDelay.coerceIn(0, 86_400_000)), serverDelay > 0) }
+        attemptOwner?.let { queue.delay(it, clock() + maxOf(backoff, serverDelay.coerceIn(0, 86_400_000)), serverDelay > 0) }
         lastMessage = message
         return status(message)
     }
@@ -136,14 +145,27 @@ class ControllerSyncRunner(private val auth: ControllerAuth,
         }
     }
     fun retryHeld() { executor.execute { sync?.retryHeld(); pump() } }
+    fun connectDevice(action: () -> Unit, done: (Result<Unit>) -> Unit) {
+        if (accountBusy) { dispatch { done(Result.failure(ControllerAuthError("Another account operation is in progress."))) }; return }
+        accountBusy = true
+        executor.execute {
+            val result = runCatching {
+                action()
+                auth.current?.ownerId?.let { owner -> store()?.let { RecordingUploads(it).authorized(owner) } }
+                Unit
+            }
+            accountBusy = false
+            dispatch { done(result); onChange() }
+            if (result.isSuccess) pump()
+        }
+    }
     fun backgroundPass(done: (Boolean) -> Unit) {
         executor.execute {
             pump()
             val retry = runCatching {
                 val database = store() ?: return@runCatching true
                 if (clock != null && !clock.ready) return@runCatching true
-                val owner = auth.current?.ownerId ?: return@runCatching false
-                RecordingUploads(database).next(owner) != null
+                auth.uploadOwners().any { RecordingUploads(database).next(it, requireBinding = !auth.canUploadLegacy(it)) != null }
             }.getOrDefault(false)
             dispatch { done(retry) }
         }

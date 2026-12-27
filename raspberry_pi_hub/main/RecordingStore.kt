@@ -44,10 +44,12 @@ class RecordingStore(internal val database: RecordingDatabase,
             id INTEGER PRIMARY KEY CHECK(id=1), samples INTEGER NOT NULL, bytes INTEGER NOT NULL)""")
         database.execute("INSERT OR IGNORE INTO recording_usage VALUES (1,0,0)")
         RecordingUploads.createTables(database)
+        database.execute("CREATE TABLE IF NOT EXISTS recording_bindings (session_id TEXT PRIMARY KEY REFERENCES recordings(session_id), grant_id TEXT NOT NULL, sequence INTEGER NOT NULL, UNIQUE(grant_id,sequence))")
+        database.execute("CREATE TABLE IF NOT EXISTS recording_grant_counters (grant_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL)")
     }
 
     @Synchronized fun start(ownerId: String, mode: RecordingMode, at: Instant, monotonicNanos: Long,
-                            timeQuality: RecordingTimeQuality? = null): LocalRecording {
+                            timeQuality: RecordingTimeQuality? = null, grantId: String? = null): LocalRecording {
         require(UUID.fromString(ownerId).toString() == ownerId) { "A configured surfer UUID is required" }
         val session = LocalRecording(UUID.randomUUID().toString(), ownerId, mode, at, monotonicNanos, timeQuality)
         database.transaction {
@@ -59,6 +61,13 @@ class RecordingStore(internal val database: RecordingDatabase,
             }
             database.execute("INSERT INTO recordings(session_id,owner_id,input_mode,started_at,time_quality) VALUES (?,?,?,?,?)",
                 session.sessionId, ownerId, mode.name, at.toString(), timeQuality?.wireValue)
+            if (grantId != null) {
+                require(mode == RecordingMode.LIVE && UUID.fromString(grantId).toString() == grantId)
+                val sequence = grantSequence(grantId) + 1
+                check(sequence <= 1_000_000_000) { "Recording authorization sequence limit reached" }
+                database.execute("INSERT OR REPLACE INTO recording_grant_counters(grant_id,sequence) VALUES (?,?)", grantId, sequence)
+                database.execute("INSERT INTO recording_bindings(session_id,grant_id,sequence) VALUES (?,?,?)", session.sessionId, grantId, sequence)
+            }
             val payload = JSONObject().put("contract_version", 1)
                 .put("session_id", session.sessionId).put("started_at", at.toString())
             timeQuality?.let { payload.put("time_quality", it.wireValue) }
@@ -134,6 +143,12 @@ class RecordingStore(internal val database: RecordingDatabase,
         database.query("SELECT COUNT(*) FROM recordings").single().single()!!.toLong(),
         database.query("SELECT COUNT(*) FROM recording_outbox").single().single()!!.toLong(),
         database.query("SELECT bytes FROM recording_usage WHERE id=1").single().single()!!.toLong())
+
+    @Synchronized fun grantSequence(id: String?): Long = if (id == null) 0 else
+        database.query("SELECT sequence FROM recording_grant_counters WHERE grant_id=?", id).firstOrNull()?.first()?.toLong() ?: 0
+    @Synchronized fun grantIds(): Set<String> = database.query("SELECT DISTINCT grant_id FROM recording_bindings").map { it[0]!! }.toSet()
+    @Synchronized fun binding(sessionId: String): RecordingBinding? = database.query("SELECT grant_id,sequence FROM recording_bindings WHERE session_id=?", sessionId)
+        .firstOrNull()?.let { RecordingBinding(it[0]!!, it[1]!!.toLong()) }
 
     private fun closeRecording(id: String, at: Instant, reason: String) {
         database.execute("UPDATE recordings SET ended_at=?,end_reason=? WHERE session_id=?", at.toString(), reason, id)

@@ -25,7 +25,7 @@ class RecordingWorker(private val open: () -> RecordingStore,
                       private val onPending: () -> Unit = {},
                       private val liveTime: () -> RecordingTime = {
                           RecordingTime(wallClock(), RecordingTimeQuality.DEVICE_UNVERIFIED)
-                      }) : RecordingActions, Closeable {
+                      }, private val grant: () -> String? = { null }) : RecordingActions, Closeable {
     private val executor = Executors.newSingleThreadExecutor()
     private val queuedSamples = AtomicInteger()
     @Volatile private var store: RecordingStore? = null
@@ -52,7 +52,7 @@ class RecordingWorker(private val open: () -> RecordingStore,
                 val at = time?.utc ?: wallClock()
                 val ownerId = if (mode == RecordingMode.SYNTHETIC) SYNTHETIC_OWNER else owner()
                 check(ownerId.isNotEmpty()) { "Configure a surfer before starting a live recording" }
-                store!!.start(ownerId, mode, at, mono, time?.quality).also {
+                store!!.start(ownerId, mode, at, mono, time?.quality, if (mode == RecordingMode.LIVE) grant() else null).also {
                     active = it; acceptingAfterNanos = mono; acceptingId = it.sessionId
                     if (mode == RecordingMode.LIVE) runCatching { onPending() }
                 }
@@ -142,6 +142,12 @@ class RecordingWorker(private val open: () -> RecordingStore,
         executor.shutdown()
     }
     fun storeForSync(): RecordingStore? = store
+    fun inspectGrant(id: String?, done: (Result<Pair<Long, Set<String>>>) -> Unit) {
+        executor.execute {
+            val result = runCatching { checkNotNull(store).let { it.grantSequence(id) to it.grantIds() } }
+            dispatch { done(result) }
+        }
+    }
     companion object {
         const val SYNTHETIC_OWNER = "00000000-0000-4000-8000-000000000999"
         const val RESERVED_BYTES = 8L * 1024 * 1024

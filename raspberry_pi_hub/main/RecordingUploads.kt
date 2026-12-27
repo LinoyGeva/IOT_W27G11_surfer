@@ -16,17 +16,19 @@ data class UploadRequest(val id: String, val sessionId: String, val ownerId: Str
 /** Durable request bodies and exact acknowledgment consumption. Never holds a lock during HTTP. */
 class RecordingUploads(private val store: RecordingStore) {
     private val db get() = store.database
-    fun next(ownerId: String): UploadRequest? = synchronized(store) { db.transaction {
+    fun next(ownerId: String, requireBinding: Boolean = false): UploadRequest? = synchronized(store) { db.transaction {
         if (db.query("SELECT owner_id FROM recording_sync_blocks WHERE owner_id=?", ownerId).isNotEmpty()) return@transaction null
+        val bound = if (requireBinding) " AND session_id IN (SELECT session_id FROM recording_bindings)" else ""
         val saved = db.query("""SELECT id,session_id,owner_id,kind,payload FROM recording_uploads
             WHERE owner_id=? AND status='pending' AND session_id NOT IN
-            (SELECT session_id FROM recording_uploads WHERE status='blocked') ORDER BY rowid LIMIT 1""", ownerId)
+            (SELECT session_id FROM recording_uploads WHERE status='blocked') $bound ORDER BY rowid LIMIT 1""", ownerId)
         if (saved.isNotEmpty()) return@transaction fromRow(saved.single())
         val rows = db.query("""SELECT q.operation_id,q.session_id,q.kind,q.payload FROM recording_outbox q
             JOIN recordings s ON s.session_id=q.session_id
             WHERE s.owner_id=? AND s.input_mode='LIVE'
             AND q.operation_id NOT IN (SELECT operation_id FROM recording_upload_items)
             AND q.session_id NOT IN (SELECT session_id FROM recording_uploads WHERE status='blocked')
+            ${if (requireBinding) "AND q.session_id IN (SELECT session_id FROM recording_bindings)" else ""}
             ORDER BY q.sequence LIMIT 1""", ownerId)
         if (rows.isEmpty()) return@transaction null
         val first = rows.single()
@@ -81,6 +83,9 @@ class RecordingUploads(private val store: RecordingStore) {
             db.execute("UPDATE recording_usage SET samples=samples-?,bytes=bytes-? WHERE id=1",
                 samples.size, samples.sumOf { it[2]!!.toLong() })
             db.execute("DELETE FROM recording_uploads WHERE id=?", request.id)
+            db.execute("""DELETE FROM recording_bindings WHERE session_id=?
+                AND EXISTS (SELECT 1 FROM recordings WHERE session_id=? AND ended_at IS NOT NULL)
+                AND NOT EXISTS (SELECT 1 FROM recording_outbox WHERE session_id=?)""", request.sessionId, request.sessionId, request.sessionId)
             db.execute("""DELETE FROM recordings WHERE session_id=? AND ended_at IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM recording_outbox WHERE session_id=?)""", request.sessionId, request.sessionId)
         }

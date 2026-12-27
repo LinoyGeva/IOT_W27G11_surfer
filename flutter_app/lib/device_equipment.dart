@@ -3,9 +3,17 @@ import 'package:material_ui/material_ui.dart';
 import 'device_setup_store.dart';
 
 class DeviceEquipment extends StatefulWidget {
-  const DeviceEquipment({super.key, required this.store, this.wifi});
+  const DeviceEquipment({
+    super.key,
+    required this.store,
+    this.wifi,
+    this.allowChanges = true,
+    this.onFinished,
+  });
   final DeviceSetupStore store;
   final Widget? wifi;
+  final bool allowChanges;
+  final VoidCallback? onFinished;
   @override
   State<DeviceEquipment> createState() => _DeviceEquipmentState();
 }
@@ -32,7 +40,10 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
     final gear = store.equipment;
     if (gear == null) return const SizedBox();
     final enabled =
-        !store.busy && !store.working && gear['session_open'] == false;
+        widget.allowChanges &&
+        !store.busy &&
+        !store.working &&
+        gear['session_open'] == false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -49,9 +60,11 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
                 children: [
                   const Icon(Icons.person_outline),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Surfer sign-in required before recording. Sign in on the Pi for now; connecting this phone does not sign in its dashboard account.',
+                      store.info?['account_supported'] == true
+                          ? 'Surfer sign-in required before recording. Connect the selected surfer above.'
+                          : 'Surfer sign-in required before recording. Sign in on the Pi for now; connecting this phone does not sign in its dashboard account.',
                     ),
                   ),
                 ],
@@ -192,7 +205,7 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
           ),
           Text(
             store.info?['configure_available'] == true
-                ? 'The Pi’s signed-in surfer stays unchanged.'
+                ? 'Recording will belong to the connected surfer.'
                 : 'Wi-Fi settings are managed on the Pi for now. The Pi’s signed-in surfer stays unchanged.',
           ),
           FilledButton(
@@ -285,6 +298,7 @@ class _DeviceEquipmentState extends State<DeviceEquipment> {
         store.error == null &&
         store.equipment?['state'] == 'SAVED') {
       setState(() => reviewing = false);
+      widget.onFinished?.call();
     }
   }
 }

@@ -11,6 +11,8 @@ import android.provider.Settings
 
 /** Application-owned recording, equipment links and cloud synchronization. */
 class HubApplication : Application() {
+    val deviceKeys by lazy { AndroidDeviceAccounts(this) }
+    val deviceAccounts by lazy { DeviceAccounts(deviceKeys, deviceKeys::signUpload) }
     val equipment: HubEquipment by lazy { HubEquipment(this) }
     private val endpoints: ControllerEndpoints? by lazy {
         when {
@@ -22,7 +24,8 @@ class HubApplication : Application() {
     val controllerAuth: ControllerAuth? by lazy {
         endpoints?.let { endpoint ->
             ControllerAuth(endpoint, UrlControllerTransport(), AndroidControllerCredentials(this, endpoint.api),
-                apiKey = if (endpoint.projectId == null) "demo-key" else BuildConfig.CONTROLLER_API_KEY)
+                apiKey = if (endpoint.projectId == null) "demo-key" else BuildConfig.CONTROLLER_API_KEY,
+                devices = if (BuildConfig.HUB_SIGNING_PUBLIC_KEY.isNotEmpty()) deviceAccounts else null)
         }
     }
     val synchronization: ControllerSyncRunner? by lazy {
@@ -72,8 +75,11 @@ class HubApplication : Application() {
             monotonicClock = SystemClock::elapsedRealtimeNanos,
             freeBytes = { filesDir.usableSpace },
             onPending = { ControllerSyncJob.schedule(this) },
-            liveTime = clock::recordingTime)
+            liveTime = clock::recordingTime,
+            grant = { if (BuildConfig.HUB_SIGNING_PUBLIC_KEY.isNotEmpty()) deviceAccounts.active()?.takeIf {
+                it.ownerId == controllerAuth?.current?.ownerId }?.id else null })
     }
+    fun inspectGrant(id: String?, done: (Result<Pair<Long, Set<String>>>) -> Unit) = recording.inspectGrant(id, done)
     val controller: SessionController by lazy {
         SessionController(BuildConfig.SIMULATOR_ENABLED, SpeedUnit.fromConfiguration(BuildConfig.SPEED_UNIT), recording)
             .also { it.onDisplayChange = { state -> equipment.frame(state) } }

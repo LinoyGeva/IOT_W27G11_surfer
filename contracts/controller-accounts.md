@@ -1,0 +1,29 @@
+# Phone assignment of a Pi recording account
+
+Implemented 2026-12-27; local authorization and UI tests pass. Physical phone account handover acceptance remains pending. This contract owns account assignment; [Wi-Fi](wifi-provisioning.md) and [equipment](phone-equipment.md) own their respective commands.
+
+## User flow
+
+Android Chrome uses the existing verified dashboard login. Find Pi connects over BLE, authorizes the protected channel and assigns the current surfer without a second login. Coaches select an approved surfer from their nested groups first. The backend rechecks authorization on every assignment. Phone internet is required to obtain authorization; Pi internet is optional. Neither browser passwords nor Firebase refresh tokens are sent to the Pi.
+
+Same-surfer reconnect preserves an open session. Different-surfer handover warns about an active or paused session; confirmation ends/saves it normally before changing identity. Declining keeps it unchanged. Idle handover is automatic. Queued recordings retain their original owner and grant, independent of the current surfer.
+
+Finish saves reviewed equipment and returns Home. Surfers retain the BLE recording/paused indicator in the header, including away from setup. It indicates Pi capture, not confirmed cloud delivery. After disconnection its state is unknown. Coaches see a successful setup confirmation without session status; Finish releases the phone BLE connection so another Pi can be configured for another surfer. Each Pi keeps its assignment. The next setup requires a fresh surfer selection. This is sequential setup, not simultaneous fleet monitoring.
+
+## Trust and protocol
+
+The Pi has a stable UUID and Android Keystore P-256 private key. The server private signing key is the Firebase secret `HUB_SIGNING_KEY_B64`; only public EC SPKI `HUB_SIGNING_PUBLIC_KEY` belongs in client configuration. Preserve this key across deployments. Changing trust keys requires coordinated migration of existing grants and APKs.
+
+Protected BLE operations: `prepare_surfer_login {user_id}`, `connect_surfer {grant:{payload,signature},confirm_end}`, `cancel_surfer_login {}`. Version 1, UUID request IDs, strict bounded JSON and idempotent request ledger apply. A lease shares 29 ordinary and three cancellation IDs across account, equipment and Wi-Fi operations. Challenges expire after 120 seconds on the Pi monotonic clock.
+
+The Pi-signed challenge payload contains exactly `version, project_id, device_id, nonce, target_user_id, current_user_id, active_grant_id, last_sequence, setup_sequence, session_state`. Its envelope also carries public SPKI. Persistent increasing setup_sequence prevents delayed unseen challenges replacing newer pending handovers. POST `/controller/handoffs` requires the existing Firebase ID token and the signed challenge. Surfers may assign only themselves; coaches require approved common group membership and a verified, enabled target identity. Device enrollment pins its public key. Repeated identical challenges return the same grant; conflicts fail.
+
+Server-signed grant envelope `{payload,signature}` encodes base64url UTF-8 JSON and DER ECDSA/SHA256. Claims are exactly `version, project_id, device_id, nonce, grant_id, user_id, uid, email, issued_at, reuse, previous_grant_id, previous_sequence, upload_token`. The Pi verifies the pinned server key and challenge binding offline. Acceptance proof is device-signed and relayed to POST `/controller/handoffs/commit` by phone or Pi. Pending grants do not retire the previous grant until acceptance. Accepted grants remain valid for buffered recording despite later coach membership changes; new assignment requires fresh membership. Device/grant revocation and target disabled status remain enforced.
+
+## Upload authority and persistence
+
+SQLite recording_bindings atomically binds session_id to grant_id and per-grant increasing sequence at session start. recording_grant_counters survive queue cleanup. Encrypted private preferences preserve scoped grants referenced by pending recordings, including across signout. The Keystore private key never leaves Android. Unreadable account storage fails closed. Legacy unbound recordings require their original authenticated owner; a stored UUID supplies no authority.
+
+Controller upload bearer is `avhub.<grantUUID>.<sequence>.<sessionUUID>.<uploadToken>.<signature>`. The Pi signs UTF-8 newline-joined fields: `aerovision-upload-v1`, grant UUID, decimal sequence, session UUID, HTTP method, controller request path, lowercase SHA256 hex of the exact UTF-8 HTTP body. Signature is base64url DER ECDSA/SHA256. Tokens alone cannot upload. These credentials cannot access dashboard APIs. Retired grants accept only sequences at or below their accepted handover cutoff. Immutable sequence slots prevent binding another session to the same sequence. Existing immutable sample/session retry rules still apply.
+
+[Firestore design](firestore.md) owns cloud storage. Direct Firestore client access stays denied. Production headless pairing/QR remains deferred; Android authenticated first-use pairing confirmation is testing-only. Synthetic tests do not establish physical interruption or power-loss behavior.

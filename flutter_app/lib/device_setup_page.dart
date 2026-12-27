@@ -5,6 +5,8 @@ import 'device_setup_store.dart';
 import 'device_setup_transport.dart';
 import 'device_equipment.dart';
 import 'device_wifi.dart';
+import 'api.dart';
+import 'coach_device_surfer.dart';
 
 class DeviceSetupPage extends StatefulWidget {
   const DeviceSetupPage({
@@ -12,27 +14,55 @@ class DeviceSetupPage extends StatefulWidget {
     required this.verified,
     required this.active,
     this.transport,
+    this.store,
+    this.api,
+    this.me,
+    this.onFinished,
   });
   final bool verified, active;
   final DeviceSetupTransport? transport;
+  final DeviceSetupStore? store;
+  final DashboardApi? api;
+  final Json? me;
+  final VoidCallback? onFinished;
   @override
   State<DeviceSetupPage> createState() => _DeviceSetupPageState();
 }
 
 class _DeviceSetupPageState extends State<DeviceSetupPage> {
   late final DeviceSetupStore store;
+  Json? selectedSurfer;
+  bool get coach => widget.me?['user']['user_type'] == 'coach';
+  String? get target =>
+      (coach ? (selectedSurfer?['user_id']) : (widget.me?['user']['user_id']))
+          as String?;
+  String get surferName =>
+      ((coach
+              ? (selectedSurfer?['display_name'])
+              : (widget.me?['user']['display_name']))
+          as String?) ??
+      'surfer';
+  bool get accountReady =>
+      widget.api == null ||
+      store.account?['device_authorized'] == true &&
+          store.account?['current_user_id'] == target;
   @override
   void initState() {
     super.initState();
-    store = DeviceSetupStore(widget.transport ?? createDeviceSetupTransport())
-      ..addListener(_changed);
-    store.polling = widget.active;
+    store =
+        widget.store ??
+        DeviceSetupStore(widget.transport ?? createDeviceSetupTransport());
+    store.addListener(_changed);
+    if (widget.store == null) store.polling = widget.active;
   }
 
   @override
   void didUpdateWidget(covariant DeviceSetupPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    store.polling = widget.active;
+    if (coach && widget.active && !oldWidget.active && !store.connected) {
+      selectedSurfer = null;
+    }
+    if (widget.store == null) store.polling = widget.active;
   }
 
   void _changed() {
@@ -42,13 +72,69 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   @override
   void dispose() {
     store.removeListener(_changed);
-    store.dispose();
+    if (widget.store == null) store.dispose();
     super.dispose();
+  }
+
+  Future<void> _findPi() async {
+    await store.connect();
+    if (mounted &&
+        widget.api != null &&
+        store.connected &&
+        store.pairingEnabled) {
+      await _authorize();
+    }
+  }
+
+  Future<void> _authorize() async {
+    await store.authorize();
+    if (mounted && widget.api != null && store.authorized) {
+      await _connectSurfer();
+    }
+  }
+
+  Future<void> _connectSurfer() async {
+    final userId = target, api = widget.api;
+    if (userId == null || api == null) return;
+    final linked = await store.connectSurfer(
+      userId,
+      request: (path, body) => api.request('POST', path, body),
+      confirmHandover: () async =>
+          await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('End the current session and switch surfer?'),
+              content: Text(
+                'The Pi has an active or paused session for another surfer. Connect $surferName to end and save that session, then assign future sessions to $surferName. Buffered recordings keep their original owner.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Keep current surfer'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text('Connect $surferName'),
+                ),
+              ],
+            ),
+          ) ??
+          false,
+    );
+    if (linked && mounted) store.labelSurfer(userId, surferName);
+  }
+
+  void _finished() {
+    if (accountReady) widget.onFinished?.call();
   }
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.verified && store.transport.supported && !store.busy;
+    final enabled =
+        widget.verified &&
+        store.transport.supported &&
+        !store.busy &&
+        (widget.api == null || target != null);
     final wifiError = store.status?['error'];
     final wifi = DeviceWifi(
       store: store,
@@ -73,10 +159,24 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                store.supportsEquipment
+                widget.api != null
+                    ? coach
+                          ? 'Choose a surfer, then connect the Pi. No second account sign-in is needed.'
+                          : 'Your signed-in surfer account connects to the Pi automatically. No second sign-in is needed.'
+                    : store.supportsEquipment
                     ? 'Choose the equipment connected by the Pi. The Pi’s recording account stays unchanged.'
                     : 'This step checks connectivity and configures optional Pi Wi-Fi. It does not change the Pi’s recording account.',
               ),
+              if (coach && widget.api != null)
+                CoachDeviceSurfer(
+                  api: widget.api!,
+                  enabled: !store.busy && !store.working,
+                  selected: target,
+                  onSelected: (surfer) {
+                    setState(() => selectedSurfer = surfer);
+                    if (store.authorized) _connectSurfer();
+                  },
+                ),
               if (!widget.verified)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
@@ -94,7 +194,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
               const SizedBox(height: 16),
               if (!store.connected)
                 FilledButton(
-                  onPressed: enabled ? store.connect : null,
+                  onPressed: enabled ? _findPi : null,
                   child: const Text('Find Pi'),
                 )
               else ...[
@@ -115,7 +215,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                         : 'Protected Wi-Fi controls require Android Bluetooth pairing. A first connection may need confirmation on the Pi.',
                   ),
                   FilledButton(
-                    onPressed: enabled ? store.authorize : null,
+                    onPressed: enabled ? _authorize : null,
                     child: Text(
                       store.supportsEquipment
                           ? 'Authorize device setup'
@@ -124,8 +224,34 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                   ),
                 ],
                 if (store.authorized) ...[
+                  if (widget.api != null)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              accountReady
+                                  ? 'Connected for $surferName'
+                                  : 'Connect $surferName before finishing setup.',
+                            ),
+                            if (!accountReady)
+                              FilledButton(
+                                onPressed: enabled ? _connectSurfer : null,
+                                child: Text('Connect $surferName'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (store.supportsEquipment)
-                    DeviceEquipment(store: store, wifi: wifi)
+                    DeviceEquipment(
+                      store: store,
+                      wifi: wifi,
+                      allowChanges: accountReady,
+                      onFinished: _finished,
+                    )
                   else
                     wifi,
                 ],
@@ -172,6 +298,22 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
     _ => 'Wi-Fi operations unavailable',
   };
   String _error(String code) => switch (code) {
+    'DEVICE_SETUP_UNAVAILABLE' =>
+      'Update the Pi app to enable automatic surfer connection.',
+    'INVALID_GRANT' || 'DEVICE_PROOF_REQUIRED' =>
+      'The Pi could not verify the account connection. Reconnect and retry.',
+    'LOGIN_EXPIRED' || 'HANDOFF_CHANGED' || 'HANDOFF_CONFLICT' =>
+      'The account connection changed or expired. Reconnect the Pi and retry.',
+    'DEVICE_REVOKED' =>
+      'This Pi’s authorization has been revoked. Contact your administrator.',
+    'SURFER_NOT_AUTHORIZED' => 'Your access to that surfer changed. Refresh your groups and choose an approved surfer.',
+    'VERIFIED_SURFER_REQUIRED' || 'SURFER_REQUIRED' =>
+      'Choose a verified surfer account that you are allowed to connect.',
+    'EMAIL_UNVERIFIED' =>
+      'Verify your dashboard email before connecting a device.',
+    'CONFIGURATION_PENDING' => 'Finish or cancel the existing equipment changes before switching surfer.',
+    'SESSION_CONFIRMATION_REQUIRED' =>
+      'Confirm ending the existing session before switching surfer.',
     'SESSION_OPEN' => 'End the current session before changing equipment, including a paused session.',
     'DEVICE_NOT_FOUND' =>
       'Scan on the Pi and select a device from its latest results.',

@@ -1,5 +1,9 @@
 import java.util.Properties
 import java.util.UUID
+import java.util.Base64
+import java.security.KeyFactory
+import java.security.spec.X509EncodedKeySpec
+import java.security.interfaces.ECPublicKey
 import groovy.json.JsonSlurper
 
 plugins {
@@ -58,10 +62,16 @@ val controllerHost = providers.gradleProperty("controllerHost").getOrElse("").al
 }
 // Public Firebase client settings only; never a service-account file.
 val firebaseConfig = providers.gradleProperty("firebaseConfig").orNull?.let {
-    JsonSlurper().parse(file(it)) as Map<*, *>
+    JsonSlurper().parseText(providers.fileContents(layout.projectDirectory.file(it)).asText.get()) as Map<*, *>
 }
 val controllerProject = firebaseConfig?.get("FIREBASE_PROJECT_ID") as? String ?: ""
 val controllerApiKey = firebaseConfig?.get("FIREBASE_API_KEY") as? String ?: ""
+val hubSigningPublicKey = firebaseConfig?.get("HUB_SIGNING_PUBLIC_KEY") as? String ?: ""
+require(hubSigningPublicKey.isEmpty() || hubSigningPublicKey.matches(Regex("[A-Za-z0-9+/=]+"))) { "HUB_SIGNING_PUBLIC_KEY must be a public SPKI base64 key" }
+require(hubSigningPublicKey.isEmpty() || runCatching {
+    val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(hubSigningPublicKey)))
+    key is ECPublicKey && key.params.curve.field.fieldSize == 256
+}.getOrDefault(false)) { "HUB_SIGNING_PUBLIC_KEY must contain only an EC public SPKI key, never private signing material" }
 if (firebaseConfig != null) {
     require(firebaseConfig["USE_FIREBASE_EMULATORS"] == false && controllerHost.isEmpty()) {
         "Online Firebase configuration requires USE_FIREBASE_EMULATORS=false and no controllerHost"
@@ -122,6 +132,7 @@ android {
         buildConfigField("String", "CONTROLLER_HOST", "\"$controllerHost\"")
         buildConfigField("String", "CONTROLLER_PROJECT_ID", "\"$controllerProject\"")
         buildConfigField("String", "CONTROLLER_API_KEY", "\"$controllerApiKey\"")
+        buildConfigField("String", "HUB_SIGNING_PUBLIC_KEY", "\"$hubSigningPublicKey\"")
         buildConfigField("String", "HUD_COLOR", "\"$hudColor\"")
         buildConfigField("int", "HUD_BRIGHTNESS", hudBrightness.toString())
     }

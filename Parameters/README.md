@@ -85,3 +85,5 @@ A production build must explicitly disable emulators and supply real public
 Firebase configuration. These values are not service-account credentials.
 Emulator ports and Hosting rewrites live in [firebase.json](../firebase.json);
 admin credentials stay outside Git and client bundles.
+
+Phone account assignment optionally uses public `HUB_SIGNING_PUBLIC_KEY` (base64 EC SPKI) in the Firebase client configuration. Backend private `HUB_SIGNING_KEY_B64` is a Secret Manager secret, never a client setting or Git file. Preserve the key across deployments; see [account contract](../contracts/controller-accounts.md).

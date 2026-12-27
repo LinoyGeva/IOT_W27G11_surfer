@@ -154,12 +154,30 @@ class EquipmentProvisioningTest {
             override fun connect(credentials: WifiSetupCredentials, done: (Result<SetupConnection>) -> Unit) { fail("Unexpected network change") }
             override fun cancel() { }
         }
-        val phone = PhoneProvisioning(wifi, gear)
+        var challenge: JSONObject? = null
+        val deviceId = UUID.randomUUID().toString()
+        val proof = JSONObject().put("payload", "c".repeat(360)).put("signature", "s".repeat(96))
+        val account = object : ProvisioningAccount {
+            override fun snapshot() = JSONObject().put("version", 1).put("device_id", deviceId)
+                .put("current_user_id", UUID.randomUUID().toString()).put("device_authorized", true)
+                .put("session_state", "RECORDING").put("challenge", challenge ?: JSONObject.NULL).put("activation", proof)
+            override fun prepare(target: String, done: (Result<Unit>) -> Unit) { fail("Unexpected account operation") }
+            override fun connect(grant: JSONObject, confirmEnd: Boolean, done: (Result<Unit>) -> Unit) { fail("Unexpected handover") }
+            override fun cancel() { }
+        }
+        val phone = PhoneProvisioning(wifi, gear, account)
         phone.submit(command("scan_wifi"), true)
         phone.submit(command("scan_equipment", fields = arrayOf("kind" to "HR")), true)
         gear.scanDone!!(Result.success((0..15).map { hr.copy(address = "AA:BB:CC:DD:EE:" + "%02X".format(it), name = "😀".repeat(12)) }))
         val bytes = phone.snapshot()
         assertTrue(bytes.size <= ProvisioningWire.MAX_REPLY_BYTES)
         assertEquals(16, JSONObject(String(bytes)).getJSONObject("equipment").getJSONArray("candidates").length())
+        challenge = JSONObject().put("payload", "c".repeat(1800)).put("signature", "s".repeat(96)).put("public_key", "p".repeat(122))
+        val signing = phone.snapshot()
+        assertTrue(signing.size <= ProvisioningWire.MAX_REPLY_BYTES)
+        assertEquals(0, JSONObject(String(signing)).getJSONObject("status").getJSONArray("networks").length())
+        assertEquals(0, JSONObject(String(signing)).getJSONObject("equipment").getJSONArray("candidates").length())
+        challenge = null
+        assertEquals(16, JSONObject(String(phone.snapshot())).getJSONObject("equipment").getJSONArray("candidates").length())
     }
 }

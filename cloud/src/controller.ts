@@ -6,6 +6,7 @@ import { Identity, notFound, requireCondition } from "./models";
 import { createSessionInTransaction } from "./sharing";
 import { samples } from "./telemetry";
 import { timestamp, validate } from "./validation";
+import { uploadScope } from "./device-accounts";
 
 type Position = [number, number];
 type Stream = "atlas" | "heart_rate" | "motion";
@@ -108,11 +109,20 @@ async function surfer(identity: Identity, tx: Transaction) {
 }
 async function owned(identity: Identity, id: string, tx: Transaction) {
   const owner = await surfer(identity, tx);
+  const scope = await uploadScope(identity, tx);
   const [session, state] = await tx.getAll(
     db.doc(`sessions/${id}`),
     stateRef(id),
   );
   if (!session.exists || session.get("user_id") !== owner) throw notFound();
+  if (
+    scope &&
+    (scope.ownerId !== owner ||
+      !scope.slot.exists ||
+      state.get("device_grant_id") !== scope.proof.grantId ||
+      state.get("device_session_sequence") !== scope.proof.sequence)
+  )
+    throw notFound();
   requireCondition(
     state.exists,
     409,
@@ -127,6 +137,8 @@ export async function start(identity: Identity, id: string, body: Start) {
   const hash = fingerprint({ ...body, started_at: at });
   await db.runTransaction(async (tx) => {
     const owner = await surfer(identity, tx);
+    const scope = await uploadScope(identity, tx);
+    if (scope && scope.ownerId !== owner) throw notFound();
     const [session, state] = await tx.getAll(
       db.doc(`sessions/${id}`),
       stateRef(id),
@@ -134,6 +146,12 @@ export async function start(identity: Identity, id: string, body: Start) {
     if (session.exists) {
       if (session.get("user_id") !== owner) throw notFound();
       same(state.exists && state.get("start_fingerprint") === hash);
+      if (scope)
+        same(
+          scope.slot.exists &&
+            state.get("device_grant_id") === scope.proof.grantId &&
+            state.get("device_session_sequence") === scope.proof.sequence,
+        );
       return;
     }
     same(!state.exists);
@@ -146,6 +164,12 @@ export async function start(identity: Identity, id: string, body: Start) {
       time_quality: body.time_quality ?? "unknown",
     });
     tx.create(stateRef(id), {
+      ...(scope
+        ? {
+            device_grant_id: scope.proof.grantId,
+            device_session_sequence: scope.proof.sequence,
+          }
+        : {}),
       start_position: at,
       start_fingerprint: hash,
       latest_position: null,
@@ -160,6 +184,7 @@ export async function start(identity: Identity, id: string, body: Start) {
         accepted_at: FieldValue.serverTimestamp(),
       },
     });
+    if (scope) tx.create(scope.slotRef, { session_id: id });
   });
   return (await stateRef(id).get()).get("start_ack");
 }

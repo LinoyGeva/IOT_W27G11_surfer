@@ -7,8 +7,7 @@ implemented for a managed Pi. The user confirmed a successful personal-network
 connection and radio-off/saved-network recovery from Android Chrome on 2026-12-27.
 The test Pi has been provisioned as device owner with explicit user authorization.
 Ordinary APKs still enforce the Android capability gate. Android pairing is approved only for this
-debug test prototype. Production headless authorization and automatic surfer
-account transfer are not implemented. The
+debug test prototype. Production headless authorization remains deferred. Automatic surfer assignment follows the [account contract](controller-accounts.md). The
 [phone setup proposal](../Documentation/PHONE_SETUP_PROPOSAL.md) owns the full
 interface and deferred QR/custom naming decisions. The hub remains Android on Pi.
 
@@ -79,8 +78,8 @@ profiles are retained by Android's Wi-Fi configuration storage.
 ## States, retries and cleanup
 
 The transport now also supports the [equipment setup extension](phone-equipment.md).
-Its shared request namespace permits 30 ordinary Wi-Fi/equipment operations and
-reserves two cancel IDs. The standalone Wi-Fi engine behavior below remains
+Its shared request namespace permits 29 ordinary Wi-Fi/equipment/account operations and
+reserves three cancel IDs. The standalone Wi-Fi engine behavior below remains
 unchanged; the shared transport limit is applied first. Protected snapshots also
 include current `capabilities` (`scan_available`, `configure_available`,
 `wifi_reason`) so the browser refreshes controls after permission/radio changes.
@@ -279,7 +278,7 @@ One custom service with the following UUIDs (also defined in the browser adapter
 
 UUIDs are not a claim of identity. Public info has no surfer/account identity,
 SSID, password or recording data. The browser's Firebase login is not forwarded
-to the Pi by this prototype; the existing Pi recording account stays unchanged.
+to the Pi. A separate signed, device-scoped grant assigns the surfer through the [account contract](controller-accounts.md).
 
 Command characteristic writes carry application frames:
 

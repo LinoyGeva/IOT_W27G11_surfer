@@ -26,6 +26,13 @@ export interface Identity {
   uid: string;
   email: string | null;
   email_verified: boolean;
+  controllerUpload?: {
+    grantId: string;
+    deviceId: string;
+    sessionId: string;
+    sequence: number;
+    tokenHash: string;
+  };
 }
 export interface Actor extends Identity {
   user: User;

@@ -149,3 +149,5 @@ tuples plus UUIDs preserve paging precision; cursor binding, normalization,
 idempotency and admin authorization require backend checks. Query/recovery
 semantics and synthetic review commands live in the
 [backend log guide](../cloud/README.md#admin-logs).
+
+- [Phone controller accounts](controller-accounts.md): signed BLE handover, offline upload authority and sequential coach setup.

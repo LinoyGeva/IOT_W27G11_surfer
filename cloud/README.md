@@ -796,3 +796,7 @@ patched with a CLI-scoped Node 22-compatible override. Thirteen moderate
 development-only advisories remain. Remaining advisories and
 CLI upgrade compatibility must be reviewed before production tooling is approved;
 do not apply the audit tool's forced downgrade to an older Firebase CLI blindly.
+
+## Phone-to-Pi account assignment
+
+[Controller accounts](../contracts/controller-accounts.md) defines authenticated POST `/controller/handoffs`, device-signed POST `/controller/handoffs/commit` and scoped controller uploads. Runtime `api` reads Secret Manager `HUB_SIGNING_KEY_B64`; clients receive only the corresponding public SPKI. Never regenerate the private key during ordinary deploys. Deploy this codebase API with `--only functions:dashboard:api`, using the existing project/config arguments. No new composite indexes or direct-access rules are needed. Pi installation and physical phone handover acceptance for this checkpoint remain pending.
