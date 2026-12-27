@@ -353,18 +353,39 @@ reserved space. Capture errors remain separate from network/authentication statu
 
 The BLE Wi-Fi provisioning prototype includes the command engine, Android GATT
 service and Chrome browser controls. Authenticated Android pairing is enabled
-only in the explicitly selected debug test build; production headless access
-and actual Pi interoperability remain pending. Its limits and test procedure are owned by the
+only in the explicitly selected debug test build. Bounded Pi/Android Chrome
+discovery, protected Wi-Fi scanning and reconnect checks passed on 2026-12-27;
+production headless access and direct network configuration remain pending.
+Its evidence, limits and test procedure are owned by the
 [Wi-Fi provisioning contract](../contracts/wifi-provisioning.md).
 
-Paused-swipe final end and the three session-state icons passed debug/release
-builds and 89 JVM tests (one opt-in emulator integration test skipped).
-The updated `HudReadyUiTest` and new `PausedSwipeRecordingTest` compile into the
-native test APK. Their Pi execution, installation and wearer review are pending
-because the Pi is unavailable. The gesture test uses injected SDK events and
-synthetic samples in an isolated native SQLite database; it never uploads them.
-Local build results and the hardware check plan are recorded in
-`local_data/session-ui/paused-swipe/EXPERIMENT.md`.
+Paused-swipe final end and the three session-state icons were checked on the
+Raspberry Pi 4, Android 14/API 34, on 2026-12-27. Three native tests passed:
+two `HudReadyUiTest` cases and `PausedSwipeRecordingTest`. The ring-color test
+initially sampled an anti-aliased edge; sampling inside the same stroke corrected
+that assertion without changing the renderer. The gesture test uses injected
+SDK events and synthetic samples in isolated native SQLite; it never uploads
+them. The current debug build and 104 JVM tests also pass, with one opt-in
+emulator integration test skipped.
+
+Separately, the wearer physically tapped Start, paused (amber bars), resumed
+(red dot), then paused and swiped to end (gray hollow circle). Native UI and
+SQLite readback confirmed active/paused/ended states, identical UUID/start time
+across Resume, a durable `user_stop` end, and a different UUID on a new start.
+The first attempt included additional user gestures, clarified before repeating
+the staged sequence; it was not a spontaneous end. HR/Atlas had no fresh samples,
+so this verifies controls and wearer-reported icons, not sensor data or optical
+latency. Application time calibration was unavailable, and these test sessions
+retained their original Pi dates marked `device_unverified`; no clock change or
+timestamp rewrite was made. Existing queued data and five account/sensor
+preference files matched the baseline at final readback. During the restart
+checks one saved sign-in was found cleared; after the user said logout was
+unintended, its original encrypted file was restored on the same Pi and the
+account loaded successfully. The logout's cause was not established. Upload
+status remained offline, so this check does not verify live cloud upload.
+Recording was left stopped. Private evidence
+is in `local_data/phone-setup/pi-20261227/EXPERIMENT.md`; the original local-build
+plan remains in `local_data/session-ui/paused-swipe/EXPERIMENT.md`.
 
 The pre-recording status bar and Wi-Fi icon passed debug/release builds,
 86 JVM tests (one opt-in emulator integration test skipped) and one Pi native

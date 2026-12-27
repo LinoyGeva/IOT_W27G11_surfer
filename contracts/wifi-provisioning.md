@@ -1,7 +1,9 @@
 # Wi-Fi provisioning — Android/Chrome prototype
 
 Status: **protocol engine, Android GATT service and Chrome browser page implemented;
-physical Pi verification pending**. Android pairing is approved only for this
+Pi/Android Chrome discovery, protected scanning and reconnect verified on
+2026-12-27**. Direct Wi-Fi configuration is blocked on the current ordinary APK
+by the Android capability gate. Android pairing is approved only for this
 debug test prototype. Production headless authorization and automatic surfer
 account transfer are not implemented. The
 [phone setup proposal](../Documentation/PHONE_SETUP_PROPOSAL.md) owns the full
@@ -158,7 +160,12 @@ not expose the negotiated MTU. UTF-8 is decoded after full reassembly, not per
 fragment. Notifications are coalesced one-byte change hints; this browser
 prototype refreshes status every two seconds while the setup page is active.
 
-One phone owns the active connection. An authorized lease survives a transient
+One phone owns access to the setup service. Android can report the hub's existing
+glasses/sensor links to its GATT server too; those transport notifications never
+claim the phone slot or cancel another device's connection. The first access to
+a setup attribute claims that slot. Negotiated MTUs are tracked per link, and
+repeated callbacks cannot start another advertiser while one is pending/active.
+An authorized lease survives a transient
 disconnect for 120 seconds, so accepted Wi-Fi work can finish and the same phone
 can read its result after reconnecting. Other phones cannot take over that lease.
 Expiry cancels unfinished work and clears private status. Explicitly stopping
@@ -168,7 +175,7 @@ Service/OS restart and boot re-advertising still require actual-image testing.
 UNCONFIGURED means no setup operation in this lease, not proof that Android has
 no existing saved/connected network.
 
-## Prototype build and tomorrow's Pi check
+## Prototype build and Pi checks
 
 The user approved one-time Pi-screen pairing confirmation **for testing only**.
 The final setup must not depend on that screen. Default debug and all release
@@ -234,11 +241,28 @@ Debug/release and native test APK builds pass. The local suite passes 104 JVM
 tests, with one opt-in emulator integration test skipped. Flutter analysis is
 clean and 133 Flutter tests pass, including framing, stale replies, read-only
 mode, unverified accounts, 390-pixel layout and clearing password text on
-disconnect. The real-project web release build also passes. This prototype has
-not been installed on the unavailable Pi and has no new physical-device evidence.
+disconnect. The real-project web release build also passes.
 
-Pi/browser runtime interoperability, advertising/MTU/authenticated pairing,
-headless permission provisioning and equipment coexistence are pending. So are
+On 2026-12-27 the test APK was installed in place on the Raspberry Pi 4,
+Android 14/API 34. The user verified Android Chrome discovery/connection,
+Bluetooth pairing, a protected scan returning Pi-visible Wi-Fi networks, and
+disconnect/reconnect followed by another scan without a second Pi-screen
+confirmation. These scans used the real Android Wi-Fi adapter, not fixtures.
+
+The first device test exposed duplicate app advertisements and outgoing
+glasses/Atlas links being mistaken for phone connections. The ownership and
+advertising guards above were corrected. A post-fix native dump showed exactly
+one setup advertisement while the normal hub reported connected glasses;
+phone scanning/reconnection then succeeded. The current app has no device/profile
+owner and no system-app flag, so `MANAGED_DEVICE_REQUIRED` prevents credential
+submission. No saved network was changed and actual connect/rollback remains
+untested. Wi-Fi-off discovery, boot/power recovery, sustained concurrent sensor
+data and other phone/browser versions remain unverified. The phone's exact
+model/Chrome version was not collected. Private bench records and APK hashes are
+under `local_data/phone-setup/pi-20261227/`.
+
+Broader Pi/browser compatibility, headless permission provisioning and sustained
+equipment coexistence are pending. So are
 automatic surfer enrollment, remote sensor selection/session controls, production
 headless authorization and independent multi-owner backlog upload. QR/custom
 names remain deferred; no extra Linux process is introduced.

@@ -70,7 +70,7 @@ class HudReadyUiTest {
                         ready -> {
                             assertEquals(Color.BLACK, bitmap.getPixel(600, 24))
                             assertEquals((HudScene.sessionMarks(state).single() as HudRing).colorArgb,
-                                bitmap.getPixel(607, 24))
+                                bitmap.getPixel(606, 24)) // Inside the stroke, away from its anti-aliased edge.
                         }
                         recording -> assertEquals(Color.RED, bitmap.getPixel(600, 24))
                         paused -> {

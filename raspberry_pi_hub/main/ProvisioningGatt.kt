@@ -29,6 +29,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
     private var frames = ProvisioningFrames()
     private var pages = ProvisioningPages()
     private var mtu = 23
+    private val linkMtus = linkedMapOf<BluetoothDevice, Int>()
     private var subscribed = false
     private var notifying = false
     private var hintPending = false
@@ -58,12 +59,21 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
     }
 
     private fun advertise() {
+        // Connection callbacks can repeat. Keep the pending/active advertiser owned
+        // until it is explicitly stopped instead of losing its callback handle.
+        if (server == null || peer != null || advertising != null) return
         val callback = object : AdvertiseCallback() {
             override fun onStartSuccess(settings: AdvertiseSettings) {
                 handler.post { if (advertising === this && server != null) status("Phone setup available over Bluetooth") }
             }
             override fun onStartFailure(errorCode: Int) {
-                handler.post { if (advertising === this && server != null) status("Advertising failed ($errorCode); stop and retry") }
+                handler.post {
+                    if (advertising === this && server != null) {
+                        advertising = null
+                        runCatching { advertiser?.stopAdvertising(this) }
+                        status("Advertising failed ($errorCode); stop and retry")
+                    }
+                }
             }
         }
         advertising = callback
@@ -126,8 +136,22 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         server?.sendResponse(device, requestId, code, offset, value)
     }
 
-    private fun dispatch(device: BluetoothDevice, block: () -> Unit) {
-        handler.post { if (server != null && device == peer) block() }
+    private fun dispatch(device: BluetoothDevice, requestId: Int? = null, block: () -> Unit) {
+        handler.post {
+            if (server == null) return@post
+            // Android also reports the hub's outgoing sensor/glasses links here.
+            // Only access to our service identifies a setup client, never an ACL event.
+            if (requestId != null && peer == null && (leaseAddress == null || leaseAddress == device.address)) {
+                peer = device; mtu = linkMtus[device] ?: 23
+                subscribed = false; notifying = false; hintPending = false
+                frames.reset(); pages = ProvisioningPages()
+                handler.removeCallbacks(expire); handler.removeCallbacks(expireFrame)
+                stopAdvertising()
+                status("Phone connected · ${if (pairedControls) "protected controls require Android pairing" else "discovery only"}")
+            }
+            if (device == peer) block()
+            else if (requestId != null) reply(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION)
+        }
     }
 
     private val callbacks = object : BluetoothGattServerCallback() {
@@ -140,15 +164,9 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         }
         override fun onConnectionStateChange(device: BluetoothDevice, code: Int, state: Int) {
             handler.post {
-                val gatt = server ?: return@post
-                if (state == BluetoothProfile.STATE_CONNECTED && code == BluetoothGatt.GATT_SUCCESS) {
-                    if (peer == device) return@post
-                    if (peer != null || leaseAddress != null && leaseAddress != device.address) { gatt.cancelConnection(device); return@post }
-                    peer = device; mtu = 23; subscribed = false; notifying = false; hintPending = false
-                    stopAdvertising()
-                    frames.reset(); pages = ProvisioningPages(); handler.removeCallbacks(expire); handler.removeCallbacks(expireFrame)
-                    status("Phone connected · ${if (pairedControls) "protected controls require Android pairing" else "discovery only"}")
-                } else if (device == peer) {
+                if (server == null || state != BluetoothProfile.STATE_DISCONNECTED) return@post
+                linkMtus.remove(device)
+                if (device == peer) {
                     peer = null; subscribed = false; notifying = false; hintPending = false
                     frames.reset(); pages = ProvisioningPages(); handler.removeCallbacks(expireFrame)
                     // Preserve accepted Wi-Fi work/retries through a short browser/radio disconnect.
@@ -158,8 +176,15 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
                 }
             }
         }
-        override fun onMtuChanged(device: BluetoothDevice, value: Int) = dispatch(device) { mtu = value.coerceIn(23, 517) }
-        override fun onCharacteristicReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic) = dispatch(device) {
+        override fun onMtuChanged(device: BluetoothDevice, value: Int) {
+            handler.post {
+                if (server == null) return@post
+                if (device !in linkMtus && linkMtus.size >= 8) linkMtus.keys.firstOrNull { it != peer }?.let(linkMtus::remove)
+                linkMtus[device] = value.coerceIn(23, 517)
+                if (device == peer) mtu = linkMtus.getValue(device)
+            }
+        }
+        override fun onCharacteristicReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic) = dispatch(device, requestId) {
             try {
                 val value = when (characteristic.uuid) {
                     ProvisioningWire.INFO -> {
@@ -179,7 +204,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         override fun onCharacteristicWriteRequest(device: BluetoothDevice, requestId: Int, characteristic: BluetoothGattCharacteristic,
             prepared: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
             val bytes = value.copyOf()
-            dispatch(device) {
+            dispatch(device, requestId) {
                 var code = BluetoothGatt.GATT_SUCCESS
                 if (!authorized(device)) code = BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
                 else if (prepared || offset != 0 || characteristic.uuid != ProvisioningWire.COMMAND) code = BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
@@ -198,7 +223,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
                 if (responseNeeded) reply(device, requestId, code)
             }
         }
-        override fun onDescriptorReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, descriptor: BluetoothGattDescriptor) = dispatch(device) {
+        override fun onDescriptorReadRequest(device: BluetoothDevice, requestId: Int, offset: Int, descriptor: BluetoothGattDescriptor) = dispatch(device, requestId) {
             if (!authorized(device)) reply(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION)
             else if (offset != 0 || descriptor.uuid != CCCD) reply(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET)
             else reply(device, requestId, BluetoothGatt.GATT_SUCCESS, 0,
@@ -207,7 +232,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         override fun onDescriptorWriteRequest(device: BluetoothDevice, requestId: Int, descriptor: BluetoothGattDescriptor,
             prepared: Boolean, responseNeeded: Boolean, offset: Int, value: ByteArray) {
             val bytes = value.copyOf()
-            dispatch(device) {
+            dispatch(device, requestId) {
                 val code = when {
                     !authorized(device) -> BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
                     prepared || offset != 0 || descriptor.uuid != CCCD -> BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED
@@ -234,6 +259,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         stopAdvertising(); advertiser = null
         peer?.let { device -> runCatching { old?.cancelConnection(device) } }; peer = null
         runCatching { old?.close() }; releaseLease()
+        linkMtus.clear()
     }
     companion object {
         val CCCD: java.util.UUID = java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
