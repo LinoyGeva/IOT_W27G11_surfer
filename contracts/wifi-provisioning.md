@@ -3,7 +3,8 @@
 Status: **protocol engine, Android GATT service and Chrome browser page implemented;
 Pi/Android Chrome discovery, protected scanning and reconnect verified on
 2026-12-27**. Phone Wi-Fi configuration and saved personal-profile reuse are
-implemented for a managed Pi; actual network switching is awaiting phone review.
+implemented for a managed Pi. The user confirmed a successful personal-network
+connection and radio-off/saved-network recovery from Android Chrome on 2026-12-27.
 The test Pi has been provisioned as device owner with explicit user authorization.
 Ordinary APKs still enforce the Android capability gate. Android pairing is approved only for this
 debug test prototype. Production headless authorization and automatic surfer
@@ -144,7 +145,7 @@ Internet availability is conservative: only a matching default-route Wi-Fi
 network identity with Android validation can set it true; redacted/unknown
 identity is not treated as internet proof. Backend readiness is never inferred.
 
-## Optional Android management preparation
+## Debug Android management provisioning
 
 `-PmanagedWifiSetup=true` requires `-PpairedWifiSetup=true`. It enables only the
 debug `HubDeviceAdmin` receiver and marks that APK `android:testOnly=true`, so
@@ -190,8 +191,8 @@ device owner. No reset, root/reflash or license credential collection occurred.
 The Wi-Fi controls update passed 114 JVM tests (one opt-in integration test
 skipped), 139 Flutter tests, clean analysis and debug/release/native-test/web
 builds. The pre-update private backup passed SQLite integrity with zero open
-recordings and zero pending rows. Actual managed network switching and physical
-radio-off recovery are still pending; these local tests do not establish them.
+recordings and zero pending rows. These local tests do not establish physical
+network recovery.
 The update is installed on the Pi and published to Firebase Hosting. Two
 read-only native checks passed: installed debug management receiver/test-only
 metadata, and current owner eligibility/available scan and configuration controls.
@@ -200,6 +201,18 @@ and database rules were not deployed by this checkpoint.
 The post-install private backup again passed SQLite integrity with zero open
 sessions/pending rows. All account/sensor preferences were preserved; only the
 normal UTC calibration cache changed among nine preference files.
+
+For the actual phone procedure the user reloaded the published dashboard,
+connected/authorized over BLE, scanned and selected a personal network/hotspot,
+and reported “Joined the selected network.” Wireless ADB on the old address
+subsequently reported offline, consistent with a network change; that is not
+independent association or internet validation. In a separate check the user kept
+phone BLE connected, turned Pi Wi-Fi off in Android settings, pressed Scan on the
+phone, selected the saved network and confirmed that Wi-Fi turned on and the
+saved network reconnected without re-entering its password or returning to Pi
+settings. These are user-observed results, without a synchronized ADB capture.
+Failed-password rollback, IPv6-only operation and sustained concurrent recording
+remain unverified. No real recording was started for this Wi-Fi test.
 Private evidence is under `local_data/phone-setup/wifi-managed-20261227/`.
 
 Android's [testing setup guidance](https://source.android.com/docs/devices/admin/testing-setup)
