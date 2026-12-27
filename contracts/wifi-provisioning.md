@@ -251,8 +251,11 @@ The user confirmed a red dot on recording start and normal session end after
 signing in. They initially still saw the old phone layout; HTTP checks found
 one-hour caching of startup scripts. The Firebase release now uses the
 [client startup/cache policy](../flutter_app/README.md), with content-hashed
-bundles, inline bootstrap and entry-page revalidation. Final phone layout
-acceptance remains pending after this cache correction.
+bundles, inline bootstrap and entry-page revalidation. Using the fresh release
+URL, the user then confirmed that the new connected Wi-Fi card and inline
+password editor were visible. The layout and recording checks are accepted for
+this bounded review; sustained operation and failure rollback retain the limits
+above.
 Evidence: `local_data/phone-setup/wifi-ui-20261227/`.
 Private evidence is under `local_data/phone-setup/wifi-managed-20261227/`.
 
