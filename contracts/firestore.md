@@ -128,8 +128,11 @@ an accepted sample. Buffered samples are still accepted after End when their
 original `received_at` falls inside the inclusive recording interval. New data
 updates `last_received_at`; identical sample retries do not refresh upload health.
 
-Coach/admin session reads require approved common-group access to the surfer.
-Admin status does not grant global session access. Surfers can read their own
+Coach session reads require approved common-group access to the surfer.
+Admins may read all existing surfers and their open/ended sessions, including
+ungrouped surfers, independently of membership and peer-sharing grants. This
+read scope is checked again for every live delivery and does not grant owner-only
+rename/sharing or group-management permissions. Surfers can read their own
 ended history, or another surfer's ended history through an explicit grant and
 current common approved membership. Surfers cannot use the live telemetry API.
 Owner rename/sharing operations can also apply to open sessions. Sharing grants
@@ -227,7 +230,7 @@ text in context, and adds private `_ingest_fingerprint`. That field is absent
 from ordinary application audits and excluded from public log responses.
 Identical helper retries keep the original upload time; conflicting content under
 an existing ID returns 409. There is no controller log-upload route or Pi log
-synchronization yet. A log may have `session_id: null`.
+synchronization yet. A log may have `session_id: null`. The [logging catalogue](logging.md) distinguishes current writers, local-only diagnostics and proposed controller events.
 
 ## Private receipts and workflow documents
 

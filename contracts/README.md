@@ -153,3 +153,6 @@ semantics and synthetic review commands live in the
 - [Phone controller accounts](controller-accounts.md): signed BLE handover, offline upload authority and sequential coach setup.
 
 - [Physical session controls](physical-controls.md): button/LED logic, proposed wiring and pending Android driver/bench work.
+
+- [Logging catalogue and policy](logging.md): what is stored today, proposed event types/triggers/messages, upload gaps and retention proposals.
+- Admin session browsing includes all groups/surfers, with Ungrouped fallback, through read-only `/session-groups`, `/surfers` and session APIs; coach/surfer restrictions and owner-only writes are preserved.

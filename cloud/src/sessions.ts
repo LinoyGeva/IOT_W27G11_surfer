@@ -65,6 +65,13 @@ function filters(query: Record<string, unknown>): Filters {
 
 async function context(identity: Identity, tx: Transaction): Promise<Context> {
   const current = await actor(identity, tx);
+  if (current.user.user_type === "admin") {
+    const rows = await tx.get(db.collection("groups"));
+    return {
+      current,
+      groups: new Map(rows.docs.map((row) => [row.id, row.data() as Group])),
+    };
+  }
   const rows = await tx.get(
     db
       .collection("relations")
@@ -111,6 +118,36 @@ async function owners(
       "INVALID_SCOPE",
       "Use authorized sessions for coach viewing.",
     );
+  }
+  if (self.user_type === "admin") {
+    const profiles = f.surfer_id
+      ? [await tx.get(db.doc(`users/${f.surfer_id}`))]
+      : (
+          await tx.get(
+            db.collection("users").where("user_type", "==", "surfer"),
+          )
+        ).docs;
+    const memberships = await tx.get(
+      db.collection("relations").where("membership_status", "==", "approved"),
+    );
+    const groupsBySurfer = new Map<string, Set<string>>();
+    for (const row of memberships.docs) {
+      const groupId = row.get("group_id") as string;
+      if (row.get("user_type") !== "surfer" || !ctx.groups.has(groupId))
+        continue;
+      const owner = row.get("user_id") as string;
+      if (!groupsBySurfer.has(owner)) groupsBySurfer.set(owner, new Set());
+      groupsBySurfer.get(owner)!.add(groupId);
+    }
+    const result = new Map<string, Owner>();
+    for (const row of profiles) {
+      if (!row.exists || row.get("user_type") !== "surfer") continue;
+      const groupIds = [...(groupsBySurfer.get(row.id) ?? [])].sort();
+      if (!f.group_id || groupIds.includes(f.group_id))
+        result.set(row.id, { user: row.data() as User, groupIds });
+    }
+    if (f.surfer_id && !result.size) throw notFound();
+    return result;
   }
   const ids = [...ctx.groups.keys()];
   const membershipGroups = new Map<string, Set<string>>();
@@ -179,7 +216,7 @@ async function metadata(
       ids = ids.filter((_id, i) => grants[i].exists);
       if (!ids.length) return null;
     }
-  } else if (!ids.length) return null;
+  } else if (self.user_type !== "admin" && !ids.length) return null;
   const received = session.last_received_at?.toMillis();
   const age = received === undefined ? null : Date.now() - received;
   return {
@@ -205,6 +242,35 @@ async function metadata(
               ? "delayed"
               : "stale",
   };
+}
+
+/** Read-only directory for admin session navigation; does not grant group management. */
+export async function listSessionGroups(
+  identity: Identity,
+  query: Record<string, unknown>,
+) {
+  const p = page(query);
+  return db.runTransaction(async (tx) => {
+    const current = await actor(identity, tx);
+    requireCondition(
+      current.user.user_type === "admin",
+      403,
+      "ADMIN_REQUIRED",
+      "The global session directory is for administrators.",
+    );
+    let selection = db
+      .collection("groups")
+      .orderBy("group_id")
+      .limit(p.limit + 1);
+    if (p.after) selection = selection.startAfter(p.after);
+    const rows = (await tx.get(selection)).docs;
+    const selected = rows.slice(0, p.limit);
+    return {
+      items: selected.map((row) => row.data() as Group),
+      next_cursor:
+        rows.length > p.limit ? cursor(selected[selected.length - 1].id) : null,
+    };
+  });
 }
 
 export async function listSurfers(

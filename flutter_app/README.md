@@ -259,3 +259,5 @@ previously timed out, so browser-level layout interactions, native close/refresh
 behavior remain manual review steps.
 This is not evidence of production deployment, hardware integration or sustained
 telemetry performance.
+
+Admin Live/History browsing uses all groups and surfers, organized as group → surfer → session, with an Ungrouped branch. A surfer belonging to multiple groups can appear in multiple branches; selection still uses one original session UUID and one session per surfer. Coach membership and surfer sharing rules remain unchanged. The [logging catalogue](../contracts/logging.md) explains saved audit events versus controller diagnostics that are not yet uploaded.

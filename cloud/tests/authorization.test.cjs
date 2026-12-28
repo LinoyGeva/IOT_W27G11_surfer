@@ -588,7 +588,7 @@ test("leaving clears old sharing in bounded jobs, including open sessions, witho
   );
 });
 
-test("admin provisioning keeps a stable UUID and does not bypass session privacy", async () => {
+test("admin provisioning keeps a stable UUID and grants global session reads only", async () => {
   const admin = await account("coach");
   const first = await provisionAdmin(
     project,
@@ -605,15 +605,28 @@ test("admin provisioning keeps a stable UUID and does not bypass session privacy
   await signInAgain(admin);
   assert.equal((await api(admin, "GET", "/me")).user.user_type, "admin");
   const surfer = await account();
+  const session = await seedSession(surfer);
+  assert.equal(
+    (await api(admin, "GET", `/sessions/${session}`)).owner.user_id,
+    surfer.user.user_id,
+  );
+  assert.ok(
+    (await api(admin, "GET", "/surfers?mode=live")).items.some(
+      (row) => row.user.user_id === surfer.user.user_id,
+    ),
+  );
+  assert.ok(
+    (await api(admin, "GET", "/sessions?mode=live")).items.some(
+      (row) => row.session.session_id === session,
+    ),
+  );
   await api(
     admin,
-    "GET",
-    `/sessions/${await seedSession(surfer)}`,
-    undefined,
+    "PATCH",
+    `/sessions/${session}`,
+    { display_name: "Not the owner" },
     404,
   );
-  assert.deepEqual((await api(admin, "GET", "/surfers?mode=live")).items, []);
-  assert.deepEqual((await api(admin, "GET", "/sessions?mode=live")).items, []);
   await assert.rejects(provisionAdmin(project, surfer.uid, "Unsafe promotion"));
 });
 
@@ -3624,4 +3637,87 @@ test("late new batches change history versions while identical and regrouped ret
   assert.equal(await manifest(), after);
   await uploadBatch(owner, { ...batch, batch_id: randomUUID() });
   assert.equal(await manifest(), after);
+});
+
+test("global admin reads include ungrouped and other-group sessions, telemetry and fresh SSE revocation", async () => {
+  const admin = await account("coach"),
+    coach = await account("coach"),
+    otherCoach = await account("coach");
+  await provisionAdmin(project, admin.uid, "Global read admin");
+  await signInAgain(admin);
+  const grouped = await account(),
+    ungrouped = await account(),
+    outside = await account();
+  const north = await group(coach, "North"),
+    south = await group(otherCoach, "South");
+  await approve(coach, grouped, north.group_id);
+  await approve(otherCoach, outside, south.group_id);
+  const live = await seedSession(ungrouped),
+    ended = await seedSession(outside, true);
+  await db
+    .doc(`sessions/${ended}`)
+    .update({ started_at: Timestamp.fromMillis(Date.now() - 60000) });
+  await sample(live, "heart_rate", Date.now(), { bpm: 91 });
+  const directory = await api(admin, "GET", "/session-groups?limit=1");
+  assert.equal(directory.items.length, 1);
+  assert.ok(directory.next_cursor);
+  const next = await api(
+    admin,
+    "GET",
+    "/session-groups?limit=1&cursor=" +
+      encodeURIComponent(directory.next_cursor),
+  );
+  assert.equal(next.items.length, 1);
+  assert.notEqual(directory.items[0].group_id, next.items[0].group_id);
+  await api(coach, "GET", "/session-groups", undefined, 403);
+  await api(null, "GET", "/session-groups", undefined, 401);
+  const people = (await api(admin, "GET", "/surfers?mode=live")).items;
+  assert.equal(people.length, 3);
+  assert.deepEqual(
+    people.find((x) => x.user.user_id === ungrouped.user.user_id)
+      .matching_groups,
+    [],
+  );
+  const filtered = (
+    await api(admin, "GET", `/surfers?mode=live&group_id=${north.group_id}`)
+  ).items;
+  assert.deepEqual(
+    filtered.map((x) => x.user.user_id),
+    [grouped.user.user_id],
+  );
+  assert.equal(
+    (await api(admin, "GET", `/sessions/${live}/latest`)).metrics.heart_rate
+      .value,
+    91,
+  );
+  await api(admin, "GET", `/history/manifest?session_ids=${ended}`);
+  assert.ok(
+    (await sessionPages(admin, "mode=history&limit=1")).some(
+      (x) => x.session.session_id === ended,
+    ),
+  );
+  await api(coach, "GET", `/sessions/${live}`, undefined, 404);
+  await api(coach, "GET", `/sessions/${ended}`, undefined, 404);
+  await api(ungrouped, "GET", `/sessions/${ended}`, undefined, 404);
+  await api(
+    admin,
+    "PATCH",
+    `/sessions/${ended}`,
+    { display_name: "Admin read only" },
+    404,
+  );
+  const response = await fetch(base + `/live/events?session_ids=${live}`, {
+    headers: { Authorization: `Bearer ${admin.token}` },
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  try {
+    await event(reader, "sync_required");
+    await db.doc(`users/${admin.user.user_id}`).update({ user_type: "coach" });
+    await event(reader, "access_revoked");
+    await api(admin, "GET", `/sessions/${live}`, undefined, 404);
+    await api(admin, "GET", "/session-groups", undefined, 403);
+  } finally {
+    await reader.cancel();
+  }
 });

@@ -168,7 +168,8 @@ client can recover an interrupted registration.
 | `PATCH /groups/{id}` | Head Coach renames the group |
 | `POST /groups/{id}/head-coach-transfer` | Atomically assign another approved coach |
 | `GET /groups/events` | Authorized SSE invalidations, with reconnect/reconciliation |
-| `GET /surfers`, `GET /sessions` | Authorized, group-aware surfer/session lists |
+| `GET /session-groups` | Admin-only paginated read-only directory of all groups |
+| `GET /surfers`, `GET /sessions` | Global admin or group-scoped coach surfer/session lists |
 | `GET /sessions/{id}` | Authorized session metadata, owner, matching groups and capability hints |
 | `PATCH /sessions/{id}` | Owner-only optional session name; null restores the default title |
 | `GET /sessions/{id}/latest` | Authorized coach/admin snapshot for one open session |
@@ -294,7 +295,7 @@ Review at **http://127.0.0.1:5050/?screen=history**:
 | `amir@example.test` | Own history and explicitly shared North sessions |
 | `dana@example.test` | Own history and South-group isolation |
 | `eli@example.test` | Fourth surfer for multi-surfer Live review |
-| `admin@example.test` | Admin log layouts and the same group-scoped live surfers |
+| `admin@example.test` | Admin log layouts and global live/history session reads |
 
 All use the **local-only** password `Synthetic-review-123!`. These are disposable
 synthetic accounts, not production credentials. These fixtures generate no real
@@ -800,3 +801,9 @@ do not apply the audit tool's forced downgrade to an older Firebase CLI blindly.
 ## Phone-to-Pi account assignment
 
 [Controller accounts](../contracts/controller-accounts.md) defines verified-admin GET `/controller/surfers` (all surfers for assignment only), authenticated POST `/controller/handoffs`, device-signed POST `/controller/handoffs/commit` and scoped controller uploads. Runtime `api` reads Secret Manager `HUB_SIGNING_KEY_B64`; clients receive only the corresponding public SPKI. Never regenerate the private key during ordinary deploys. Deploy this codebase API with `--only functions:dashboard:api`, using the existing project/config arguments. No new composite indexes or direct-access rules are needed. The updated API and dashboard were deployed on December28; [current-surfer Pi acceptance](../contracts/controller-accounts.md#installed-current-surfer-acceptance-2026-12-28) records the verified behavior and remaining cases.
+
+## Global admin session visibility and log catalogue
+
+Admins can read every existing surfer and open/ended session without membership, including ungrouped surfers. `/session-groups` is an admin-only read directory; it does not change `/groups` management authorization. Metadata, samples, snapshots, history and SSE share the fresh session authorization path; revoking the admin role removes global access on subsequent requests/deliveries. Coach group restrictions, surfer history sharing and owner-only writes stay in force. No new collection, composite index or direct-client Firestore rule is needed.
+
+The [logging catalogue](../contracts/logging.md) owns exact current audit event codes and proposed controller events. Pi diagnostic upload is still absent; Logcat, sample documents and Cloud Logging are not automatically system_logs. The admin log reader already covers all persisted system_logs, including sessionless events.

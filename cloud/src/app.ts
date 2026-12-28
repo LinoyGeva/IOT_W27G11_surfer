@@ -250,6 +250,9 @@ export function createApp() {
       ),
     "LayoutReset",
   );
+  route("get", "/session-groups", async (req, identity) =>
+    sessions.listSessionGroups(identity, req.query),
+  );
   route("get", "/groups", async (req, identity) => {
     const p = page(req.query);
     return groups.listGroups(identity, p.limit, p.after);

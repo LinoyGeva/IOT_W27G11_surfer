@@ -61,6 +61,9 @@ class SessionsApi extends DashboardApi {
     final uri = Uri.parse(path);
     if (method == 'GET') {
       if (failReads) throw const ApiException('Synthetic network failure.');
+      if (uri.path == '/session-groups') {
+        return {'items': groupBadges, 'next_cursor': null};
+      }
       if (uri.path == '/groups') {
         return {
           'items': [
@@ -82,6 +85,7 @@ class SessionsApi extends DashboardApi {
                   'user_id': 'surfer-$i',
                   'display_name': 'Synthetic surfer $i',
                 },
+                'matching_groups': groupBadges,
               },
           ],
           'next_cursor': null,

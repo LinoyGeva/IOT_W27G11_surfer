@@ -434,7 +434,7 @@ test("coaches assign only approved group surfers; issued recording authority sur
   );
 });
 
-test("admins assign ungrouped surfers through the assignment directory without expanding session access", async () => {
+test("admins assign ungrouped surfers and can browse the global surfer directory", async () => {
   const { provisionAdmin } = require("../lib/provision-admin");
   const admin = await account("coach");
   await provisionAdmin(project, admin.uid, "Synthetic assignment admin");
@@ -489,5 +489,9 @@ test("admins assign ungrouped surfers through the assignment directory without e
     device().challenge(unverified),
     403,
   );
-  assert.deepEqual((await api(admin, "GET", "/surfers?mode=live")).items, []);
+  assert.ok(
+    (await api(admin, "GET", "/surfers?mode=live")).items.some(
+      (row) => row.user.user_id === surfer.user.user_id,
+    ),
+  );
 });

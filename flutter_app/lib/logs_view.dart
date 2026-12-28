@@ -262,6 +262,12 @@ class _LogsPageState extends State<LogsPage> {
               ),
           ],
         ),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            'Shows saved application events. Controller diagnostic logs are not uploaded yet. Use Historical Logs to choose earlier dates.',
+          ),
+        ),
         TelemetryStatus(
           transport: store.transport,
           busy: store.loading && store.rows.isEmpty,

@@ -61,16 +61,32 @@ class SessionBrowser extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final memberships = await api.list('/groups');
+      final memberships = await api.list(
+        role == 'admin' ? '/session-groups' : '/groups',
+      );
       if (!_current(generation)) return;
-      groups = memberships
-          .where((g) => g['membership']['membership_status'] == 'approved')
-          .map((g) => g['group'] as Json)
-          .toList();
+      groups = role == 'admin'
+          ? memberships
+          : memberships
+                .where(
+                  (g) => g['membership']['membership_status'] == 'approved',
+                )
+                .map((g) => g['group'] as Json)
+                .toList();
+      groups.sort(
+        (a, b) => (a['group_name'] as String).toLowerCase().compareTo(
+          (b['group_name'] as String).toLowerCase(),
+        ),
+      );
       if (!groups.any((g) => g['group_id'] == groupId)) groupId = null;
       final people = await api.list('/surfers?${query(withSurfer: false)}');
       if (!_current(generation)) return;
-      surfers = people;
+      surfers = people
+        ..sort(
+          (a, b) => (a['user']['display_name'] as String)
+              .toLowerCase()
+              .compareTo((b['user']['display_name'] as String).toLowerCase()),
+        );
       if (!people.any((s) => s['user']['user_id'] == surferId)) surferId = null;
       // Revalidate selections outside the active filter. Another shared group
       // can keep access valid after the selected group membership is removed.
