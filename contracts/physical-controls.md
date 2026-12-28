@@ -228,3 +228,59 @@ not yet implemented.** Only after that result passes should the existing
 lifetime verified. A failure report must distinguish a missing kernel interface,
 DAC/memory/SELinux denial, resource conflict, unsupported revision and an actual
 timing error; compile success is none of those runtime results.
+
+## Installed Pi inspection (2026-12-28)
+
+Read-only inspection on the actual Pi establishes the following, superseding the
+previously unknown inventory. The LEDs/button were not present; no pins were
+requested or driven.
+
+- Android14/API34, build incremental14.16.0, ARM64, kernel
+  `6.12.38-g3e660d3675b5-ab14043575-v8`. Upstream hardware detection identifies
+  Pi4 ModelB,4GB,v1.2. SELinux reports permissive; the app still has no effective
+  Linux capabilities and runs as an ordinary untrusted app (device-owner status
+  does not grant Linux hardware access).
+- GPIO chip0 is `pinctrl-bcm2711`,58lines, sysfs base512. Thus BCM17/18 correspond
+  to offsets17/18 (legacy global numbers529/530), not sysfs GPIO17/18. Pinctrl
+  reports both mux and GPIO consumers unclaimed, currently GPIO inputs. This is
+  inspection-time availability, not an atomic claim or pull-up verification.
+- `/dev/gpiochip0`, `/dev/gpiochip1`, `/dev/gpiomem` and `/dev/vcio` are root-owned
+  mode0600. The actual app's JNI read-open calls fail with errno13/EACCES for all
+  four. GPIO character-device APIs are compiled in (`CONFIG_GPIO_CDEV=y`, v1=y).
+- `/dev/mem` is absent and **CONFIG_DEVMEM is not set**. This is a kernel-level
+  blocker for unmodified upstream GPIO18 PWM/DMA initialization; changing file
+  permissions or requesting SuShell alone cannot create a disabled kernel
+  interface. `/dev/gpiomem` is not a replacement for PWM/clock/DMA register access.
+- PWM kernel support is compiled in, but `/sys/class/pwm` contains no devices and
+  the bcm2835-pwm driver has no bound device in its inspected directory. Broadcom
+  Headphones is registered as an audio card (`CONFIG_SND_BCM2835=y`), so upstream
+  PWM/audio compatibility must be resolved separately before any DMA output.
+  The DMA summary reports allocated MMC and HDMI audio channels; no channel was
+  selected, reserved or assumed safe from this summary alone.
+- SPI master/bcm2835 support is built in; `CONFIG_SPI_SPIDEV=m` and
+  `/vendor/lib/modules/spidev.ko` exist, but there are no SPI devices or
+  `/dev/spidev*` nodes. `/boot` is not mounted at the usual Linux path. Do not
+  apply RaspberryPiOS boot-edit commands to this Android image without locating
+  its supported configuration mechanism.
+
+The read-only JNI probe loaded and ran on Android. Its first execution exposed
+an embedded NUL in the procfs SELinux label, truncating NewStringUTF output. The
+report now strips NULs before crossing JNI, and instrumentation saves the report
+before assertions. The corrected native probe, isolated encrypted-account test
+and managed-Wi-Fi checks pass. This verifies inspection only, not output timing.
+
+Supported direct-hardware investigation now has two concrete branches: (1) retain
+GPIO18 with an appropriate reviewed kernel interface/configuration for safe
+PWM/DMA access, resource ownership and bounded waits; or (2) enable the existing
+SPI driver/device through supported emteria configuration and grant narrowly
+scoped access, then use SPI-encoded WS2812 data. Branch2 requires data wiring to
+GPIO10 and separate approval of that change. Both remain entirely on the Pi;
+no external microcontroller is needed. GPIO17 input needs an approved narrow
+character-device access path and actual bias/read checks when the button arrives.
+
+`/vendor/bin/sushell` exists. [Emteria documents controlled root requests](https://emteria.com/kb/root-access-sushell),
+but the installed root policy has not been changed or exercised by this bench.
+[Emteria system-property configuration](https://emteria.com/kb/configuration-system-properties)
+is version-dependent and does not by itself prove a supported SPI overlay switch
+for this build. No boot/module/kernel, audio, root-policy or permission changes
+were made. The five-color/blink test and writing adapter remain pending.

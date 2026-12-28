@@ -1,6 +1,6 @@
 # Phone assignment of a Pi recording account
 
-Implemented 2026-12-27; local authorization and UI tests pass. Physical phone account handover acceptance remains pending. This contract owns account assignment; [Wi-Fi](wifi-provisioning.md) and [equipment](phone-equipment.md) own their respective commands.
+Implemented 2026-12-27; local authorization and UI tests pass. Current-surfer phone assignment and recording acceptance on the Pi are recorded below (2026-12-28). This contract owns account assignment; [Wi-Fi](wifi-provisioning.md) and [equipment](phone-equipment.md) own their respective commands.
 
 ## User flow
 
@@ -27,3 +27,25 @@ SQLite recording_bindings atomically binds session_id to grant_id and per-grant 
 Controller upload bearer is `avhub.<grantUUID>.<sequence>.<sessionUUID>.<uploadToken>.<signature>`. The Pi signs UTF-8 newline-joined fields: `aerovision-upload-v1`, grant UUID, decimal sequence, session UUID, HTTP method, controller request path, lowercase SHA256 hex of the exact UTF-8 HTTP body. Signature is base64url DER ECDSA/SHA256. Tokens alone cannot upload. These credentials cannot access dashboard APIs. Retired grants accept only sequences at or below their accepted handover cutoff. Immutable sequence slots prevent binding another session to the same sequence. Existing immutable sample/session retry rules still apply.
 
 [Firestore design](firestore.md) owns cloud storage. Direct Firestore client access stays denied. Production headless pairing/QR remains deferred; Android authenticated first-use pairing confirmation is testing-only. Synthetic tests do not establish physical interruption or power-loss behavior.
+
+## Installed current-surfer acceptance (2026-12-28)
+
+The updated debug APK and matching API/Hosting release were installed/deployed to
+aerovision-iot. Hosting entry and hashed JavaScript matched the built artifacts.
+A stopped-session guard found a healthy empty SQLite queue; private app data was
+backed up before update. Android time was synchronized through its alarm service
+and checked within one second of host UTC. Existing ownership/licensing and
+credentials were retained; no factory reset or manual Pi surfer login was used.
+
+The user confirmed automatic assignment from the already signed-in surfer phone,
+Finish returning Home, Recording/red-dot feedback, Paused/amber feedback, resume,
+and paused-swipe end/gray-circle with the header clearing. SQLite snapshots
+confirmed the same session ID/start time across pause/resume and a device-grant
+binding. Trusted read-only cloud verification confirmed the expected surfer,
+network-calibrated start/end and accepted real Atlas data. The upload queue cleared
+without authorization blocks; acknowledged closed local rows were removed by the
+existing retention rule. This is a real single-surfer/Atlas bench result, not a
+claim about all sensor streams, sustained timing, power loss or cross-owner
+handover. Coach/admin directory access, sequential multiple-Pi assignment and
+cross-owner backlog still have synthetic authorization/UI coverage; their
+physical acceptance is pending.

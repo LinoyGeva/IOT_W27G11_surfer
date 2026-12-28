@@ -15,10 +15,10 @@ class PhysicalHardwareProbeTest {
     @Test fun recordNativeAppPermissionsAndGpioLineMetadataWithoutChangingPins() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("physicalProbe") == "true")
         val report = NativePhysicalProbe.inspect()
-        assertTrue(report.contains("RESULT=READ_ONLY"))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         File(context.filesDir, "physical-hardware-probe.txt").writeText(report)
         Log.i("AeroVisionPhysicalProbe", report)
-        assertTrue(report.contains("uid="))
+        assertTrue(report, report.contains("RESULT=READ_ONLY"))
+        assertTrue(report, report.contains("uid="))
     }
 }

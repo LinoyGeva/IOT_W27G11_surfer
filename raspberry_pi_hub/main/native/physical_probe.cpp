@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <linux/gpio.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fstream>
@@ -82,7 +83,10 @@ static std::string report() {
         close(fd);
     }
     out << "RESULT=READ_ONLY; PIN/PWM/DMA OWNERSHIP AND WRITE AUTHORITY NOT APPROVED\n";
-    return out.str();
+    // procfs SELinux labels may contain a trailing NUL; NewStringUTF would truncate there.
+    std::string result = out.str();
+    result.erase(std::remove(result.begin(), result.end(), '\0'), result.end());
+    return result;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
