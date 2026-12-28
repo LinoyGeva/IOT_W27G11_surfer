@@ -46,9 +46,9 @@ network-calibrated start/end and accepted real Atlas data. The upload queue clea
 without authorization blocks; acknowledged closed local rows were removed by the
 existing retention rule. This is a real single-surfer/Atlas bench result, not a
 claim about all sensor streams, sustained timing, power loss or cross-owner
-handover. Coach/admin directory access, sequential multiple-Pi assignment and
-cross-owner backlog still have synthetic authorization/UI coverage; their
-physical acceptance is pending.
+handover. Coach assignment of the existing surfer is verified below. Admin directory
+access, sequential multiple-Pi assignment and cross-owner backlog still have
+synthetic authorization/UI coverage; their physical acceptance is pending.
 
 Same-surfer reauthorization was also confirmed over BLE with Pi Wi-Fi off and
 phone internet on. A second, independently identified live session was started
@@ -60,3 +60,18 @@ needed. An earlier visually reported offline-start attempt had no second durable
 row/counter or cloud evidence, so it is not counted as accepted. Pure offline
 start after reconnect/setup, offline reboot and physical cross-owner handover
 remain separate unverified cases.
+
+## Coach device-setup acceptance (2026-12-28)
+
+The existing coach Linoy Geva has one approved group. On Android Chrome, the user
+confirmed the grouped surfer selector, selecting Shelly and connecting the Pi
+without a second Pi login. Trusted read-only server inspection confirmed a
+coach-authenticated handover request targeting Shelly's application UUID. Finish
+returned Home with a successful connection confirmation and no Recording/Paused
+badge, as required. This checks assigning the already-connected surfer on one
+Pi; it does not establish different-owner handover, coach live-view rendering or
+sequential setup of multiple physical Pis.
+
+The project had no admin profiles at this checkpoint. The user chose to create a
+separate account themselves rather than a synthetic live admin. No admin account
+was created or promoted. Admin physical acceptance awaits that verified account.
