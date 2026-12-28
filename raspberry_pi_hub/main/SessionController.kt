@@ -90,6 +90,8 @@ class SessionController(
     internal var onDisplayChange: (SessionUiState) -> Unit = {}
     private var automaticBlank = false
     private var lastSideEventAt: Long? = null
+    private var lastSessionControlAt: Long? = null
+    private var lastSessionControlWasPhysical: Boolean? = null
 
     private fun MetricsPage.available(sensors: SensorAvailability) = when (requiredSensor) {
         SensorKind.HR -> sensors.heartRate
@@ -248,11 +250,11 @@ class SessionController(
                 val previous = lastSideEventAt
                 if (previous != null && nowMillis - previous < TAP_DEBOUNCE_MILLIS) return
                 lastSideEventAt = nowMillis
-                toggleRecording(nowMillis)
+                if (acceptSessionControl(nowMillis)) toggleRecording(nowMillis)
             }
             SideInput.FORWARD, SideInput.BACKWARD -> {
                 lastSideEventAt = nowMillis
-                if (state.active) nextPage() else if (state.hasSession) stop()
+                if (state.active) nextPage() else if (state.hasSession && acceptSessionControl(nowMillis)) stop()
             }
             else -> Unit
         }
@@ -264,11 +266,22 @@ class SessionController(
 
     fun physicalPress(gesture: ButtonGesture, nowMillis: Long) {
         if (state.recordingBusy || state.accountBusy || state.configurationBusy) return
+        if (gesture == ButtonGesture.DOWN || gesture == ButtonGesture.LONG && !state.hasSession) return
+        if (!acceptSessionControl(nowMillis, physical = true)) return
         when (gesture) {
             ButtonGesture.SHORT -> toggleRecording(nowMillis)
             ButtonGesture.LONG -> if (state.hasSession) stop()
             ButtonGesture.DOWN -> Unit
         }
+    }
+
+    private fun acceptSessionControl(now: Long, physical: Boolean = false): Boolean {
+        val previous = lastSessionControlAt
+        if (previous != null && lastSessionControlWasPhysical != physical &&
+            now >= previous && now - previous < TAP_DEBOUNCE_MILLIS) return false
+        lastSessionControlAt = now
+        lastSessionControlWasPhysical = physical
+        return true
     }
 
     fun setSimulatorEnabled(enabled: Boolean) {

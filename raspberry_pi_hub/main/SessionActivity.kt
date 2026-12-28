@@ -415,6 +415,7 @@ class SessionActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        SessionButtonService.startIfEnabled(this)
         foreground = true
         if (intent.getBooleanExtra(EXTRA_AUTO_CONNECT_SENSORS, true) && intent.getBooleanExtra(EXTRA_AUTO_CONNECT_GLASSES, true))
             PhoneSetupService.resumeIfEnabled(this)

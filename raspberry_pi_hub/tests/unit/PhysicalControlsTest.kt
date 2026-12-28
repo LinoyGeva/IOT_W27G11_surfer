@@ -6,11 +6,11 @@ import java.time.Instant
 
 /** Synthetic button levels and sensor packets. No physical GPIO or cloud delivery claim. */
 class PhysicalControlsTest {
-    private val config = PhysicalControlsConfig()
+    private val config = PhysicalControlsConfig(debounceMillis = 35)
     private fun SessionButton.arm() { sample(true, 0); assertTrue(sample(true, 40).isEmpty()) }
 
     @Test fun shortPressWaitsForDebouncedReleaseAndBouncesDoNotRepeat() {
-        val button = SessionButton(); button.arm()
+        val button = SessionButton(config); button.arm()
         assertTrue(button.sample(false, 100).isEmpty())
         button.sample(true, 110); button.sample(false, 120)
         assertEquals(listOf(ButtonGesture.DOWN), button.sample(false, 160))
@@ -20,7 +20,7 @@ class PhysicalControlsTest {
         assertTrue(button.sample(true, 500).isEmpty())
     }
     @Test fun longPressFiresAtThresholdOnceAndConsumesReleaseEvenAfterBounce() {
-        val button = SessionButton(); button.arm()
+        val button = SessionButton(config); button.arm()
         button.sample(false, 100); button.sample(false, 140)
         assertTrue(button.sample(false, 1599).isEmpty())
         assertEquals(listOf(ButtonGesture.LONG), button.sample(false, 1600))
@@ -38,7 +38,7 @@ class PhysicalControlsTest {
         assertEquals(listOf(ButtonGesture.LONG), button.sample(true, 2240))
     }
     @Test fun bootHeldResetAndBackwardClockRequireStableReleaseBeforeArming() {
-        val button = SessionButton()
+        val button = SessionButton(config)
         button.sample(false, 0); assertTrue(button.sample(false, 3000).isEmpty())
         button.sample(true, 3100); assertTrue(button.sample(true, 3140).isEmpty())
         button.sample(false, 3200); button.sample(false, 3240)
@@ -92,8 +92,8 @@ class PhysicalControlsTest {
     }
     @Test fun longWhilePausedSavesAndFailedSaveNeverTurnsRed() {
         val disk = Disk(); val controller = SessionController(false, recording = disk)
-        controller.physicalPress(ButtonGesture.SHORT, 0); controller.physicalPress(ButtonGesture.SHORT, 100)
-        controller.physicalPress(ButtonGesture.LONG, 200)
+        controller.physicalPress(ButtonGesture.SHORT, 0); controller.physicalPress(ButtonGesture.SHORT, 1000)
+        controller.physicalPress(ButtonGesture.LONG, 3000)
         assertEquals(PixelColor.ORANGE, color(controller))
         disk.finish!!(Result.failure(IllegalStateException("Synthetic disk failure")))
         assertNotEquals(PixelColor.RED, color(controller))
@@ -118,6 +118,27 @@ class PhysicalControlsTest {
         physical.input(ButtonGesture.DOWN, 0)
         controller.setAccountBusy(true); controller.setAccountBusy(false)
         physical.input(ButtonGesture.SHORT, 500)
+        assertFalse(controller.state.hasSession)
+    }
+    @Test fun defaultFiftyMillisecondDebounceRejectsNoiseAndLongReleaseDoesNotAct() {
+        val button = SessionButton()
+        button.sample(true, 0); button.sample(true, 50)
+        button.sample(false, 100); assertTrue(button.sample(false, 149).isEmpty())
+        assertEquals(listOf(ButtonGesture.DOWN), button.sample(false, 150))
+        assertEquals(listOf(ButtonGesture.LONG), button.sample(false, 1600))
+        assertTrue(button.sample(false, 9000).isEmpty())
+        button.sample(true, 9010); assertTrue(button.sample(true, 9060).isEmpty())
+    }
+    @Test fun adjacentGlassesAndPhysicalCommandsAreOneActionInEitherOrder() {
+        val controller = SessionController()
+        controller.physicalPress(ButtonGesture.SHORT, 1000)
+        controller.sideInput(SideInput.TAP, 1100)
+        assertTrue(controller.state.active)
+        controller.sideInput(SideInput.TAP, 2000)
+        controller.physicalPress(ButtonGesture.SHORT, 2100)
+        assertFalse(controller.state.active); assertTrue(controller.state.hasSession)
+        controller.physicalPress(ButtonGesture.LONG, 4000)
+        controller.sideInput(SideInput.TAP, 4100)
         assertFalse(controller.state.hasSession)
     }
     @Test fun fiveIndependentPixelsBlinkOnlyForAttemptsAndAllowRemapping() {

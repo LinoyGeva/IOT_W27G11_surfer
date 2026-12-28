@@ -9,7 +9,7 @@ data class PhysicalControlsConfig(
     val buttonBcm: Int = 17,
     val pixelsBcm: Int = 18,
     val order: List<Indicator> = Indicator.entries.toList(),
-    val debounceMillis: Long = 35,
+    val debounceMillis: Long = 50,
     val longPressMillis: Long = 1_500,
     val blinkHalfPeriodMillis: Long = 500,
 ) {
@@ -108,9 +108,9 @@ data class PhysicalStatus(
     }
 }
 
-/** Implement with the verified Android image driver, never JVM bit-banging of WS2812 timing.
- * open must claim both pins exclusively, configure active-low input with internal pull-up,
- * and reject unsupported pins/permissions. Calls are serialized on a dedicated I/O thread.
+/** A driver owns its verified inputs/outputs. Button-only drivers leave pixel operations inert.
+ * Input provisioning must establish exclusive kernel ownership, input direction and pull-up.
+ * Calls are serialized on a dedicated I/O thread; WS2812 timing is never Java bit-banging.
  */
 interface PhysicalIo : AutoCloseable {
     fun open(config: PhysicalControlsConfig)

@@ -6,7 +6,7 @@ class PhysicalControlLoop(
     private val config: PhysicalControlsConfig,
     private val status: () -> PhysicalStatus,
     private val input: (ButtonGesture, Long) -> Unit,
-    private val failed: () -> Unit,
+    private val failed: (Exception) -> Unit,
 ) : AutoCloseable {
     private val button = SessionButton(config)
     private var opened = false
@@ -14,7 +14,7 @@ class PhysicalControlLoop(
     private var previous: List<PixelColor>? = null
     fun open(): Boolean {
         check(!opened && !closed)
-        try { io.open(config); opened = true } catch (error: Exception) { close(); failed() }
+        try { io.open(config); opened = true } catch (error: Exception) { close(); failed(error) }
         return opened && !closed
     }
     fun tick(now: Long) {
@@ -24,7 +24,7 @@ class PhysicalControlLoop(
             val colors = status().pixels(now, config)
             if (colors != previous) { io.pixels(colors); previous = colors }
             events.forEach { input(it, now) }
-        } catch (error: Exception) { close(); failed() }
+        } catch (error: Exception) { close(); failed(error) }
     }
     override fun close() {
         if (closed) return

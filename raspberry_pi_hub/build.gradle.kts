@@ -93,8 +93,10 @@ val hudBrightness = providers.gradleProperty("hudBrightness").getOrElse("200").t
     require(it in 1..255) { "hudBrightness must be between 1 and 255" }
 }
 
-// Pin claims remain disabled until the Android hardware driver is verified.
+// Button opt-in additionally requires per-pin emteria provisioning. Pixels stay disabled.
+val physicalButtonEnabled = providers.gradleProperty("physicalButtonEnabled").getOrElse("false").also { require(it in setOf("true", "false")) }
 val physicalButtonBcm = providers.gradleProperty("physicalButtonBcm").getOrElse("17").toInt().also { require(it in 0..27) }
+val physicalDebounceMillis = providers.gradleProperty("physicalDebounceMillis").getOrElse("50").toLong().also { require(it in 10..200) }
 val physicalPixelsBcm = providers.gradleProperty("physicalPixelsBcm").getOrElse("18").toInt().also { require(it in 0..27 && it != physicalButtonBcm) }
 val physicalLongPressMillis = providers.gradleProperty("physicalLongPressMillis").getOrElse("1500").toLong().also { require(it in 500..10000) }
 val physicalPixelOrder = providers.gradleProperty("physicalPixelOrder").getOrElse("GLASSES,ATLAS,HR,WIFI,SESSION").also {
@@ -152,6 +154,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "NATIVE_PHYSICAL_PROBE", "false")
         buildConfigField("int", "PHYSICAL_BUTTON_BCM", physicalButtonBcm.toString())
+        buildConfigField("boolean", "PHYSICAL_BUTTON_ENABLED", physicalButtonEnabled)
+        buildConfigField("long", "PHYSICAL_DEBOUNCE_MILLIS", "${physicalDebounceMillis}L")
         buildConfigField("int", "PHYSICAL_PIXELS_BCM", physicalPixelsBcm.toString())
         buildConfigField("long", "PHYSICAL_LONG_PRESS_MILLIS", "${physicalLongPressMillis}L")
         buildConfigField("String", "PHYSICAL_PIXEL_ORDER", "\"$physicalPixelOrder\"")

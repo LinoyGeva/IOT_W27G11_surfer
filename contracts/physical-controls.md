@@ -1,12 +1,11 @@
 # Controller button and five status pixels
 
-Status (2026-12-27): shared session/button logic, indicator mapping, typed sensor
-connection states, configurable pins/order and isolated Android I/O host are
-implemented and locally tested. **No hardware output path is enabled or attached. This
-checkpoint does not yet operate the physical button or pixels.** The optional
-read-only native evaluation described below bundles upstream code only in a debug APK. The Pi is
-unavailable until the next bench session. Pin ownership, Android permissions,
-internal pull-up and WS2812 timing remain unverified. The user confirmed WS2812B pixels.
+Status (2026-12-28): the GPIO17 **button-only** driver, shared session controls,
+50 ms debounce and foreground/wake lifetime are implemented. On the installed
+emteria 14.16.0 / Android14 / Pi4, input direction, internal pull-up, released HIGH,
+pressed LOW and actual app-domain read access are verified. Physical session
+acceptance is recorded below. **No LED driver/output is enabled; GPIO18 is untouched.**
+Earlier read-only/native evaluations below remain historical evidence for pixels.
 
 This document owns this hardware boundary. The existing
 [recording contract](controller-integration.md) owns persistence and upload.
@@ -14,7 +13,7 @@ This document owns this hardware boundary. The existing
 ## Implemented behavior
 
 A normally open button is active-low. The driver must enable its internal pull-up.
-`SessionButton` samples monotonic time, debounces both edges for 35 ms, then emits
+`SessionButton` samples monotonic time, debounces both edges for 50 ms, then emits
 DOWN and exactly one SHORT or LONG. SHORT is handled on debounced release. LONG
 fires at 1,500 ms and consumes release; a release first observed at the threshold
 also counts as LONG. Startup with the button held, read failure and backward time
@@ -27,7 +26,9 @@ the same paused session. LONG does nothing while idle/saved and ends/saves a
 recording or paused session. Both routes invoke the existing SessionController
 start/pause/resume/stop methods used by glasses gestures. A glasses action or
 account/equipment change during a button hold consumes the stale button action.
-Busy recording, account handover and unfinished equipment setup block actions.
+A shared 350 ms guard suppresses adjacent session actions from different input
+sources (glasses versus button); normal same-source gestures keep their existing
+semantics. Busy recording, account handover and unfinished equipment setup block actions.
 Missing glasses are not a prerequisite for recording.
 
 | Pixel (default order) | Green | Blinking green/off | Red | Other |
@@ -47,7 +48,8 @@ Save failure never creates a red indication. HUD-only previews never claim a
 successful disk save.
 
 `PhysicalControlLoop` owns serial reads and pixel writes; `AndroidPhysicalControls`
-uses its own 10 ms scheduled worker and a 250 ms main-thread status snapshot.
+uses its own 10 ms scheduled worker. The future indicator mode also uses a
+250 ms main-thread status snapshot; button-only attachment skips that snapshot.
 Only changed frames are written. Blinking uses monotonic phase (500 ms per half
 period), with no sleep in sampling, recording or networking. Main-thread input
 callbacks use a generation guard. An I/O error attempts to clear pixels, closes
@@ -73,18 +75,21 @@ Proposed wiring for user-confirmed WS2812B pixels, **pending pin-usage and elect
 
 Build options (all are public settings): `-PphysicalButtonBcm=17`,
 `-PphysicalPixelsBcm=18`, `-PphysicalLongPressMillis=1500`,
+`-PphysicalButtonEnabled=true` (default false), `-PphysicalDebounceMillis=50`,
 `-PphysicalPixelOrder=GLASSES,ATLAS,HR,WIFI,SESSION`.
 `PhysicalControlsConfig` additionally configures debounce and blink period.
 Validation rejects duplicate pins, invalid GPIO numbers and missing/duplicate
 pixel roles. A configurable GPIO number is not proof that the image supports
 WS2812 output on that pin.
 
-`PhysicalIo` is the driver boundary: open must exclusively claim verified pins,
-configure input/pull-up, and initialize timing-correct pixel output; reads/writes
-must be bounded and fail explicitly. Close releases its own resources. There is
-no shell root command, sysfs export, OS policy change, bit-banging, automatically
-loaded native driver or hardware enable flag in this checkpoint. The application
-remains Android directly on Pi; no separate Linux sensor bridge is introduced.
+`PhysicalIo` is the driver boundary. `SysfsSessionButton` implements its button
+read/open/close path and leaves pixel calls inert. A future combined driver can
+add verified pixel output without changing the session button decoder. Input
+reads are serialized on the worker and fail explicitly; closing resets the
+held-press state. The app itself does not run a root command or change pin modes.
+The separately installed administrative provisioning script owns input/pull-up
+configuration and per-pin permissions, as described below. The application remains
+Android directly on Pi; no separate sensor bridge is introduced.
 
 [Emteria](https://emteria.com/lp/raspberry-pi-imager-android) documents Linux GPIO
 access and controlled privileged access. It does not establish this installed
@@ -92,46 +97,117 @@ image's application permissions or WS2812 support. A possible native PWM/DMA
 implementation, [rpi_ws281x](https://github.com/jgarff/rpi_ws281x), documents
 peripheral/pin restrictions and PWM audio conflicts. It now compiles in the
 opt-in debug evaluation, with no hardware initialization entry point. First inspect the actual kernel, GPIO interfaces,
-permissions and pin consumers. A hardware-writing JNI adapter plus an Android foreground
-service/wake policy for continuous hardware input are still required before
-standalone physical operation. Any privileged image configuration needs a
+permissions and pin consumers. Pixel output still requires a verified hardware-writing adapter. The button
+uses the file interface and foreground/wake service described below; JNI is not
+needed for this input path. Any privileged image configuration needs a
 concrete review; do not reset/reflash or weaken device-wide permissions as a
 fallback.
 
 The supplied Technion SharePoint reference could not be read from this session;
 it is not evidence of the installed LED type.
 
-## Local evidence and next bench
+## GPIO17 input implementation and provisioning
 
-Ten synthetic PhysicalControlsTest cases cover debounce/bounce, threshold and
-release consumption, boot-held/reset behavior, shared glasses/button ownership,
-account-switch suppression, start/pause/resume/save/new-session flow, failed and
-pending saves, partial sensor capture, independent colors/remapping and I/O
-failure cleanup. The full Android unit suite and debug/release/test APK builds
-are run for this checkpoint. These results do not verify GPIO or coach delivery.
+The installed kernel exposes GPIO sysfs (`CONFIG_GPIO_SYSFS=y`) and character
+devices, but `/dev/gpiochip0` is root-only. Device-owner status does not grant
+hardware permissions. We use the narrowly scoped sysfs setup documented by
+[Emteria](https://emteria.com/kb/device-configuration-style-initd-scripts), with
+the installed `raspi-gpio` utility for Pi4 pull-up configuration/verification.
+It operates on a pin only after kernel ownership and mux availability are checked;
+this utility bypasses kernel configuration and must never be used on an occupied
+peripheral pin. There is no `/dev/mem` dependency and no native GPIO library in this
+button driver.
 
-For the next bench, record the installed APK/commit, image/kernel/ABI and component
-markings before changes. Back up local records and leave recording stopped.
+[`provision-session-button.sh`](../raspberry_pi_hub/tools/provision-session-button.sh)
+runs as root through the installed emteria `sushell`, separately from the app:
 
-1. Read-only inspection: GPIO chip/line access, pinctrl consumers, BCM17/18 use,
-   PWM/audio ownership, available native interfaces and app SELinux/permissions.
-   Confirm electrical wiring and choose/implement the driver from that evidence.
-2. Verify pulled-up idle/high and pressed/low, one action per bouncing press,
-   observed 1.5 s threshold, no release action after LONG, held-at-boot safety,
-   and operation with the Pi screen inactive. Verify foreground lifetime/wake
-   behavior and failure cleanup before exposing rider controls.
-3. With glasses physically disconnected and at least one available sensor:
-   start → pause → resume (same session ID/start time) → save (red only after
-   local success) → start (new ID). Also save directly while recording.
-4. Verify each source separately: disconnected red, scanning/retry blink,
-   connected green; preserve the others through each interruption.
-5. Verify Wi-Fi off/unconnected red, actual scan/reconnect blink, network
-   association green, including a network without internet. Start offline,
-   reconnect later and verify outbox upload retains session/owner IDs.
-6. Confirm real available samples reach coach while recording with internet and
-   backend reachable; no samples during pause. Verify a network interruption
-   leaves the recording running. Record measured timing, observations and any
-   failures rather than describing synthetic tests as hardware acceptance.
+1. Resolve the unique `pinctrl-bcm2711` chip and current sysfs base; BCM17 maps to
+   **GPIO529 on this image**, not `/sys/class/gpio/gpio17`.
+2. Refuse an occupied mux/line or an unrelated existing export. Export the input
+   through the kernel, establishing sysfs ownership before setting bias.
+3. Set input and pull-up, then require `raspi-gpio get` to report
+   `fsel=0 func=INPUT pull=UP`. A failed new setup releases its export and restores
+   the earlier pull configuration.
+4. Write root-owned readiness/configuration metadata under
+   `/data/misc/aerovision-button/`. Grant the installed AeroVision UID read access
+   only to this pin's `value` file (0400). Direction, export/unexport, GPIO chips,
+   gpiomem and other pins keep their existing permissions.
+
+The script accepts a BCM argument; its stored `bcm` selects that pin on later
+boot invocation. Keep the app's `physicalButtonBcm` build setting in agreement.
+Stop the app/recording before reprovisioning. Changing/reinstalling under a new
+Android UID needs deliberate reprovisioning; do not broaden permissions to hide
+an ownership mismatch. Configuration is Pi4-specific and refuses other chips.
+
+Bench provisioning/install commands (substitute the current ADB connection):
+
+```sh
+adb -s "$PI" push raspberry_pi_hub/tools/provision-session-button.sh /data/local/tmp/aerovision-provision-button.sh
+adb -s "$PI" shell 'sushell -c "sh /data/local/tmp/aerovision-provision-button.sh 17"'
+```
+
+The reviewed script was also installed root-owned/executable at
+`/data/init.d/60-aerovision-session-button.sh`, using emteria's documented `ready`
+trigger. No root-policy, SELinux, global device-node permission, kernel or image
+change was made. The existing SuShell policy permitted the setup command. Actual
+post-reboot execution remains a separate verification; do not infer it from
+copying a boot script. Never reuse a command against an unrelated Pi/pin blindly.
+
+`SysfsSessionButton` checks the chip mapping, readiness marker and input direction,
+then holds a read-only value handle. It never exports/unexports a line, requests
+root, drives a pin, or opens GPIO18. Invalid levels or read failures close the
+input and cancel a held gesture. `AeroVisionButton` Logcat errors explain access,
+input or service failures; the foreground notification shows availability. Reopen
+AeroVision after fixing provisioning to retry. These technical logs remain local
+Logcat, not Firestore system logs.
+
+`SessionButtonService` owns the dedicated input worker and a partial wake lock
+with a bounded ten-minute lease renewed every nine minutes. It uses the existing
+connected-device foreground permissions; it is private, survives leaving the
+Activity, and is enabled only in button-enabled builds. App launch and the boot
+receiver request it; service recreation rearms only after stable release and
+never starts/resumes a recording automatically. A latched input failure releases
+the wake lease; sensor/session handling continues through existing controls.
+
+## Local evidence and physical acceptance (2026-12-28)
+
+The JVM suite discovers 141 tests, with one optional integration test skipped and
+zero failures/errors; debug, release and Android test APK builds pass. Synthetic
+checks cover bounce, configurable duration/default debounce, long-release
+consumption, held startup/reset, account changes, cross-source collisions,
+start/pause/resume/save/new ID, failed saves retaining prior data, partial sensor
+capture, read faults and per-pin filesystem checks. Existing indicator mapping
+tests remain synthetic and do not establish LED output.
+
+Actual Pi: the normal app initially lacked GPIO access. Provisioning establishes
+BCM17 input/pull-up, released HIGH, physically held LOW and exclusive sysfs line
+ownership. `/dev/gpiochip0` remains root0600; only GPIO529/value becomes app0400.
+The opt-in `SessionButtonAndroidTest` (`gpioButtonCheck=true`, button released)
+passes in the actual app domain. Installation followed a stopped-session/private
+backup guard; the foreground button and live sensor services run. User confirmed
+the glasses are off. The first physical short press created a new LIVE session;
+real Atlas and HR samples were observed locally and in that session's Firestore
+subcollections, with matching owner. The user confirmed both streams updating in
+the coach Live view. Extra unprompted user inputs initially changed the comparison
+session; the user confirmed those inputs, and a controlled paused-session baseline
+was established before checking resume.
+
+Controlled physical checks passed: Paused UI/open session; short-press resume with
+the same session UUID/start time and subsequent real samples; four-second hold
+while recording saves once (one LONG, no SHORT on release); next short press starts
+a fresh UUID. With the Pi display asleep and glasses still off, a short press then
+a four-second hold saved the new session from Paused. Exactly the expected inputs
+were logged, both cloud streams were retained, and local open-session/pending
+counts returned to zero. The display was restored afterward. Both button and
+sensor partial wake locks were observed while asleep; no latency bound is claimed.
+GPIO18 remained mux/GPIO unclaimed throughout.
+
+Remaining checks include an actual reboot (boot provisioning, permissions and
+held-input rearming), deliberate GPIO read failure,
+simultaneous physical/glasses commands, storage/save fault injection and measured
+telemetry/control latency under load. Software tests are not substitutes for
+those physical or fault-injection results. LED hardware/timing checks remain in
+the historical native evaluation below and are outside this button phase.
 
 ## Native Android evaluation (2026-12-27)
 

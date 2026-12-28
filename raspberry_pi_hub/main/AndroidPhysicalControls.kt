@@ -9,12 +9,13 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /** Application owner, independent of Activity/rendering and sensor/HTTP executors.
- * No driver is attached until the Pi kernel, pin ownership and access have been verified.
+ * Button-only attachment requires per-pin emteria input provisioning.
  */
 class AndroidPhysicalControls(private val hub: HubApplication) {
     private val main = Handler(Looper.getMainLooper())
@@ -23,7 +24,10 @@ class AndroidPhysicalControls(private val hub: HubApplication) {
     private var loop: PhysicalControlLoop? = null
     private var generation = 0L
     @Volatile private var snapshot = PhysicalStatus()
-    var availability = "Physical GPIO driver not configured"; private set
+    var onAvailability: ((String) -> Unit)? = null
+    val attached get() = executor != null
+    var availability = "Physical GPIO driver not configured"
+        private set(value) { field = value; onAvailability?.invoke(value) }
     private val refresh = object : Runnable {
         override fun run() {
             if (executor == null) return
@@ -40,8 +44,9 @@ class AndroidPhysicalControls(private val hub: HubApplication) {
     internal fun attach(io: PhysicalIo, config: PhysicalControlsConfig = PhysicalControlsConfig(
         buttonBcm = BuildConfig.PHYSICAL_BUTTON_BCM, pixelsBcm = BuildConfig.PHYSICAL_PIXELS_BCM,
         longPressMillis = BuildConfig.PHYSICAL_LONG_PRESS_MILLIS,
+        debounceMillis = BuildConfig.PHYSICAL_DEBOUNCE_MILLIS,
         order = BuildConfig.PHYSICAL_PIXEL_ORDER.split(',').map(Indicator::valueOf),
-    )) {
+    ), indicators: Boolean = true) {
         check(Looper.myLooper() == Looper.getMainLooper())
         check(executor == null) { "Physical controls already attached" }
         val epoch = ++generation
@@ -50,20 +55,28 @@ class AndroidPhysicalControls(private val hub: HubApplication) {
         executor = worker
         availability = "Opening physical controls"
         val owner = PhysicalControlLoop(io, config, { snapshot }, { gesture, at ->
-            main.post { if (generation == epoch) control.input(gesture, at) }
-        }, {
-            main.post { if (generation == epoch) { detach(); availability = "Physical controls unavailable; check GPIO driver/access" } }
+            main.post { if (generation == epoch) {
+                control.input(gesture, at)
+                if (gesture != ButtonGesture.DOWN) Log.i("AeroVisionButton",
+                    "gesture=$gesture elapsed_ms=$at active=${hub.controller.state.active} saved=${hub.controller.state.sessionSaved}")
+            } }
+        }, { error ->
+            Log.e("AeroVisionButton", "GPIO input failed. Check per-pin provisioning, input/pull-up and app UID permissions.", error)
+            main.post { if (generation == epoch) { detach(); availability = "Button unavailable; check GPIO${config.buttonBcm} setup/access and reopen AeroVision" } }
         })
         loop = owner
         worker.execute {
             if (owner.open()) main.post {
-                if (generation == epoch && executor != null && !worker.isShutdown) availability = "Physical controls attached"
+                if (generation == epoch && executor != null && !worker.isShutdown)
+                    availability = if (indicators) "Physical controls attached" else "Controller button ready"
             }
         }
         worker.scheduleWithFixedDelay({ owner.tick(SystemClock.elapsedRealtime()) }, 10, 10, TimeUnit.MILLISECONDS)
         // Sensors run even with no Pi Activity and no glasses. Monitoring never records before Start.
-        hub.equipment.monitor()
-        refresh.run()
+        runCatching { hub.equipment.monitor() }.onFailure {
+            Log.w("AeroVisionButton", "Sensor monitoring could not start. Check Bluetooth permissions; button input remains independent.", it)
+        }
+        if (indicators) refresh.run()
     }
 
     internal fun detach() {
