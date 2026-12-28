@@ -284,3 +284,5 @@ but the installed root policy has not been changed or exercised by this bench.
 is version-dependent and does not by itself prove a supported SPI overlay switch
 for this build. No boot/module/kernel, audio, root-policy or permission changes
 were made. The five-color/blink test and writing adapter remain pending.
+
+The [Emteria SPI discussion](https://forum.emteria.com/discussion/1194/enable-raspberry-pi-4b-spi-gpio-interface) specifically identifies manual spidev module loading and preserving boot customizations in config-overrides.txt. It concerns older Android13 images, so it is a candidate procedure, not proof for this14.16.0 installation. The installed spidev.ko provides a concrete starting point; locate the supported boot partition/override mechanism and review a backed-up configuration before any module/overlay activation. No such activation was performed today.

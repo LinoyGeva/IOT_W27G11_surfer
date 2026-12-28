@@ -49,3 +49,14 @@ claim about all sensor streams, sustained timing, power loss or cross-owner
 handover. Coach/admin directory access, sequential multiple-Pi assignment and
 cross-owner backlog still have synthetic authorization/UI coverage; their
 physical acceptance is pending.
+
+Same-surfer reauthorization was also confirmed over BLE with Pi Wi-Fi off and
+phone internet on. A second, independently identified live session was started
+online, continued through Pi Wi-Fi loss, paused and ended offline, then uploaded
+its saved end and Atlas data after reconnection. Before reconnect, the cloud end
+was unset; after reconnect, the same session/owner had ended_at09:31:50.215418Z
+and last_received_at09:33:29.611Z. No uploader code change or queue deletion was
+needed. An earlier visually reported offline-start attempt had no second durable
+row/counter or cloud evidence, so it is not counted as accepted. Pure offline
+start after reconnect/setup, offline reboot and physical cross-owner handover
+remain separate unverified cases.
