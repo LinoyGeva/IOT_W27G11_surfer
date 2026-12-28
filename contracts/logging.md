@@ -1,11 +1,11 @@
 # AeroVision logging catalogue and recording policy
 
 Reviewed against implementation: 2026-12-28. This document owns event meaning,
-classification and the proposed controller logging policy. [Firestore design](firestore.md#logs)
+classification, implemented local setup diagnostics and proposed controller cloud logging policy. [Firestore design](firestore.md#logs)
 owns paths/fields; [logs.json](logs.json) owns the implemented filter registry.
 **Implemented** below means the code writes it today. **Proposed** means it is not
-being uploaded yet. This phase documents controller logging; it does not add a Pi
-log uploader or fabricate missing historical events.
+being uploaded yet. Local Bluetooth setup diagnostics are implemented; there is
+no Pi cloud log uploader or reconstruction of missing historical events.
 
 ## What is saved today
 
@@ -18,6 +18,7 @@ log uploader or fabricate missing historical events.
 | Pi source connection/status and individual received HR/Atlas values | Android Logcat, tag `AeroVisionLive`, INFO | Sensor-service status changes; valid live samples while recording | No: ring-buffer diagnostics, not Firestore |
 | Read-only GPIO/kernel probe report | Pi private report file and `AeroVisionPhysicalProbe` Logcat tag | Explicit diagnostic test only | No |
 | Backend HTTP/platform failures | Cloud Functions runtime/Cloud Logging | Platform/runtime output; API emits `API_FAILURE` on HTTP500 | Not automatically copied into `system_logs` |
+| Local Bluetooth setup diagnostics | Pi memory, within the protected phone setup lease | Setup transitions/failures and active health checks; no Pi Wi-Fi needed | Connect a device → Device diagnostics; not cloud Logs |
 | Local pending sensor uploads | Pi SQLite outbox | Recording, including while offline | Not cloud-visible until accepted; not a diagnostic log queue |
 | Synthetic review logs | Demo emulator/local test fixtures, or explicit trusted seed tools | Only when a seed/test is run | Visible only in the environment that was seeded; not proof of real hardware |
 
@@ -144,15 +145,24 @@ phone's **Connect a device** page, including while Pi Wi-Fi/internet is unavaila
 These are local, user-safe diagnostics, not permission to browse every stored
 system log. No Pi internet or Firestore round-trip may be needed to read them.
 
-**Current implementation:** protected BLE State/command replies already return
-safe error codes for Wi-Fi, equipment and account operations, and the dashboard
-renders their messages. Examples include WIFI_OFF, PERMISSION_REQUIRED,
-SCAN_FAILED, CONNECT_FAILED, CONNECT_TIMEOUT, DEVICE_NOT_FOUND,
-NO_CONNECTED_DEVICE, LOGIN_EXPIRED and INVALID_GRANT. These replies are status
-and command results, not a saved log history. A later operation/refresh can
-replace the currently displayed error. A bounded diagnostic journal, current
-health summary and dedicated history panel are the next extension; they are not
-implemented by this documentation change.
+**Implemented:** the protected BLE setup channel provides a bounded, in-memory
+journal of safe Wi-Fi, equipment and account operation transitions/failures, plus
+a separate current-health summary. **Connect a device → Device diagnostics**
+shows this information after Bluetooth authorization, even if Pi Wi-Fi is off or
+surfer assignment fails. Existing inline setup errors remain available. Phone
+Bluetooth and account-service failures are labeled separately from Pi events.
+The wire format and bounds are defined in the
+[provisioning contract](wifi-provisioning.md#local-user-visible-diagnostics).
+
+This initial journal is not an Android Logcat reader, a persistent system-log
+queue or a Firestore uploader. It starts with this setup lease: earlier events
+cannot be reconstructed. Active health can describe a pre-existing device-wide
+issue without exposing earlier owners. It checks Wi-Fi association/internet
+validation, setup permissions, selected-but-disconnected equipment, no connected
+equipment, unverified recording time, unfinished setup, recording error, low
+storage (below the recording worker's 8 MiB reserve), and aggregate pending/blocked
+uploads. Backend availability is not inferred from Wi-Fi/internet validation.
+There is no new continuous sensor/session/clock transition logger in this phase.
 
 ### Visibility and transport
 
@@ -162,7 +172,7 @@ implemented by this documentation change.
 | Current Pi health affecting setup or recording | Owner of the protected Bluetooth setup lease | On authorized connection and refreshed over BLE; no Pi Wi-Fi needed | Generic active issues: radio off, missing permission, clock quality, limited/full buffer, local recording/storage unavailable |
 | Wi-Fi scan/connect or equipment connection failures from this setup attempt | Same authorized setup phone, regardless of dashboard role | Inline when they occur; retained in the lease diagnostic history | Component/device type, safe reason, time/age, retry/recovery status |
 | Surfer assignment failure | Same setup phone | BLE failure or phone backend failure, correctly distinguished | “Surfer connection failed” and a safe actionable reason; no grant/token/email dump |
-| Recording/save error for the currently assigned surfer | Phone authorized for that surfer on this lease | Immediate safe status over BLE | Whether recording/save failed; what the user should do; cloud upload described separately |
+| Current recording/save error | Owner of protected Bluetooth setup lease | Refreshed safe health over BLE | Generic recording/storage failure only; no surfer/session identity or raw error; cloud upload described separately |
 | Upload/backlog issue from another surfer's earlier recordings | Authorized setup phone receives only generic device health | BLE, including offline | Aggregate capacity/backlog warning, without prior owner/session identities or data |
 | Full technical, audit and cross-user history | Admin through authenticated cloud log API | After actual upload to Firestore | Existing authorized log fields and sanitized details; never exposed just because a phone pairs |
 
@@ -202,14 +212,16 @@ summary may explain an active problem that predates this pairing; it must not
 reveal a previous user's private history. Full diagnostics may still be retained
 for the future authorized cloud upload, independently of this safe projection.
 
-### Proposed journal and interface
+### Implemented journal and interface
 
 1. Return current health separately from historical events. Mark each problem
-   active or resolved; opening the panel does not clear an underlying condition.
+   active through Current status. Issue appearance and a generic CONDITION_CLEARED
+   recovery event are retained; opening the panel does not clear the condition.
 2. Keep a bounded current-attempt journal, initially at most 50 events or 16 KiB,
    whichever limit is reached first. Each sanitized entry has stable event ID,
-   sequence, component, severity, safe code/message, occurrence time/quality and
-   optional setup-operation request ID. Do not include cloud credentials or raw
+   sequence, component, severity, safe code (phone selects its message), monotonic
+   age, nullable calibrated UTC occurrence time and optional setup-operation
+   request ID. Do not include cloud credentials or raw
    contexts. Repeated identical polling results must not create duplicate events.
 3. A transient reconnect by the same phone may recover the same lease's history
    within the existing 120-second lease window. A different phone, expired lease
@@ -217,13 +229,12 @@ for the future authorized cloud upload, independently of this safe projection.
    Rebuild a safe current-health summary instead. Cross-reboot attempt-history
    persistence is not promised by the initial in-memory journal.
 4. Use a protected, side-effect-free paginated diagnostic read. Keep the existing
-  8,192-byte BLE reply limit; target at most 4 KiB per diagnostic page. Never append
+   8,192-byte BLE reply limit; at most 4 KiB per diagnostic page. Never append
    an unbounded journal to State alongside account grants/network scan results.
    Reading diagnostics must not consume the finite setup-mutation request budget
    or stop an in-progress operation. Advertise diagnostic-history support so older
    controllers can retain their existing latest-error display without receiving
-   unsupported commands. Final wire details need implementation and
-   boundary tests in the provisioning contract.
+   unsupported commands. Wire details are defined in the provisioning contract.
 5. Add a compact, collapsible **Device diagnostics** panel on Connect a device.
    Keep the latest actionable error beside the failing operation, with retry or
    corrective guidance; use bounded scrollable history for earlier messages.
@@ -245,10 +256,15 @@ acceptance are separate facts. Reading via BLE neither marks a record uploaded
 nor removes it from the future cloud diagnostic outbox. The phone is not a relay
 for sensor samples or full cloud log uploads in this initial extension.
 
-### Acceptance for the next implementation phase
+### Verification and remaining acceptance
 
-With Pi Wi-Fi off and an authorized Android Chrome Bluetooth connection, inject
-an equipment/Wi-Fi failure and verify immediate actionable text plus the retained
+Synthetic JVM and Flutter checks cover bounded pagination, deduplication, safe
+projection, changed-surfer isolation, old-controller fallback, failed diagnostic
+reads, and late responses after disconnect. Android builds include an opt-in
+read-only health projection check; compilation does not prove phone BLE delivery.
+
+For physical acceptance, with Pi Wi-Fi off and an authorized Android Chrome
+Bluetooth connection, inject an equipment/Wi-Fi failure and verify immediate actionable text plus the retained
 history entry. Read diagnostics even if surfer assignment/backend access fails.
 Verify recovery is shown, repeated status polls do not duplicate rows, and a
 same-phone reconnect preserves only its valid lease history. Check pre-pair
@@ -278,8 +294,8 @@ branches; underlying sessions/selections stay keyed by their original UUID.
 This read access does not grant owner-only rename/sharing or group-management
 permissions. Coaches and surfers retain their existing authorization rules.
 
-Next logging implementation checkpoint, after catalogue review: user-safe local
-BLE diagnostics first, followed by authenticated scoped cloud log ingestion,
+The local BLE diagnostic journal is implemented. Next logging checkpoint:
+authenticated scoped cloud log ingestion,
 separate Pi durable log outbox, transition instrumentation,
 redaction/rate-limit tests and offline recovery. Existing unrecorded events cannot
 be recovered retrospectively from the Firestore log table.

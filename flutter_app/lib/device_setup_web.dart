@@ -154,6 +154,18 @@ class _WebSetup extends DeviceSetupTransport {
   @override
   Future<Map<String, dynamic>> refresh() => _serial(_snapshot);
 
+  @override
+  Future<Map<String, dynamic>> diagnostics(int after) =>
+      _serial((generation) async {
+        if (after < 0 || after > 1000000000) {
+          throw const DeviceSetupException('INVALID_REQUEST');
+        }
+        final command = Uint8List(5)..[0] = 4;
+        ByteData.sublistView(command).setUint32(1, after, Endian.little);
+        await _write(command, generation);
+        return _readPages(generation);
+      });
+
   void _ensure(int generation) {
     if (generation != _generation) {
       throw const DeviceSetupException('DISCONNECTED');
@@ -175,6 +187,13 @@ class _WebSetup extends DeviceSetupTransport {
     final state = _state;
     if (state == null) throw const DeviceSetupException('DISCONNECTED');
     await _write(Uint8List.fromList([2]), generation);
+    return _readPages(generation);
+  }
+
+  Future<Map<String, dynamic>> _readPages(int generation) async {
+    _ensure(generation);
+    final state = _state;
+    if (state == null) throw const DeviceSetupException('DISCONNECTED');
     final first = SetupPage(_bytes(await state.readValue().toDart));
     if (first.offset != 0) throw const DeviceSetupException('INVALID_REPLY');
     final bytes = Uint8List(first.total)

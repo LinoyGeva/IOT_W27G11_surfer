@@ -7,6 +7,7 @@ import 'device_equipment.dart';
 import 'device_wifi.dart';
 import 'api.dart';
 import 'coach_device_surfer.dart';
+import 'device_diagnostics_view.dart';
 
 class DeviceSetupPage extends StatefulWidget {
   const DeviceSetupPage({
@@ -174,6 +175,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                     ? 'Choose the equipment connected by the Pi. The Pi’s recording account stays unchanged.'
                     : 'This step checks connectivity and configures optional Pi Wi-Fi. It does not change the Pi’s recording account.',
               ),
+              DeviceDiagnosticsPanel(store: store),
               if (choosesSurfer && widget.api != null)
                 CoachDeviceSurfer(
                   allSurfers: admin,

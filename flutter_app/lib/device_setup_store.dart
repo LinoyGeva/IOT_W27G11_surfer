@@ -6,12 +6,16 @@ import 'package:flutter/foundation.dart';
 
 import 'device_setup_transport.dart';
 import 'api.dart';
+import 'setup_diagnostics.dart';
 
 class DeviceSetupStore extends ChangeNotifier {
   DeviceSetupStore(this.transport) {
     transport.onDisconnect = () => disconnect(reason: 'DISCONNECTED');
   }
   final DeviceSetupTransport transport;
+  final diagnostics = SetupDiagnosticState();
+  bool readingDiagnostics = false;
+  bool get supportsDiagnostics => info?['diagnostics_supported'] == true;
   Map<String, dynamic>? info, status, equipment, wifiLink, account;
   String? error;
   String? lastSessionState;
@@ -70,6 +74,7 @@ class DeviceSetupStore extends ChangeNotifier {
               ? failure.code
               : null,
         );
+        diagnostics.phoneFailure(error!, backend: failure is ApiException);
         if (error == 'DISCONNECTED' || error == 'TIMEOUT') {
           disconnect(reason: error);
         }
@@ -77,7 +82,8 @@ class DeviceSetupStore extends ChangeNotifier {
     } finally {
       if (generation == _generation && !_disposed) {
         busy = false;
-        notifyListeners();
+        await refreshDiagnostics();
+        if (generation == _generation && !_disposed) notifyListeners();
       }
     }
   }
@@ -223,6 +229,7 @@ class DeviceSetupStore extends ChangeNotifier {
   }
 
   Future<void> connect() => _run((generation) async {
+    diagnostics.clear();
     final value = await transport.connect();
     if (generation != _generation) return;
     if (value['version'] != 1 ||
@@ -259,6 +266,7 @@ class DeviceSetupStore extends ChangeNotifier {
       final reply = await transport.refresh();
       if (generation == _generation && !_disposed && !busy) {
         _apply(reply);
+        await refreshDiagnostics();
         notifyListeners();
       }
     } catch (failure) {
@@ -274,6 +282,43 @@ class DeviceSetupStore extends ChangeNotifier {
       }
     } finally {
       if (generation == _generation) _refreshing = false;
+    }
+  }
+
+  Future<void> refreshDiagnostics() async {
+    if (_disposed ||
+        readingDiagnostics ||
+        busy ||
+        !authorized ||
+        !supportsDiagnostics) {
+      return;
+    }
+    final generation = _generation;
+    readingDiagnostics = true;
+    try {
+      var after = diagnostics.latest;
+      for (var page = 0; page < 20; page++) {
+        final reply = await transport.diagnostics(after);
+        if (_disposed || generation != _generation || busy) return;
+        final oldScope = diagnostics.scope;
+        final next = diagnostics.apply(reply);
+        if (oldScope != diagnostics.scope && after != 0) {
+          after = 0;
+          continue;
+        }
+        if (next == null) break;
+        if (next <= after) throw const DeviceSetupException('INVALID_REPLY');
+        after = next;
+      }
+    } catch (_) {
+      if (generation == _generation && !_disposed) {
+        diagnostics.error = 'UNAVAILABLE';
+      }
+    } finally {
+      if (generation == _generation) {
+        readingDiagnostics = false;
+        if (!_disposed) notifyListeners();
+      }
     }
   }
 
@@ -300,6 +345,7 @@ class DeviceSetupStore extends ChangeNotifier {
   }) async {
     var linked = false;
     var cancelled = false;
+    if (!busy && account?['current_user_id'] != target) diagnostics.clear();
     await _run((generation) async {
       if (!authorized || info?['account_supported'] != true) {
         throw const DeviceSetupException('DEVICE_SETUP_UNAVAILABLE');
@@ -410,11 +456,13 @@ class DeviceSetupStore extends ChangeNotifier {
   }
 
   void disconnect({String? reason}) {
+    if (reason != null) diagnostics.phoneFailure(reason);
     _generation++;
     _poll?.cancel();
     _poll = null;
     transport.disconnect();
     info = null;
+    readingDiagnostics = false;
     status = null;
     equipment = null;
     wifiLink = null;

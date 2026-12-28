@@ -288,6 +288,10 @@ Command characteristic writes carry application frames:
   are rejected. Invalid frames clear partial state; they are never logged.
 - `02`: freeze the latest reply for a coherent paged read, cursor zero.
 - `03 <cursor: uint16 little-endian>`: select a page in that frozen reply.
+- `04 <after: uint32 little-endian>`: freeze a diagnostic page after this event
+  sequence (0–1,000,000,000); zero requests the available history. It uses the
+  same authenticated/owning-lease checks as every protected read/write. See
+  [local diagnostics](#local-user-visible-diagnostics).
 
 Each read of State returns a page encoded as
 `01 <total bytes: uint16 LE> <cursor: uint16 LE> <up to 384 payload bytes>`.
@@ -407,6 +411,101 @@ automatic surfer enrollment, remote sensor selection/session controls, productio
 headless authorization and independent multi-owner backlog upload. QR/custom
 names remain deferred; no extra Linux process is introduced.
 
-## Local user-visible diagnostics requirement
+## Local user-visible diagnostics
 
-Safe current-operation error codes already travel over the protected BLE setup channel without Pi Wi-Fi. The [logging catalogue](logging.md#required-offline-bluetooth-diagnostics) defines the planned current-health summary and bounded, lease-scoped diagnostic history for surfers, coaches and admins using Connect a device. It owns visibility/redaction and recovery requirements. The paginated history extension is not implemented yet; full cloud/admin logs must not be exposed through public device info or an unbounded State payload.
+The [logging catalogue](logging.md#required-offline-bluetooth-diagnostics) owns
+visibility, safe event selection and user wording policy. The implementation
+advertises `diagnostics_supported: true` in public device info; that flag contains
+no private data. Older controllers omit it, so the dashboard keeps latest-error
+feedback and sends no diagnostic request. No GATT attribute was added.
+
+Frame `04` captures a **separate** diagnostic reply into the existing frozen
+State pages. It does not submit a mutation, consume request IDs, cancel an
+operation, or change the ordinary status. The browser reads its first page and
+uses `03` to read the remaining bytes; a later `02` restores the ordinary State
+snapshot. The transport serializes these exchanges with setup commands.
+
+The maximum diagnostic reply is 4,096 UTF-8 bytes (within the existing 8,192-byte
+reply ceiling):
+
+```json
+{
+  "version": 1,
+  "diagnostics": {
+    "scope_id": "opaque UUID for this diagnostic scope",
+    "now_ms": 12345,
+    "latest_sequence": 8,
+    "first_sequence": 1,
+    "truncated": false,
+    "health": [{"code": "WIFI_OFF", "component": "HUB", "level": "WARN", "count": null}],
+    "items": [{
+      "event_id": "stable UUID within this scope",
+      "sequence": 8,
+      "at_ms": 12000,
+      "occurred_at": null,
+      "code": "SCAN_FAILED",
+      "component": "HUB",
+      "level": "WARN",
+      "request_id": null
+    }],
+    "next_after": null
+  }
+}
+```
+
+The UUID descriptions above are placeholders; runtime values are canonical UUIDs.
+`at_ms`/`now_ms` use Android elapsed realtime. `occurred_at` is calibrated UTC or
+null, never an untrusted Android date presented as verified UTC. The phone displays
+monotonic age. `request_id` is a validated setup-operation UUID or null. An
+aggregate event/health `count` may describe pending uploads, capped at one billion.
+There are no names, MAC addresses, SSIDs, owner/session IDs, packets, raw exception
+messages or credentials. Phone text is selected by known codes; unfamiliar codes
+receive a generic safe message. Allowed components are HUB, STORAGE, CLOUD_UPLOAD,
+MAVERICK, VAKAROS_ATLAS and GARMIN_HRM; levels are INFO, WARN and ERROR.
+
+History retains at most 50 entries or 16 KiB of serialized entries, whichever
+comes first; each entry is at most 512 UTF-8 bytes. The current health summary is
+separate and bounded to 12 allowlisted conditions. Repeated unchanged state reads
+create no extra rows; changed aggregate counts do not create repeated warnings.
+Health appearance and disappearance are observed when diagnostics are read.
+A disappearance adds generic `CONDITION_CLEARED`; Current status identifies what
+remains active. Setup operation transitions are captured as their engines report
+them, including errors replaced by a later operation.
+
+`next_after` is the last returned sequence when another page remains, otherwise
+null. Read again using that cursor, merging by `event_id`. `truncated` says the
+requested cursor predates retained history. `first_sequence` is the oldest
+available sequence (latest + 1 if empty). A cursor beyond latest restarts at zero.
+When `scope_id` changes, discard previous events and restart from zero. A surfer
+target change clears the journal; a new phone/expired lease/app restart creates a
+fresh journal. The existing same-phone reconnect lease lasts 120 seconds. No
+cross-reboot history persistence is promised. The phone also clears cached private
+diagnostics on new-Pi selection/surfer handover/sign-out.
+
+The dashboard refreshes incrementally alongside its existing two-second setup
+poll and after actions, with a manual Refresh diagnostics button. It never gates
+reads on successful surfer assignment or Pi internet. A failed diagnostic refresh
+marks previous data stale and does not fail the separate account/setup operation.
+Unexpected Bluetooth loss retains the phone's safe error and last received
+history; intentional disconnect is not a failure. History has its own fixed-height
+scroll area inside a collapsible card and does not automatically scroll.
+
+Verification: JVM synthetic tests exercise safe projection, retained failures,
+bounds/pagination/deduplication, cursor framing, unchanged mutation budget and
+surfer scope reset. Flutter synthetic tests cover rendering, safe unknown-code
+fallback, old-controller compatibility, disconnected late replies and diagnostics
+before account assignment. `SetupDiagnosticsAndroidTest` is an opt-in, read-only
+actual-Android health projection check (`setupDiagnosticCheck=true`); Android
+build/tests alone do not verify phone-to-Pi BLE delivery or physical Wi-Fi loss.
+
+2026-12-28 bench evidence: 138 JVM tests discovered (one optional integration
+test skipped, zero failures), 159 Flutter tests and clean analysis; debug/release,
+Android test and Firebase web builds passed. The updated APK was installed after
+a stopped-session guard and private backup; the existing managed Wi-Fi role was
+retained. The actual Pi read-only health test passed. The user confirmed current
+status/recent events on Android Chrome, Pi Wi-Fi-off warning delivery while BLE
+stayed connected, warning clearance/recovery when Pi Wi-Fi returned, and retained
+history after a same-phone reconnect within the lease window. Deliberately failed
+setup operations and replacement-phone isolation have synthetic coverage; physical
+checks remain pending. No telemetry timing or cross-reboot diagnostic persistence
+result is claimed.

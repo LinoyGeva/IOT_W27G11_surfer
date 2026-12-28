@@ -96,6 +96,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         val capability = runCatching { AndroidProvisioningWifi(context).capabilities() }.getOrNull()
         return JSONObject().put("version", 1).put("wire_version", 1).put("platform", "android")
             .put("controls", if (pairedControls) "ANDROID_AUTHENTICATED_PAIRING" else "READ_ONLY")
+            .put("diagnostics_supported", true)
             .put("equipment_supported", true)
             .put("saved_wifi_supported", true)
             .put("account_supported", BuildConfig.HUB_SIGNING_PUBLIC_KEY.isNotEmpty())
@@ -110,7 +111,9 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
         if (engine == null) {
             leaseAddress = device.address
             engine = PhoneProvisioning(AndroidProvisioningWifi(context), AndroidEquipment(context as HubApplication),
-                if (BuildConfig.HUB_SIGNING_PUBLIC_KEY.isNotEmpty()) AndroidPhoneAccount(context) else null).also { current ->
+                if (BuildConfig.HUB_SIGNING_PUBLIC_KEY.isNotEmpty()) AndroidPhoneAccount(context) else null,
+                health = { setupHealth(context as HubApplication) }, now = SystemClock::elapsedRealtime,
+                utc = { (context as HubApplication).clock.takeIf { it.ready }?.now() }).also { current ->
                 current.onChange = { notifyHint() }
             }
         }
@@ -214,6 +217,7 @@ class ProvisioningGatt(context: Context, private val pairedControls: Boolean, pr
                     if (frames.pending) handler.postDelayed(expireFrame, ProvisioningWire.FRAME_TIMEOUT_MS)
                     when (action) {
                         is ProvisioningAction.Command -> { current.submit(action.bytes, authorized = true); notifyHint() }
+                        is ProvisioningAction.Diagnostics -> pages.capture(current.diagnosticPage(action.after))
                         ProvisioningAction.Snapshot -> pages.capture(snapshot())
                         is ProvisioningAction.Seek -> pages.seek(action.offset)
                         null -> Unit

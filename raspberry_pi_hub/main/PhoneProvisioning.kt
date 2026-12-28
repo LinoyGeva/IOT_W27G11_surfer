@@ -4,18 +4,32 @@ import org.json.JSONObject
 
 /** Shared request namespace and operation gate for Wi-Fi and equipment on one phone lease. */
 class PhoneProvisioning(private val wifiPort: ProvisioningWifi, private val equipmentPort: ProvisioningEquipment,
-                        accountPort: ProvisioningAccount? = null) : AutoCloseable {
+                        accountPort: ProvisioningAccount? = null,
+                        private val health: () -> List<SetupHealth> = { emptyList() },
+                        now: () -> Long = { System.nanoTime() / 1_000_000 },
+                        utc: () -> java.time.Instant? = { null }) : AutoCloseable {
     private val wifi = WifiProvisioning(wifiPort)
     private val equipment = EquipmentProvisioning(equipmentPort)
     private val account = accountPort?.let(::AccountProvisioning)
+    private val diagnostics = SetupDiagnostics(now, utc)
+    private var diagnosticTarget = accountPort?.snapshot()?.optString("current_user_id")?.takeIf { it != "null" && it.isNotEmpty() }
     private val families = linkedMapOf<String, String>()
     private var error: WifiSetupError? = null
     private var closed = false
     var onChange: () -> Unit = {}
     init {
-        wifi.onChange = { error = null; onChange() }
-        equipment.onChange = { error = null; onChange() }
-        account?.onChange = { error = null; onChange() }
+        wifi.onChange = { error = null; observe(); onChange() }
+        equipment.onChange = { error = null; observe(); onChange() }
+        account?.onChange = { error = null; observe(); onChange() }
+    }
+    private fun observe() {
+        diagnostics.observe("wifi", JSONObject(wifi.state.json()))
+        diagnostics.observe("equipment", equipment.snapshot())
+        account?.let { diagnostics.observe("account", it.snapshot().put("request_id", it.diagnosticRequestId ?: JSONObject.NULL)) }
+    }
+    fun diagnosticPage(after: Long): ByteArray {
+        check(!closed)
+        return diagnostics.page(after, runCatching(health).getOrElse { listOf(SetupHealth("HEALTH_UNAVAILABLE")) })
     }
     fun snapshot(): ByteArray {
         val identity = account?.snapshot()
@@ -34,6 +48,13 @@ class PhoneProvisioning(private val wifiPort: ProvisioningWifi, private val equi
         .toString().toByteArray(Charsets.UTF_8)
     }
     fun submit(bytes: ByteArray, authorized: Boolean) {
+        applyCommand(bytes, authorized)
+        if (authorized && !closed) error?.let {
+            val id = runCatching { JSONObject(String(bytes, Charsets.UTF_8)).optString("request_id") }.getOrNull()
+            diagnostics.rejected("setup", it, id)
+        }
+    }
+    private fun applyCommand(bytes: ByteArray, authorized: Boolean) {
         if (!authorized) { error = WifiSetupError.UNAUTHORIZED; return }
         if (closed) { error = WifiSetupError.CLOSED; return }
         if (bytes.size !in 1..WifiProvisioning.MAX_COMMAND_BYTES) { error = WifiSetupError.INVALID_REQUEST; return }
@@ -55,6 +76,13 @@ class PhoneProvisioning(private val wifiPort: ProvisioningWifi, private val equi
             if (families.size >= if (cancel) 32 else 29) { error = WifiSetupError.REQUEST_LIMIT; return }
             if ((family != "wifi" && wifi.working || family != "equipment" && equipment.working || family != "account" && account?.working == true) && !cancel) {
                 error = WifiSetupError.BUSY; return
+            }
+        }
+        if (op == "prepare_surfer_login") {
+            val target = body?.optString("user_id")?.takeIf { runCatching { java.util.UUID.fromString(it).toString() == it }.getOrDefault(false) }
+            if (target != null) {
+                if (diagnosticTarget != null && diagnosticTarget != target) diagnostics.clear()
+                diagnosticTarget = target
             }
         }
         error = when (family) { "wifi" -> wifi.submit(bytes, true).error; "equipment" -> equipment.submit(bytes, true); else -> account!!.submit(bytes) }

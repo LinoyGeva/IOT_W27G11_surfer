@@ -18,6 +18,7 @@ class AccountProvisioning(private val port: ProvisioningAccount) : AutoCloseable
     private var state = "IDLE"
     private var error: WifiSetupError? = null
     private var closed = false
+    internal var diagnosticRequestId: String? = null; private set
     private var generation = 0L
     private data class Request(val digest: ByteArray, var error: WifiSetupError? = null)
     private val requests = linkedMapOf<String, Request>()
@@ -49,6 +50,7 @@ class AccountProvisioning(private val port: ProvisioningAccount) : AutoCloseable
         requests[id]?.let { return if (it.digest.contentEquals(digest)) it.error else WifiSetupError.ID_CONFLICT }
         if (working || requests.size >= 32) return if (working) WifiSetupError.BUSY else WifiSetupError.REQUEST_LIMIT
         val entry = Request(digest); requests[id] = entry
+        diagnosticRequestId = id
         val epoch = ++generation
         state = if (op == "prepare_surfer_login") "PREPARING" else if (op == "connect_surfer") "CONNECTING" else "IDLE"
         error = null; onChange()

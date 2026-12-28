@@ -17,6 +17,7 @@ object ProvisioningWire {
 
 sealed interface ProvisioningAction {
     class Command(val bytes: ByteArray) : ProvisioningAction { override fun toString() = "Command([redacted])" }
+    data class Diagnostics(val after: Long) : ProvisioningAction
     data object Snapshot : ProvisioningAction
     data class Seek(val offset: Int) : ProvisioningAction
 }
@@ -32,6 +33,11 @@ class ProvisioningFrames {
             if (buffer.size() > 0) require(nowMs - startedAt in 0..ProvisioningWire.FRAME_TIMEOUT_MS)
             if (buffer.size() == 0) {
                 when (fragment[0].toInt()) {
+                    4 -> { require(fragment.size == 5)
+                        val after = (0..3).fold(0L) { value, n -> value or ((fragment[n + 1].toLong() and 255) shl (n * 8)) }
+                        require(after <= 1_000_000_000)
+                        return ProvisioningAction.Diagnostics(after)
+                    }
                     2 -> { require(fragment.size == 1); return ProvisioningAction.Snapshot }
                     3 -> { require(fragment.size == 3); return ProvisioningAction.Seek(ProvisioningWire.u16(fragment, 1)) }
                     1 -> startedAt = nowMs

@@ -20,6 +20,8 @@ abstract class DeviceSetupTransport {
   Future<Map<String, dynamic>> authorize();
   Future<Map<String, dynamic>> send(Map<String, dynamic> command);
   Future<Map<String, dynamic>> refresh();
+  Future<Map<String, dynamic>> diagnostics(int after) =>
+      Future.error(const DeviceSetupException('DIAGNOSTICS_UNAVAILABLE'));
   void disconnect();
 }
 
