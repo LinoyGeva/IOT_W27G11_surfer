@@ -42,9 +42,9 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 | State/event | Required result |
 | --- | --- |
 | No open session + tap | Allocate a new session UUID; commit owner, start time and upload intent locally; then show recording ON. |
-| Paused session + tap | Resume capture with the original owner, UUID and UTC/monotonic clock anchor; show ON after the worker accepts resume. |
+| Paused session + tap | Resume capture with the original owner, UUID and UTC/monotonic clock anchor; durably queue Recording status; show ON after the worker accepts resume. |
 | ON + sample callback | In one serialized recording generation, assign ID and Pi reception time once; durably append the original sample and queue its upload. |
-| ON + tap | Close the capture boundary and drain accepted callbacks, then show OFF. Retain the open session; do not set `ended_at` or queue an end. |
+| ON + tap | Close the capture boundary and drain accepted callbacks, then show OFF. Retain the open session; durably queue Paused status; do not set `ended_at` or queue an end. |
 | Open or paused session + confirmed End session | Drain accepted callbacks, commit immutable `ended_at` and an end intent, then clear the open session. |
 | Paused session + swipe (either direction) | Commit the final end and end upload intent without another confirmation, then clear the open session; next tap creates a fresh UUID. |
 | Paused session + Sign out | Commit the final end before clearing authentication; retain the original owner and queued data. |
@@ -57,14 +57,41 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 | OFF + pending uploads | Keep syncing retained session data; capture stays OFF. |
 | Restart | Recover the durable queue before capture; recording stays OFF, never an automatic new session. |
 
-Pause keeps the session open in the backend (`ended_at: null`); no pause/resume
-REST operation or fabricated samples fill the gap. The elapsed session interval
-includes pauses. Only final End creates the immutable `user_stop` operation.
+Pause keeps the session open in the backend (`ended_at: null`). New controller
+Starts declare `state_tracking: true`, and successful pause/resume commit a durable
+`PUT /controller/sessions/{id}/state` intent before acknowledging the control.
+Payload: `contract_version`, `session_id`, increasing per-session `state_sequence`,
+`state` (`paused` or `recording`) and original UTC `changed_at` derived from the
+session's monotonic anchor. See [wire schemas](controller.schema.json). No fabricated
+samples fill pauses; elapsed session interval still includes them. Only final End
+creates the immutable `user_stop` operation.
+
+The queue prioritizes Start and status ahead of unprepared sensor batches. It keeps
+only the latest unsent state per session, while an already prepared HTTP request
+keeps its exact ID/body until acknowledged. Sequence gaps are expected after
+coalescing. This bounds offline status backlog while preserving retries and samples.
+End supersedes unsent status; recovery/fault ends cannot precede the last durable
+status change or sensor sample.
+
+The backend checks owner/device scope for every state request and retry. A receipt
+at `sessions/{id}/controller_states/{state_sequence}` binds the sequence to the
+immutable payload; identical retry returns the original acceptance time and
+conflicting content is rejected. Older out-of-order states may be acknowledged
+without replacing the newest state. A completed session always remains Ended.
+Status writes never advance telemetry `last_received_at`, change ownership or
+reinitialize sharing. Server fields and receipt paths are owned by the
+[Firestore design](firestore.md).
+
+With backend connectivity, the coach's authorized live snapshot/SSE refresh shows
+Recording/Paused explicitly; chart freeze does not freeze the controller status.
+Offline changes become visible after upload. The UI labels this as last confirmed
+status and retains last measured values. Older controllers/sessions without state
+tracking show Status unknown; stale/missing data is never treated as proof of Pause.
 The account popup blocks gestures while open and cannot be dismissed during a
 sign-in request. Its errors distinguish account mismatch, email verification,
 surfer role and connectivity. Passwords are cleared on error/dismissal.
 
-Long-tap has no recording action. Gesture handling uses monotonic
+Glasses long-tap has no recording action. Gesture handling uses monotonic
 time and a 350 ms tap debounce after a tap or swipe; busy recording/account
 operations block side input. Earlier start/end wearer evidence is historical;
 the revised pause/resume sequence still requires a physical Pi/glasses check.
@@ -341,3 +368,24 @@ after the integration checkpoints; they are not replaced by this branch.
 ## Phone-assigned controller authorization
 
 The [controller account contract](controller-accounts.md) adds signed device-scoped authorization without copying the dashboard Firebase credentials. Manual original-owner authentication remains supported for legacy unbound queue records; stored surfer UUIDs alone cannot authorize them. Session/sample payload and retry rules remain unchanged.
+
+## Pause/resume visibility verification (2026-12-28)
+
+This checkpoint passes 100 isolated backend emulator tests, 162 dashboard tests,
+25 contract schema tests and 142 JVM tests (one optional integration test skipped).
+The 13 checks discovered from `Unit Tests/session_button/` remain registered in
+the hub Gradle test source set. Debug/release/test APKs and the Firebase bundle
+build, and Flutter analysis is clean.
+
+Backend/Hosting were published before replacing the idle, privately backed-up Pi
+app. Actual SQLite migration adds state columns without removing data. The user
+confirmed coach Recording and Paused, then same-session Resume back to Recording.
+Firestore retains the open Paused state without setting ended_at; private receipts
+confirm Paused → Recording → Paused, and final End stores Ended/ended_at. The test
+finished with no open local session or pending uploads. Existing HR samples were
+retained; status/end writes did not fabricate telemetry freshness.
+
+A physical Wi-Fi outage was not injected in this checkpoint. Offline queue
+coalescing/reopen, exact prepared-request retry and recovery boundaries have SQLite
+coverage; delayed/out-of-order/conflicting status and ended-session protection have
+emulator coverage. These are distinct from measured physical outage latency.

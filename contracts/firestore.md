@@ -104,6 +104,9 @@ Source: [sharing.ts](../cloud/src/sharing.ts),
 | `time_quality` | string | Controller-reported `network_calibrated` or `device_unverified`; `unknown` for legacy producers. Immutable with controller Start; absence on older stored sessions reads as `unknown`. |
 | `ended_at` | Timestamp or null | Null when open, including paused capture; immutable once accepted by controller End |
 | `last_received_at` | Timestamp or null | Initially null; server commit time when new telemetry is accepted |
+| `recording_state` | string | `recording`, `paused`, `ended`, or `unknown`; explicit controller status, never inferred from missing telemetry. Old open sessions without tracking read as `unknown`; ended sessions read as `ended`. |
+| `recording_state_changed_at` | Timestamp or null | Pi capture-state change time from the fixed session clock anchor; separate from sensor reception time |
+| `recording_state_uploaded_at` | Timestamp or null | Server acceptance time of the latest applied status; late/identical retries do not refresh it |
 | `display_name` | string or null | Initially null; owner-only rename patches this field |
 | `sharing_revision` | integer | Initially zero; advances on sharing replacement or cleanup |
 
@@ -240,7 +243,8 @@ with the data they protect; there is no implemented pruning/retention or TTL pol
 | Document path | Stored fields / purpose |
 | --- | --- |
 | `session_creations/{session_id}` | `fingerprint`: immutable internal creation identity |
-| `sessions/{session_id}/controller_state/recording` | `start_position`, `start_fingerprint`, `latest_position`, `end_position`, `end_fingerprint`, `end_reason`, `start_ack`, `end_ack` |
+| `sessions/{session_id}/controller_state/recording` | `start_position`, `start_fingerprint`, `latest_position`, `state_sequence`, `state_position`, `end_position`, `end_fingerprint`, `end_reason`, `start_ack`, `end_ack` |
+| `sessions/{session_id}/controller_states/{state_sequence}` | Private immutable `fingerprint` and status `ack` (`contract_version`, `session_id`, `operation: state`, `state_sequence`, `state`, `accepted_at`); retries recheck ownership/device scope. No direct client reads/writes. |
 | `controller_samples/{sample_id}` | `session_id`, `stream`, `fingerprint`: global immutable sample identity across sessions/streams |
 | `controller_batches/{batch_id}` | `fingerprint`, `ack`: immutable batch contents and original acknowledgment |
 | `membership_cleanup/{group_id}_{user_id}` | `job_id`, `status`: current cleanup lock (`pending`/`done`) |
@@ -315,4 +319,4 @@ See [account contract](controller-accounts.md) for authorization and signatures.
 | `controller_grants/{grantUUID}/session_slots/{sequence}` | Immutable `session_id`; positive decimal sequence document ID |
 | `controller_handoffs/{deviceUUID}_{nonceUUID}` | Requester `uid`, `fingerprint`, cached `claims` excluding upload token, `created_at` |
 
-`controller_state/recording` additionally stores optional `device_grant_id` and `device_session_sequence`. The composite handoff ID and decimal slot ID are intentional exceptions to UUID document naming. Grant secrets are reconstructed server-side from the signing key; only their hashes are stored. Assignment uses existing relationship queries, a single-field `auth_identities.user_id` lookup and direct document reads: no new composite index. Existing global deny rules cover all new paths.
+`controller_state/recording` additionally stores optional `device_grant_id` and `device_session_sequence`. The composite handoff ID, decimal slot ID and per-session status sequence ID are intentional exceptions to UUID document naming. Grant secrets are reconstructed server-side from the signing key; only their hashes are stored. Assignment uses existing relationship queries, a single-field `auth_identities.user_id` lookup and direct document reads: no new composite index. Existing global deny rules cover all new paths.

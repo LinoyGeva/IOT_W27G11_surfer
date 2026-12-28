@@ -9,7 +9,7 @@ data class UploadRequest(val id: String, val sessionId: String, val ownerId: Str
                          val kind: String, val payload: String) {
     val method get() = if (kind == "samples") "POST" else "PUT"
     val path get() = "/controller/sessions/$sessionId" + when (kind) {
-        "samples" -> "/samples"; "end" -> "/end"; else -> ""
+        "samples" -> "/samples"; "end" -> "/end"; "state" -> "/state"; else -> ""
     }
 }
 
@@ -29,7 +29,7 @@ class RecordingUploads(private val store: RecordingStore) {
             AND q.operation_id NOT IN (SELECT operation_id FROM recording_upload_items)
             AND q.session_id NOT IN (SELECT session_id FROM recording_uploads WHERE status='blocked')
             ${if (requireBinding) "AND q.session_id IN (SELECT session_id FROM recording_bindings)" else ""}
-            ORDER BY q.sequence LIMIT 1""", ownerId)
+            ORDER BY CASE q.kind WHEN 'start' THEN 0 WHEN 'state' THEN 1 ELSE 2 END, q.sequence LIMIT 1""", ownerId)
         if (rows.isEmpty()) return@transaction null
         val first = rows.single()
         val session = first[1]!!
@@ -37,7 +37,7 @@ class RecordingUploads(private val store: RecordingStore) {
         val ids = mutableListOf<String>()
         val id: String
         val payload: String
-        if (kind in listOf("start", "end")) {
+        if (kind in listOf("start", "state", "end")) {
             id = first[0]!!; payload = first[3]!!; ids += id
         } else {
             id = UUID.randomUUID().toString()
@@ -57,7 +57,7 @@ class RecordingUploads(private val store: RecordingStore) {
             check(ids.isNotEmpty()) { "Local sample exceeds the request budget; data retained" }
             payload = batch.toString()
         }
-        val request = UploadRequest(id, session, ownerId, if (kind in listOf("start", "end")) kind else "samples", payload)
+        val request = UploadRequest(id, session, ownerId, if (kind in listOf("start", "state", "end")) kind else "samples", payload)
         db.execute("INSERT INTO recording_uploads(id,session_id,owner_id,kind,payload,status) VALUES (?,?,?,?,?,'pending')",
             id, session, ownerId, request.kind, payload)
         ids.forEach { db.execute("INSERT INTO recording_upload_items(operation_id,request_id) VALUES (?,?)", it, id) }
@@ -79,7 +79,7 @@ class RecordingUploads(private val store: RecordingStore) {
             }
             db.execute("DELETE FROM recording_upload_items WHERE request_id=?", request.id)
             items.forEach { db.execute("DELETE FROM recording_outbox WHERE operation_id=?", it[0]) }
-            val samples = items.filter { it[1] !in listOf("start", "end") }
+            val samples = items.filter { it[1] !in listOf("start", "state", "end") }
             db.execute("UPDATE recording_usage SET samples=samples-?,bytes=bytes-? WHERE id=1",
                 samples.size, samples.sumOf { it[2]!!.toLong() })
             db.execute("DELETE FROM recording_uploads WHERE id=?", request.id)
@@ -141,7 +141,11 @@ object UploadReceipts {
         val receipt = JSONObject(text)
         check(receipt.get("contract_version") == 1 && receipt.get("session_id") == request.sessionId)
         Instant.parse(receipt.getString("accepted_at"))
-        if (request.kind != "samples") {
+        if (request.kind == "state") {
+            val body = JSONObject(request.payload)
+            check(receipt.keys().asSequence().toSet() == setOf("contract_version", "session_id", "operation", "accepted_at", "state_sequence", "state"))
+            check(receipt.getString("operation") == "state" && receipt.get("state_sequence") == body.get("state_sequence") && receipt.get("state") == body.get("state"))
+        } else if (request.kind != "samples") {
             check(receipt.keys().asSequence().toSet() == setOf("contract_version", "session_id", "operation", "accepted_at"))
             check(receipt.get("operation") == request.kind)
         } else {

@@ -28,7 +28,31 @@
         "contract_version": {"const": 1},
         "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
         "started_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"},
-        "time_quality": {"$ref": "dashboard.schema.json#/$defs/RecordingTimeQuality"}
+        "time_quality": {"$ref": "dashboard.schema.json#/$defs/RecordingTimeQuality"},
+        "state_tracking": {"const": true}
+      }
+    },
+    "SessionState": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contract_version", "session_id", "state_sequence", "state", "changed_at"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "state_sequence": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "state": {"enum": ["recording", "paused"]},
+        "changed_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"}
+      }
+    },
+    "SessionStateAck": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contract_version", "session_id", "operation", "state_sequence", "state", "accepted_at"],
+      "properties": {
+        "contract_version": {"const": 1},
+        "session_id": {"$ref": "dashboard.schema.json#/$defs/Uuid"},
+        "operation": {"const": "state"},
+        "state_sequence": {"type": "integer", "minimum": 1, "maximum": 1000000000},
+        "state": {"enum": ["recording", "paused"]},
+        "accepted_at": {"$ref": "dashboard.schema.json#/$defs/Timestamp"}
       }
     },
     "SessionEnd": {

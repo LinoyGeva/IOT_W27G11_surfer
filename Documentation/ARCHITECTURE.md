@@ -39,8 +39,9 @@ All four folders belong to one Android application. Device code emits readings a
 Sensor exploration lives separately in `sensor_understanding/<device_name>/`:
 bench receivers, packet investigation and hardware observations. For a future
 device, add that investigation folder and its eventual adapter directly under
-`raspberry_pi_hub/<device_name>/`. Implementation unit tests belong to the
-production module's configured test source sets, not the sensor investigations.
+`raspberry_pi_hub/<device_name>/`. Implementation unit tests belong to the production module's configured test
+source sets, not the sensor investigations. The button tests requested under
+`Unit Tests/session_button/` are registered in the hub module's test source set.
 No extra package hierarchy is needed in the repository layout.
 
 The Flutter web dashboard for coaches, surfers and administrators lives

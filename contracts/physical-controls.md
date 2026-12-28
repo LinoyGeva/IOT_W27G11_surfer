@@ -171,7 +171,9 @@ the wake lease; sensor/session handling continues through existing controls.
 
 ## Local evidence and physical acceptance (2026-12-28)
 
-The JVM suite discovers 141 tests, with one optional integration test skipped and
+The button unit tests now live under [Unit Tests/session_button](<../Unit Tests/session_button/>),
+registered by the hub Gradle test source set; the actual GPIO check remains an
+Android instrumentation test. The original button checkpoint JVM suite discovers 141 tests, with one optional integration test skipped and
 zero failures/errors; debug, release and Android test APK builds pass. Synthetic
 checks cover bounce, configurable duration/default debounce, long-release
 consumption, held startup/reset, account changes, cross-source collisions,

@@ -154,6 +154,10 @@ export function createApp() {
       validate("Empty", req.query);
       return controller.end(identity, uuid(req.params.id), req.body);
     });
+    route("put", "/controller/sessions/:id/state", async (req, identity) => {
+      validate("Empty", req.query);
+      return controller.captureState(identity, uuid(req.params.id), req.body);
+    });
     route("post", "/controller/sessions/:id/samples", async (req, identity) => {
       validate("Empty", req.query);
       return controller.acceptSamples(identity, uuid(req.params.id), req.body);

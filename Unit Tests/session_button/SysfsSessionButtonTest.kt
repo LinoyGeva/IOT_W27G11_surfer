@@ -5,7 +5,7 @@ import org.junit.Test
 import java.nio.file.Files
 import java.io.File
 
-/** Synthetic filesystem, not physical GPIO evidence. */
+/** Button input unit tests: synthetic filesystem, not physical GPIO evidence. */
 class SysfsSessionButtonTest {
     @Test fun resolvesKernelBaseAndReadsOnlyTheConfiguredInput() {
         val root = Files.createTempDirectory("synthetic-gpio").toFile()

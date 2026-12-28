@@ -36,6 +36,10 @@ class RecordingStore(internal val database: RecordingDatabase,
         // Additive migration: existing session payloads and retry receipts remain untouched.
         if (database.query("PRAGMA table_info(recordings)").none { it[1] == "time_quality" })
             database.execute("ALTER TABLE recordings ADD COLUMN time_quality TEXT")
+        val columns = database.query("PRAGMA table_info(recordings)").map { it[1] }
+        for ((name, definition) in listOf("state_sequence" to "INTEGER NOT NULL DEFAULT 0",
+            "recording_state" to "TEXT NOT NULL DEFAULT 'recording'", "state_changed_at" to "TEXT"))
+            if (name !in columns) database.execute("ALTER TABLE recordings ADD COLUMN $name $definition")
         database.execute("""CREATE TABLE IF NOT EXISTS recording_outbox (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT UNIQUE NOT NULL,
             session_id TEXT NOT NULL REFERENCES recordings(session_id), kind TEXT NOT NULL,
@@ -69,11 +73,28 @@ class RecordingStore(internal val database: RecordingDatabase,
                 database.execute("INSERT INTO recording_bindings(session_id,grant_id,sequence) VALUES (?,?,?)", session.sessionId, grantId, sequence)
             }
             val payload = JSONObject().put("contract_version", 1)
-                .put("session_id", session.sessionId).put("started_at", at.toString())
+                .put("session_id", session.sessionId).put("started_at", at.toString()).put("state_tracking", true)
             timeQuality?.let { payload.put("time_quality", it.wireValue) }
             enqueue(session.sessionId, "start", payload.toString())
         }
         return session
+    }
+
+    /** Keep the latest unsent state; already prepared HTTP bodies remain immutable across retries. */
+    @Synchronized fun captureState(sessionId: String, state: String, at: Instant) = database.transaction {
+        require(state in listOf("recording", "paused"))
+        val row = database.query("SELECT started_at,ended_at,state_sequence,recording_state,state_changed_at FROM recordings WHERE session_id=?", sessionId).single()
+        check(row[1] == null) { "Recording is closed" }
+        require(!at.isBefore(Instant.parse(row[4] ?: row[0]))) { "Status predates capture state" }
+        if (row[3] != state) {
+            val sequence = row[2]!!.toLong() + 1
+            check(sequence <= 1_000_000_000) { "Capture status sequence limit reached" }
+            database.execute("UPDATE recordings SET state_sequence=?,recording_state=?,state_changed_at=? WHERE session_id=?",
+                sequence, state, at.toString(), sessionId)
+            discardUnsentState(sessionId)
+            enqueue(sessionId, "state", JSONObject().put("contract_version", 1).put("session_id", sessionId)
+                .put("state_sequence", sequence).put("state", state).put("changed_at", at.toString()).toString())
+        }
     }
 
     @Synchronized fun append(session: LocalRecording, stream: String, receivedAt: Instant, fields: Map<String, Any?>): String {
@@ -109,25 +130,25 @@ class RecordingStore(internal val database: RecordingDatabase,
 
     @Synchronized fun stop(sessionId: String, at: Instant, reason: String = "user_stop") = database.transaction {
         require(reason in listOf("user_stop", "process_interrupted", "storage_error"))
-        val saved = database.query("SELECT started_at,ended_at,latest_at,end_reason FROM recordings WHERE session_id=?", sessionId).single()
+        val saved = database.query("SELECT started_at,ended_at,latest_at,end_reason,state_changed_at FROM recordings WHERE session_id=?", sessionId).single()
         if (saved[1] != null) {
             check(Instant.parse(saved[1]) == at && saved[3] == reason) { "Recording end is immutable" }
         } else {
-            require(!at.isBefore(Instant.parse(saved[2] ?: saved[0]))) { "End precedes durable capture" }
+            require(!at.isBefore(latestBoundary(saved[0], saved[2], saved[4]))) { "End precedes durable capture" }
             closeRecording(sessionId, at, reason)
         }
     }
 
     /** Runs once on worker startup; never silently resumes capture. */
     @Synchronized fun recover(): Int = database.transaction {
-        val interrupted = database.query("SELECT session_id,started_at,latest_at FROM recordings WHERE ended_at IS NULL")
-        interrupted.forEach { row -> closeRecording(row[0]!!, Instant.parse(row[2] ?: row[1]), "process_interrupted") }
+        val interrupted = database.query("SELECT session_id,started_at,latest_at,state_changed_at FROM recordings WHERE ended_at IS NULL")
+        interrupted.forEach { row -> closeRecording(row[0]!!, latestBoundary(row[1], row[2], row[3]), "process_interrupted") }
         interrupted.size
     }
 
     @Synchronized fun failRecording(sessionId: String) = database.transaction {
-        val row = database.query("SELECT started_at,ended_at,latest_at FROM recordings WHERE session_id=?", sessionId).single()
-        if (row[1] == null) closeRecording(sessionId, Instant.parse(row[2] ?: row[0]), "storage_error")
+        val row = database.query("SELECT started_at,ended_at,latest_at,state_changed_at FROM recordings WHERE session_id=?", sessionId).single()
+        if (row[1] == null) closeRecording(sessionId, latestBoundary(row[0], row[2], row[3]), "storage_error")
     }
 
     @Synchronized fun pending(limit: Int = 100): List<PendingRecord> {
@@ -151,10 +172,14 @@ class RecordingStore(internal val database: RecordingDatabase,
         .firstOrNull()?.let { RecordingBinding(it[0]!!, it[1]!!.toLong()) }
 
     private fun closeRecording(id: String, at: Instant, reason: String) {
-        database.execute("UPDATE recordings SET ended_at=?,end_reason=? WHERE session_id=?", at.toString(), reason, id)
+        database.execute("UPDATE recordings SET ended_at=?,end_reason=?,recording_state='ended',state_changed_at=? WHERE session_id=?", at.toString(), reason, at.toString(), id)
+        discardUnsentState(id) // Final end supersedes unsent pause/resume notices.
         enqueue(id, "end", JSONObject().put("contract_version", 1).put("session_id", id)
             .put("ended_at", at.toString()).put("reason", reason).toString())
     }
+    private fun latestBoundary(vararg values: String?): Instant = values.filterNotNull().map(Instant::parse).max()
+    private fun discardUnsentState(id: String) = database.execute("""DELETE FROM recording_outbox WHERE session_id=? AND kind='state'
+        AND operation_id NOT IN (SELECT operation_id FROM recording_upload_items)""", id)
     private fun enqueue(sessionId: String, kind: String, payload: String,
                         operationId: String = UUID.randomUUID().toString(), bytes: Int = 0) {
         database.execute("INSERT INTO recording_outbox(operation_id,session_id,kind,payload,sample_bytes) VALUES (?,?,?,?,?)",

@@ -63,9 +63,17 @@ class RecordingWorker(private val open: () -> RecordingStore,
 
     override fun pause(sessionId: String, done: (Result<Unit>) -> Unit) {
         acceptingId = null
+        val pausedAt = monotonicClock()
         executor.execute {
             // Already accepted samples drain first. Pause does not finalize the session.
-            val result = runCatching { check(active?.sessionId == sessionId) { fault ?: "No session to pause" } }
+            val result = runCatching {
+                val session = active
+                check(session?.sessionId == sessionId) { fault ?: "No session to pause" }
+                store!!.captureState(sessionId, "paused", receptionTime(session!!, pausedAt))
+                if (session.mode == RecordingMode.LIVE) runCatching { onPending() }
+                Unit
+            }
+            if (result.isFailure) fail("Unable to persist pause; local data is retained for recovery.")
             dispatch { done(result) }
         }
     }
@@ -76,8 +84,10 @@ class RecordingWorker(private val open: () -> RecordingStore,
             val result = runCatching {
                 check(fault == null && active?.sessionId == sessionId) { fault ?: "No session to resume" }
                 requireSpace()
+                store!!.captureState(sessionId, "recording", receptionTime(active!!, resumedAt))
                 acceptingAfterNanos = resumedAt
                 acceptingId = sessionId
+                if (active!!.mode == RecordingMode.LIVE) runCatching { onPending() }
             }
             if (result.isFailure) fail("Unable to resume recording; local data is retained for recovery.")
             dispatch { done(result) }

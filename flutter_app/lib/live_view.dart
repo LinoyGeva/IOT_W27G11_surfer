@@ -9,6 +9,7 @@ import 'layout_surface.dart';
 import 'live_store.dart';
 import 'preferences.dart';
 import 'session_browser.dart';
+import 'session_recording_status.dart';
 import 'telemetry_widgets.dart';
 import 'telemetry_status.dart';
 
@@ -234,6 +235,15 @@ class _LiveViewState extends State<LiveView> {
           Text(
             '${store.frozen ? 'Frozen at' : 'Last synchronized'}: ${formatTime(store.display!['as_of'] as String, timezone)}',
           ),
+        // Keep controller status current even when the user freezes chart values.
+        for (final item
+            in (store.snapshot?['items'] as List? ?? []).cast<Json>())
+          if (item['latest'] != null)
+            SessionRecordingStatus(
+              session: item['metadata']['session'] as Json,
+              name: name(item),
+              timezone: timezone,
+            ),
         for (final item in items)
           if (sessionTimeNotice(item['metadata']['session'] as Json) != null)
             Text(

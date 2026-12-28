@@ -3721,3 +3721,152 @@ test("global admin reads include ungrouped and other-group sessions, telemetry a
     await reader.cancel();
   }
 });
+
+const captureStatus = (
+  id,
+  sequence,
+  state = "paused",
+  changed_at = "2026-12-13T08:00:05Z",
+) => ({
+  contract_version: 1,
+  session_id: id,
+  state_sequence: sequence,
+  state,
+  changed_at,
+});
+test("controller pause/resume reaches coach metadata without ending or refreshing telemetry", async () => {
+  const owner = await account(),
+    coach = await account("coach"),
+    outsider = await account("coach");
+  const g = await group(coach);
+  await approve(coach, owner, g.group_id);
+  const id = randomUUID(),
+    start = {
+      contract_version: 1,
+      session_id: id,
+      started_at: "2026-12-13T08:00:00Z",
+      state_tracking: true,
+    };
+  await api(owner, "PUT", controllerPath(id), start);
+  let view = await api(coach, "GET", `/sessions/${id}`);
+  assert.equal(view.session.recording_state, "recording");
+  const pause = captureStatus(id, 1),
+    ack = await api(owner, "PUT", controllerPath(id, "/state"), pause);
+  validate("controller/SessionStateAck", ack);
+  const snapshot = await api(coach, "GET", `/live/snapshot?session_ids=${id}`);
+  view = snapshot.items[0].metadata;
+  validate("SessionMetadata", view);
+  assert.equal(view.session.recording_state, "paused");
+  assert.equal(view.session.ended_at, null);
+  assert.equal(view.session.last_received_at, null);
+  assert.ok(view.session.recording_state_uploaded_at);
+  assert.deepEqual(
+    await api(owner, "PUT", controllerPath(id, "/state"), pause),
+    ack,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    { ...pause, state: "recording" },
+    409,
+  );
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T08:00:04Z"),
+  );
+  await api(owner, "PUT", controllerPath(id), start); // Start retry never resets Paused.
+  assert.equal(
+    (await api(coach, "GET", `/sessions/${id}`)).session.recording_state,
+    "paused",
+  );
+  const received = (await db.doc(`sessions/${id}`).get()).get(
+    "last_received_at",
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 2, "recording", "2026-12-13T08:00:08Z"),
+  );
+  await api(owner, "PUT", controllerPath(id, "/state"), pause); // Older retry cannot regress Resume.
+  assert.equal(
+    (await api(coach, "GET", `/sessions/${id}`)).session.recording_state,
+    "recording",
+  );
+  assert.ok(
+    (await db.doc(`sessions/${id}`).get())
+      .get("last_received_at")
+      .isEqual(received),
+  );
+  await api(outsider, "GET", `/sessions/${id}`, undefined, 404);
+  await api(null, "PUT", controllerPath(id, "/state"), pause, 401);
+  await api(coach, "PUT", controllerPath(id, "/state"), pause, 403);
+  const other = await account();
+  await api(other, "PUT", controllerPath(id, "/state"), pause, 404);
+  const direct = await fetch(
+    `http://127.0.0.1:8180/v1/projects/${project}/databases/(default)/documents/sessions/${id}/controller_states/1`,
+    { headers: { Authorization: `Bearer ${owner.token}` } },
+  );
+  assert.equal(direct.status, 403);
+});
+
+test("buffered status is monotonic, retry-safe and never reopens an ended session", async () => {
+  const owner = await account(),
+    { id } = await controllerStart(owner);
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get()).get("recording_state"),
+    "unknown",
+  );
+  const latest = captureStatus(id, 4, "recording", "2026-12-13T08:00:20Z");
+  await api(owner, "PUT", controllerPath(id, "/state"), latest);
+  await api(owner, "PUT", controllerPath(id, "/state"), captureStatus(id, 1));
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get()).get("recording_state"),
+    "recording",
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 5, "paused", "2026-12-13T08:00:10Z"),
+    422,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/end"),
+    controllerEnd(id, "2026-12-13T08:00:15Z"),
+    422,
+  );
+  await api(owner, "PUT", controllerPath(id, "/end"), controllerEnd(id));
+  const ended = (await db.doc(`sessions/${id}`).get()).data();
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 3, "paused", "2026-12-13T08:00:15Z"),
+  );
+  await api(owner, "PUT", controllerPath(id, "/state"), latest);
+  const after = (await db.doc(`sessions/${id}`).get()).data();
+  assert.equal(after.recording_state, "ended");
+  assert.ok(
+    after.recording_state_uploaded_at.isEqual(
+      ended.recording_state_uploaded_at,
+    ),
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 6, "paused", "2026-12-13T08:02:00Z"),
+    422,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    { ...latest, state_sequence: 0 },
+    422,
+  );
+});

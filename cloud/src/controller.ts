@@ -20,6 +20,14 @@ type Start = {
   session_id: string;
   started_at: string;
   time_quality?: "network_calibrated" | "device_unverified" | "unknown";
+  state_tracking?: true;
+};
+type CaptureState = {
+  contract_version: 1;
+  session_id: string;
+  state_sequence: number;
+  state: "recording" | "paused";
+  changed_at: string;
 };
 type End = {
   contract_version: 1;
@@ -88,7 +96,11 @@ const same = (condition: unknown) =>
     "CONTROLLER_ID_CONFLICT",
     "This ID already identifies different content. Preserve the local data for review.",
   );
-function input(name: string, id: string, body: Start | End | Batch) {
+function input(
+  name: string,
+  id: string,
+  body: Start | End | Batch | CaptureState,
+) {
   validate(`controller/${name}`, body);
   requireCondition(
     body.session_id === id,
@@ -162,6 +174,11 @@ export async function start(identity: Identity, id: string, body: Start) {
     });
     tx.update(db.doc(`sessions/${id}`), {
       time_quality: body.time_quality ?? "unknown",
+      recording_state: body.state_tracking ? "recording" : "unknown",
+      recording_state_changed_at: body.state_tracking ? stored(at) : null,
+      recording_state_uploaded_at: body.state_tracking
+        ? FieldValue.serverTimestamp()
+        : null,
     });
     tx.create(stateRef(id), {
       ...(scope
@@ -173,6 +190,8 @@ export async function start(identity: Identity, id: string, body: Start) {
       start_position: at,
       start_fingerprint: hash,
       latest_position: null,
+      state_sequence: 0,
+      state_position: at,
       end_position: null,
       end_fingerprint: null,
       end_reason: null,
@@ -200,6 +219,8 @@ export async function end(identity: Identity, id: string, body: End) {
     }
     requireCondition(
       compare(at, state.get("start_position")) >= 0 &&
+        (!state.get("state_position") ||
+          compare(at, state.get("state_position")) >= 0) &&
         (!state.get("latest_position") ||
           compare(at, state.get("latest_position")) >= 0),
       422,
@@ -207,7 +228,12 @@ export async function end(identity: Identity, id: string, body: End) {
       "The end cannot precede the start or an accepted sample.",
     );
     same(session.get("ended_at") === null);
-    tx.update(session.ref, { ended_at: stored(at) });
+    tx.update(session.ref, {
+      ended_at: stored(at),
+      recording_state: "ended",
+      recording_state_changed_at: stored(at),
+      recording_state_uploaded_at: FieldValue.serverTimestamp(),
+    });
     tx.update(state.ref, {
       end_position: at,
       end_fingerprint: hash,
@@ -221,6 +247,66 @@ export async function end(identity: Identity, id: string, body: End) {
     });
   });
   return (await stateRef(id).get()).get("end_ack");
+}
+export async function captureState(
+  identity: Identity,
+  id: string,
+  body: CaptureState,
+) {
+  input("SessionState", id, body);
+  const at = point(body.changed_at);
+  const hash = fingerprint({ ...body, changed_at: at });
+  const receiptRef = db.doc(
+    `sessions/${id}/controller_states/${body.state_sequence}`,
+  );
+  await db.runTransaction(async (tx) => {
+    const { session, state } = await owned(identity, id, tx);
+    const receipt = await tx.get(receiptRef);
+    if (receipt.exists) {
+      same(receipt.get("fingerprint") === hash);
+      return;
+    }
+    const previous = state.get("state_sequence") ?? 0;
+    const previousAt =
+      state.get("state_position") ?? state.get("start_position");
+    same(body.state_sequence !== previous);
+    requireCondition(
+      compare(at, state.get("start_position")) >= 0 &&
+        (!state.get("end_position") ||
+          compare(at, state.get("end_position")) <= 0) &&
+        (body.state_sequence > previous
+          ? compare(at, previousAt) >= 0
+          : compare(at, previousAt) <= 0),
+      422,
+      "INVALID_STATE_TIME",
+      "Capture status must follow the session's original capture order.",
+    );
+    if (body.state_sequence > previous) {
+      tx.update(state.ref, {
+        state_sequence: body.state_sequence,
+        state_position: at,
+      });
+      // Buffered/late pause or resume must never reopen a completed session.
+      if (session.get("ended_at") === null)
+        tx.update(session.ref, {
+          recording_state: body.state,
+          recording_state_changed_at: stored(at),
+          recording_state_uploaded_at: FieldValue.serverTimestamp(),
+        });
+    }
+    tx.create(receiptRef, {
+      fingerprint: hash,
+      ack: {
+        contract_version: 1,
+        session_id: id,
+        operation: "state",
+        state_sequence: body.state_sequence,
+        state: body.state,
+        accepted_at: FieldValue.serverTimestamp(),
+      },
+    });
+  });
+  return (await receiptRef.get()).get("ack");
 }
 export async function acceptSamples(
   identity: Identity,

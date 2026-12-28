@@ -7,6 +7,7 @@ import 'api.dart';
 import 'format_time.dart';
 import 'preferences.dart';
 import 'session_browser.dart';
+import 'session_recording_status.dart';
 import 'admin_session_groups.dart';
 import 'ui.dart';
 import 'live_view.dart';
@@ -195,7 +196,7 @@ class _SessionsPageState extends State<SessionsPage> {
             time('Ended', session['ended_at']),
             if (widget.mode == 'live') ...[
               Text(
-                'Recording: open · uploads: ${view['upload_health'] == 'never' ? 'none received' : view['upload_health']}',
+                '${recordingStateLabel(session)} · uploads: ${view['upload_health'] == 'never' ? 'none received' : view['upload_health']}',
               ),
               time('Last accepted upload', session['last_received_at']),
             ],

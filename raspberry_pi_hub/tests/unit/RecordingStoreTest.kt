@@ -237,7 +237,7 @@ class RecordingStoreTest {
         worker.capture(session.sessionId, "heart_rate", hr, 101)
         mono.set(200)
         control { worker.pause(session.sessionId, it) }
-        assertEquals(listOf("start", "heart_rate"), worker.storeForSync()!!.pending().map { it.kind })
+        assertEquals(listOf("start", "heart_rate", "state"), worker.storeForSync()!!.pending().map { it.kind })
         worker.capture(session.sessionId, "heart_rate", hr, 201)
         configuredOwner = "00000000-0000-4000-8000-000000000902"
         mono.set(300)

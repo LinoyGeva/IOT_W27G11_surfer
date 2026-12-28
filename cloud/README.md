@@ -195,9 +195,10 @@ client can recover an interrupted registration.
 | `GET /logs` | Admin-only live, catch-up or historical pages with filters |
 | `GET /logs/{id}` | Admin-only details, including logs without a session |
 | `GET /logs/events` | Header-authenticated admin invalidations with current-role checks |
-| `PUT /controller/sessions/{id}` | Demo emulators only: verified surfer starts its own immutable session |
-| `PUT /controller/sessions/{id}/end` | Demo emulators only: owner closes capture; buffered uploads remain valid |
-| `POST /controller/sessions/{id}/samples` | Demo emulators only: atomic stream batch with durable acknowledgment |
+| `PUT /controller/sessions/{id}` | Verified controller starts its own immutable session; demo emulators or explicitly configured online project |
+| `PUT /controller/sessions/{id}/end` | Verified controller closes capture; buffered uploads remain valid |
+| `PUT /controller/sessions/{id}/state` | Controller-scoped durable pause/resume; sequence-bound retries and last-confirmed metadata; demo emulators and explicitly configured online project |
+| `POST /controller/sessions/{id}/samples` | Verified controller atomic stream batch with durable acknowledgment |
 
 Browser lists return `items` and `next_cursor`; default page size is 50, maximum
 100. Raw telemetry has its own page limits, described below.

@@ -189,7 +189,7 @@ android {
             kotlin.directories.apply { clear(); addAll(listOf("main", "maverick", "garmin_hrm", "vakaros_atlas")) }
             res.directories.apply { clear(); add("main/res") }
         }
-        getByName("test").kotlin.directories.apply { clear(); add("tests/unit") }
+        getByName("test").kotlin.directories.apply { clear(); addAll(listOf("tests/unit", "../Unit Tests/session_button")) }
         getByName("androidTest").kotlin.directories.apply { clear(); add("tests/android") }
         getByName("debug") {
             manifest.srcFile("tests/appearance/AndroidManifest.xml")

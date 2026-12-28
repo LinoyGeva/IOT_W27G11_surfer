@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
 
-/** Synthetic button levels and sensor packets. No physical GPIO or cloud delivery claim. */
+/** Button unit tests: synthetic levels/samples, not physical GPIO or cloud evidence. */
 class PhysicalControlsTest {
     private val config = PhysicalControlsConfig(debounceMillis = 35)
     private fun SessionButton.arm() { sample(true, 0); assertTrue(sample(true, 40).isEmpty()) }

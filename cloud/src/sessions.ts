@@ -32,6 +32,9 @@ type Session = {
   display_name: string | null;
   sharing_revision: number;
   time_quality?: string;
+  recording_state?: string;
+  recording_state_changed_at?: Timestamp | null;
+  recording_state_uploaded_at?: Timestamp | null;
 };
 const RECENT_MS = 5000;
 
@@ -220,7 +223,16 @@ async function metadata(
   const received = session.last_received_at?.toMillis();
   const age = received === undefined ? null : Date.now() - received;
   return {
-    session: { ...session, time_quality: session.time_quality ?? "unknown" },
+    session: {
+      ...session,
+      time_quality: session.time_quality ?? "unknown",
+      recording_state:
+        session.ended_at !== null
+          ? "ended"
+          : (session.recording_state ?? "unknown"),
+      recording_state_changed_at: session.recording_state_changed_at ?? null,
+      recording_state_uploaded_at: session.recording_state_uploaded_at ?? null,
+    },
     owner: owner.user,
     matching_groups: ids.map((id) => ({
       group_id: id,
