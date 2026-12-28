@@ -406,3 +406,7 @@ equipment coexistence are pending. So are
 automatic surfer enrollment, remote sensor selection/session controls, production
 headless authorization and independent multi-owner backlog upload. QR/custom
 names remain deferred; no extra Linux process is introduced.
+
+## Local user-visible diagnostics requirement
+
+Safe current-operation error codes already travel over the protected BLE setup channel without Pi Wi-Fi. The [logging catalogue](logging.md#required-offline-bluetooth-diagnostics) defines the planned current-health summary and bounded, lease-scoped diagnostic history for surfers, coaches and admins using Connect a device. It owns visibility/redaction and recovery requirements. The paginated history extension is not implemented yet; full cloud/admin logs must not be exposed through public device info or an unbounded State payload.

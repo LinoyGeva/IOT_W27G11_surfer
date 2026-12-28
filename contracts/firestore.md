@@ -222,7 +222,7 @@ and [log registry](logs.json).
 `context`, and nullable `stack_trace`. Both time fields are native Timestamps:
 event time versus first server acceptance time. Application audit writes use
 producer `dashboard-api`, level `INFO`, component `OTHER` and record the original
-component/actor in context. Logs are readable only by admins.
+component/actor in context. Persisted cloud logs are readable only by admins. The planned [user-safe BLE diagnostics](logging.md#required-offline-bluetooth-diagnostics) are a separate scoped projection for the phone setting up the Pi, not access to this collection.
 
 The internal trusted `acceptLog` helper validates/sanitizes input, normalizes
 unknown levels/components to `UNKNOWN`/`OTHER` while retaining their original
