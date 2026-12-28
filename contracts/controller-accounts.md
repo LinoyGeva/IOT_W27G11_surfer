@@ -72,6 +72,12 @@ badge, as required. This checks assigning the already-connected surfer on one
 Pi; it does not establish different-owner handover, coach live-view rendering or
 sequential setup of multiple physical Pis.
 
-The project had no admin profiles at this checkpoint. The user chose to create a
-separate account themselves rather than a synthetic live admin. No admin account
-was created or promoted. Admin physical acceptance awaits that verified account.
+The coach account remains a coach. A separate synthetic administrator fixture
+was subsequently provisioned in the real project on explicit user request through
+the trusted production admin script with matching project confirmation. Its email
+verification flag was set administratively for testing; this is not evidence of
+mailbox ownership verification. Normal Firebase sign-in and backend /me confirmed
+admin/verified status, and the admin-only assignment directory returned the
+project's surfer without requiring group membership. Fixture credentials remain
+outside Git. Admin phone-to-Pi acceptance is pending; secure or remove the live
+fixture after testing.
