@@ -1,8 +1,12 @@
 # Phone-managed Pi setup — interface proposal
 
-**Status: draft for user review. Not implemented.** This file owns the proposed
-setup experience and its acceptance criteria. It does not replace the implemented
-[controller contract](../contracts/controller-integration.md),
+**Status: planning reference; implementation has progressed beyond this draft.**
+This file preserves the proposed setup experience, accepted planning decisions
+and acceptance criteria. Current implemented behavior is documented in the
+[Wi-Fi provisioning](../contracts/wifi-provisioning.md),
+[equipment setup](../contracts/phone-equipment.md) and
+[account handover](../contracts/controller-accounts.md) contracts. It does not
+replace those contracts, the [controller contract](../contracts/controller-integration.md),
 [database design](../contracts/firestore.md), or sensor packet specifications.
 
 ## 1. Agreed direction
@@ -10,6 +14,9 @@ setup experience and its acceptance criteria. It does not replace the implemente
 - Add **Connect a device** to the signed-in surfer dashboard menu.
 - First release: **Android phone, Chrome browser, existing HTTPS dashboard**.
   Do not require a separate installed phone app for this release.
+- Start implementation with **BLE Wi-Fi provisioning**. QR labels and custom
+  preassigned device names are deferred. This changes implementation order,
+  not the final equipment-first setup sequence or the ability to skip Wi-Fi.
 - Phone → Pi uses **BLE**. Pi → glasses, Atlas and HR band uses the existing
   Pi Bluetooth adapters. The phone does not become a sensor receiver or relay
   their telemetry during recording.
@@ -112,23 +119,40 @@ statuses. A connected phone must never make the UI claim live upload is availabl
    an unrestricted automatic background scan or promise a custom Pi scan list.
 3. Show connecting progress, then the Pi's stable product identity and friendly
    name. BLE address/name alone is not a trusted identity.
-4. On first use, verify physical possession using a proposed setup QR/code
-   printed on the Pi enclosure. It is a product commissioning credential,
-   unrelated to Android/ADB wireless-debugging codes. Remember authorization
-   for later visits; do not repeat first-use setup every time.
+4. Apply the approved commissioning authorization before accepting sensitive
+   commands. QR labels are a later enhancement, not a prerequisite for the first
+   BLE discovery/status prototype. The authenticated channel for real Wi-Fi
+   credentials must still pass the first milestone's security/OS feasibility check.
 5. Automatically obtain the current verified surfer from backend `/me` and
    authorize its application UUID on this Pi. Display the surfer's name and a
    confirmed result, without displaying or editing UUIDs.
 6. Enable **Continue** only after the Pi confirms the account binding.
 
-**What the proposed QR/code means:** imagine two nearby Pis called AV-042 and
+**Later QR enhancement, deferred from the initial milestone:** imagine two nearby Pis called AV-042 and
 AV-043. Each has its own setup label on the enclosure. Scan the label on the Pi
 you are holding, or enter its private setup code on the phone. This identifies
 and authorizes the correct physical Pi without clicking a confirmation on its
-screen. It is not Wi-Fi setup, a surfer UUID, or an ADB pairing code. The exact
-label/code method is still awaiting user approval; it has not been selected
-merely by including this explanation. A different secure possession check can
-be chosen if a printed label is undesirable.
+screen. It is not Wi-Fi setup, a surfer UUID, or an ADB pairing code. The user
+approved the printed QR approach; its provisioning protocol remains to be specified.
+Do not require a QR scanner, label printing or custom device pre-naming to begin
+the BLE provisioning milestone. First discovery uses the setup service UUID and
+the Pi's existing system Bluetooth name where available. A system name helps
+selection but is not an authorization credential; a missing name must not break
+service-based discovery.
+
+The AeroVision QR is created by our provisioning process for each Pi; do not
+assume the hardware already includes a usable AeroVision setup label. Assign a
+stable hub ID and unique setup credential, securely provision the matching
+device-side information, then print the label for that Pi's enclosure. An
+existing manufacturer/serial label is not automatically a setup credential.
+No QR-generation/provisioning tool is implemented by this proposal.
+
+Scan the QR inside the dashboard, with a manual setup-code fallback. QR data
+must not contain a surfer UUID, Firebase login tokens, administrator credentials
+or Wi-Fi passwords, and its private setup material must not enter URLs/browser
+history, logs or Git. Do not share one setup credential across multiple Pis.
+Keep ordinary reconnection and surfer handover separate from label creation;
+reset/replacement and credential rotation need an explicit recovery procedure.
 
 Empty/error states have a local **Try again** action: Bluetooth off, browser
 permission denied, no Pi found, connection timeout, incompatible hub version,
@@ -483,10 +507,81 @@ without requiring continuous phone background execution.
 
 Each phase gets a separate commit and user review before continuing.
 
-1. **Feasibility and interface contract:** prove Android Chrome ↔ Pi advertising/
-   GATT, simultaneous equipment connections, secure account handoff with Pi
-   offline, and headless Wi-Fi/first pairing on the chosen Android image. Record
-   explicit blockers; do not call a simulated result hardware verification.
+### First milestone — BLE Wi-Fi provisioning
+
+Use [Provision-BLE's architecture](https://forums.raspberrypi.com/viewtopic.php?t=396702)
+and [repository](https://github.com/ragabone/provision-ble) as references. Its
+target is Raspberry Pi OS with BlueZ/GLib and NetworkManager. Our Pi runs Android
+directly, so the equivalent belongs in the hub's Android service/GATT and Wi-Fi
+adapters. Do not introduce a Linux daemon, NetworkManager, a bridge, SSH or
+screen sharing as runtime dependencies. This is an architecture reference,
+not a claim that the upstream daemon is installed, security-reviewed or runnable
+on our Android image. The repository README and release descriptions report
+different milestone coverage; verify any reused component rather than assuming
+the release's Wi-Fi functionality exists in every checkout.
+
+The first observable flow is:
+
+```text
+Power Pi with no saved Wi-Fi
+  → Pi advertises setup service independently of internet
+  → Android Chrome: Connect a device → Find Pi
+  → Connect over BLE and read capabilities/current state
+  → Request Pi Wi-Fi scan → display Pi-visible networks
+  → Select SSID and enter password → Connect Pi
+  → Pi applies network configuration and reports the result over BLE
+  → Show Wi-Fi association, internet and backend readiness separately
+```
+
+Scope the initial GATT boundary to three characteristics:
+
+| Characteristic | Access | Purpose |
+| --- | --- | --- |
+| Device info | Read | Protocol/platform version, internal hub identity and supported Wi-Fi/authorization capabilities. No surfer or secret data. |
+| State | Read + notify | Current request ID, sequence, scan/connect progress, results, safe error codes and actual network readiness. Read restores the latest state after missed notifications. |
+| Command | Write | Versioned requests to read status, scan networks and connect a selected network; request IDs make retries identifiable. Sensitive commands require authorized protected access. |
+
+Minimum states: **UNCONFIGURED**, **SCANNING**, **SCAN_COMPLETE**,
+**CONNECTING**, **CONNECTED**, **ERROR**. Report unsupported operations and
+permission restrictions explicitly. Do not describe every connection error as
+“wrong password.” CONNECTED requires confirmation of the requested network,
+not a successful API submission or an unrelated previously connected SSID.
+An IP address/Wi-Fi association does not prove internet or backend access.
+
+Implementation sequence inside this milestone:
+
+1. Define the versioned protocol, bounded scan results, request/error handling
+   and transport tests. Account for negotiated MTU, partial writes, status
+   fragmentation and reconnect resynchronization.
+2. Add an Android provisioning service that can advertise and expose the GATT
+   boundary without waiting for network access. Reuse the existing hub lifecycle
+   and keep sensor connections and recording independent.
+3. Add the Android Chrome Web Bluetooth client and a minimal Wi-Fi setup page
+   under the surfer dashboard. No QR scanner, custom-name screen or label
+   generation is required. Use the existing system name where available.
+4. Add Android Wi-Fi scan/connect adapters with explicit capability reporting.
+   If this image lacks managed-device/system Wi-Fi permission, return a clear
+   unsupported/permission-required result rather than claiming success or
+   silently opening an approval dialog on an unattended Pi.
+5. Verify protected credential transfer and headless permission/pairing on the
+   actual image before using real passwords. Deferring QR does not approve
+   sending passwords through an unauthenticated public BLE characteristic.
+   Until these gates pass, use synthetic credentials/transport tests only.
+6. When hardware is available, test first boot without Wi-Fi, successful and
+   failed scan/connect, disconnect/retry, retained credentials after reboot,
+   coexistence with equipment connections, and preservation of recording data.
+
+Reference notes: the forum also raises negotiated MTU and credential-protection
+questions. Handle those explicitly in our implementation; do not copy a fixed
+packet size or command logging that can reveal credentials. Provisioning
+completion must leave a way to reconnect later for equipment management and
+post-session Wi-Fi; do not blindly copy a first-boot-only shutdown policy.
+
+### Following milestones
+
+1. **Complete feasibility and interface checks:** simultaneous equipment links,
+   secure account handoff with Pi offline and the remaining full-setup behavior.
+   Record explicit blockers; simulations are not hardware verification.
 2. **UI prototype:** add surfer-only navigation and all screens using an explicit
    synthetic Pi adapter; review wording, layouts, warning timing and recovery.
    A developer fixture must never appear as a real configured Pi.
@@ -498,8 +593,9 @@ Each phase gets a separate commit and user review before continuing.
    one-of-three connection minimum, readiness and safe draft/confirmed setup;
    add phone session controls using the existing recording worker, including
    headless/background operation without glasses or the Pi Activity.
-5. **Wi-Fi, buffer and Finish:** headless network control, real capacity reporting,
-   fresh warning evaluation, explicit acknowledgement and durable completion.
+5. **Buffer and Finish integration:** reuse the first milestone's Wi-Fi control;
+   add real capacity reporting, fresh warning evaluation, explicit acknowledgement
+   and durable completion of the complete equipment/account setup.
 6. **Upload later and end-to-end review:** offline recording for A, handover to B
    with A's data pending, later automatic Wi-Fi upload for both original owners,
    phone sign-out/disconnect, app refresh, concurrent phones, account mismatch, full buffer,
@@ -551,14 +647,15 @@ Confirmed:
 - No upload-queue gate on surfer handover. Later connectivity uploads each
   original owner's authorized data independently of the current surfer.
 - Personal Wi-Fi and a phone hotspot: sufficient for the first release.
+- BLE Wi-Fi provisioning is the first implementation milestone, following the
+  supplied reference's flow with Android-native adapters for our Pi image.
+- QR labels and custom device pre-naming are deferred. The Pi-specific QR idea
+  remains a later approach, not a prerequisite or completed first-release feature.
 
 Still to tune:
 
 1. Is the glasses-only/no-HR-or-Atlas warning clear enough, and should phone
    session controls always be shown or emphasized only when glasses are absent?
-2. First-use Pi possession check: is scanning a setup label or entering a code
-   printed on the Pi acceptable? Section 3, Step 1 explains the purpose; this
-   decision remains open until the user understands and selects the method.
 
 Android Chrome browser + BLE is the selected first-release target. No native
 phone app or iPhone browser BLE support is implied by this draft.
