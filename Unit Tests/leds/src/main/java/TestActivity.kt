@@ -55,6 +55,10 @@ class TestActivity : Activity() {
             inputs=inputs.copy(links=inputs.links+(role to Link.valueOf(choice)))
         }
         selector(layout,"SESSION",Session.entries.map{it.name}){inputs=inputs.copy(session=Session.valueOf(it))}
+        layout.addView(CheckBox(this).apply {
+            text="Pending uploads (synthetic buffer)"
+            setOnCheckedChangeListener { _, checked -> inputs=inputs.copy(pendingUploads=if(checked)1 else 0) }
+        })
         text("Brightness")
         layout.addView(SeekBar(this).apply { max=255;progress=brightness;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
             override fun onProgressChanged(view:SeekBar?,value:Int,fromUser:Boolean){brightness=value}
@@ -95,7 +99,7 @@ class TestActivity : Activity() {
                 val now=SystemClock.elapsedRealtime()
                 val frame=when(pattern){
                     "Five colors"->intArrayOf(0xff0000,0x00ff00,0x0000ff,0xffffff,0xff8000).map{scale(it,brightness)}.toIntArray()
-                    "Chase"->IntArray(5){if(it==(now/halfPeriod%5).toInt())scale(0x00ff00,brightness)else 0}
+                    "Chase"->IntArray(5){if(it==(now/halfPeriod%5).toInt())scale(0xff8000,brightness)else 0}
                     else->inputs.rgb(now,brightness,halfPeriod,order)
                 }
                 if(handle!=0L) deliverSmiFrame(SmiWaveform.encode(frame,gpio,cycles,colorOrder)){NativePixels.write(handle,it)}

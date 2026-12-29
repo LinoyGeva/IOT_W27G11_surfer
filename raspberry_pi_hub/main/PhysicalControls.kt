@@ -93,7 +93,9 @@ data class PhysicalStatus(
     val recording: Boolean = false,
     val paused: Boolean = false,
     val saved: Boolean = false,
+    val pendingUploads: Long? = null,
 ) {
+    init { require(pendingUploads == null || pendingUploads >= 0) }
     fun pixels(now: Long, config: PhysicalControlsConfig): List<PixelColor> = config.order.map { indicator ->
         if (indicator == Indicator.SESSION) when {
             recording -> PixelColor.GREEN
@@ -101,15 +103,16 @@ data class PhysicalStatus(
             saved -> PixelColor.RED
             else -> PixelColor.OFF
         } else when (connections[indicator] ?: ConnectionState.DISCONNECTED) {
-            ConnectionState.CONNECTED -> PixelColor.GREEN
+            ConnectionState.CONNECTED -> if (indicator == Indicator.WIFI && pendingUploads != 0L)
+                PixelColor.ORANGE else PixelColor.GREEN
             ConnectionState.DISCONNECTED -> PixelColor.RED
-            ConnectionState.ATTEMPTING -> if (now / config.blinkHalfPeriodMillis % 2 == 0L) PixelColor.GREEN else PixelColor.OFF
+            ConnectionState.ATTEMPTING -> if (now / config.blinkHalfPeriodMillis % 2 == 0L) PixelColor.ORANGE else PixelColor.OFF
         }
     }
 
     companion object {
-        fun from(state: SessionUiState, connections: Map<Indicator, ConnectionState>) = PhysicalStatus(
-            connections.toMap(), state.active, !state.active && state.hasSession, state.sessionSaved)
+        fun from(state: SessionUiState, connections: Map<Indicator, ConnectionState>, pendingUploads: Long? = null) = PhysicalStatus(
+            connections.toMap(), state.active, !state.active && state.hasSession, state.sessionSaved, pendingUploads)
     }
 }
 

@@ -152,6 +152,12 @@ class RecordingWorker(private val open: () -> RecordingStore,
         executor.shutdown()
     }
     fun storeForSync(): RecordingStore? = store
+    fun inspectPendingUploads(done: (Result<Long>) -> Unit) {
+        executor.execute {
+            val result = runCatching { checkNotNull(store) { "Recording queue is not ready" }.pendingLiveUploads() }
+            dispatch { done(result) }
+        }
+    }
     fun inspectGrant(id: String?, done: (Result<Pair<Long, Set<String>>>) -> Unit) {
         executor.execute {
             val result = runCatching { checkNotNull(store).let { it.grantSequence(id) to it.grantIds() } }

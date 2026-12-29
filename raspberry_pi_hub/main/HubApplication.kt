@@ -82,6 +82,7 @@ class HubApplication : Application() {
                 it.ownerId == controllerAuth?.current?.ownerId }?.id else null })
     }
     fun inspectGrant(id: String?, done: (Result<Pair<Long, Set<String>>>) -> Unit) = recording.inspectGrant(id, done)
+    fun inspectPendingUploads(done: (Result<Long>) -> Unit) = recording.inspectPendingUploads(done)
     val controller: SessionController by lazy {
         SessionController(BuildConfig.SIMULATOR_ENABLED, SpeedUnit.fromConfiguration(BuildConfig.SPEED_UNIT), recording)
             .also { it.onDisplayChange = { state -> equipment.frame(state) } }

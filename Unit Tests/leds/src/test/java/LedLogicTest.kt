@@ -20,7 +20,7 @@ class LedLogicTest {
     @Test fun fiveIndependentRolesBlinkOnlySearchingAndSessionOffRecordingPauseSavedLatch() {
         val inputs = LedInputs(mapOf(Role.GLASSES to Link.CONNECTED, Role.ATLAS to Link.SEARCHING,
             Role.HR to Link.DISCONNECTED, Role.WIFI to Link.CONNECTED))
-        assertArrayEquals(intArrayOf(0x00ff00,0x00ff00,0xff0000,0x00ff00,0), inputs.rgb(0,255))
+        assertArrayEquals(intArrayOf(0x00ff00,0xff8000,0xff0000,0x00ff00,0), inputs.rgb(0,255))
         assertArrayEquals(intArrayOf(0x00ff00,0,0xff0000,0x00ff00,0), inputs.rgb(500,255))
         assertEquals(0x00ff00,inputs.copy(session=Session.RECORDING).rgb(0,255)[4])
         assertEquals(0xff8000,inputs.copy(session=Session.PAUSED).rgb(0,255)[4])
@@ -30,9 +30,19 @@ class LedLogicTest {
     @Test fun brightnessOrderAndBlinkTimingAreIndependent() {
         assertEquals(0x804000,scale(0xff8000,128)); assertEquals(0,scale(0xffffff,0))
         val inputs=LedInputs(mapOf(Role.WIFI to Link.SEARCHING),Session.PAUSED)
-        assertEquals(0,inputs.rgb(200,255,200)[3]);assertEquals(0x00ff00,inputs.rgb(400,255,200)[3])
+        assertEquals(0,inputs.rgb(200,255,200)[3]);assertEquals(0xff8000,inputs.rgb(400,255,200)[3])
         assertArrayEquals(inputs.rgb(0).reversedArray(),inputs.rgb(0,order=Role.entries.reversed()))
         assertThrows(IllegalArgumentException::class.java){inputs.rgb(0,order=List(5){Role.WIFI})}
+    }
+    @Test fun connectedWifiStaysOrangeUntilUploadBufferIsKnownEmpty() {
+        val connected=LedInputs(Role.entries.filter{it!=Role.SESSION}.associateWith{Link.CONNECTED})
+        assertEquals(0x00ff00,connected.rgb(0,255)[3])
+        for(pending in listOf(2L,null)) {
+            val frame=connected.copy(pendingUploads=pending).rgb(0,255)
+            assertEquals(0xff8000,frame[3])
+            assertEquals(listOf(0x00ff00,0x00ff00,0x00ff00),frame.take(3))
+        }
+        assertEquals(0xff0000,connected.copy(links=mapOf(Role.WIFI to Link.DISCONNECTED),pendingUploads=2).rgb(0,255)[3])
     }
     @Test fun waveformHasCorrectWireOrderBitDurationsResetAndOnlyGpio18DataMask() {
         val frame = SmiWaveform.encode(intArrayOf(0xff0000,0,0,0,0))

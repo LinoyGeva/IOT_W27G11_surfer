@@ -165,6 +165,11 @@ class RecordingStore(internal val database: RecordingDatabase,
         database.query("SELECT COUNT(*) FROM recording_outbox").single().single()!!.toLong(),
         database.query("SELECT bytes FROM recording_usage WHERE id=1").single().single()!!.toLong())
 
+    /** All owners, including held/retrying records. Synthetic recordings never upload. */
+    @Synchronized fun pendingLiveUploads(): Long = database.query("""SELECT COUNT(*)
+        FROM recording_outbox q JOIN recordings s ON q.session_id=s.session_id
+        WHERE s.input_mode='LIVE'""").single().single()!!.toLong()
+
     @Synchronized fun grantSequence(id: String?): Long = if (id == null) 0 else
         database.query("SELECT sequence FROM recording_grant_counters WHERE grant_id=?", id).firstOrNull()?.first()?.toLong() ?: 0
     @Synchronized fun grantIds(): Set<String> = database.query("SELECT DISTINCT grant_id FROM recording_bindings").map { it[0]!! }.toSet()

@@ -36,12 +36,12 @@ class AndroidPhysicalControls(private val hub: HubApplication) {
         }
     }
 
-    internal fun readStatus(): PhysicalStatus = PhysicalStatus.from(hub.controller.state, mapOf(
+    internal fun readStatus(pendingUploads: Long? = null): PhysicalStatus = PhysicalStatus.from(hub.controller.state, mapOf(
         Indicator.GLASSES to hub.equipment.glassesConnection(),
         Indicator.HR to hub.equipment.sensorConnection(SensorKind.HR),
         Indicator.ATLAS to hub.equipment.sensorConnection(SensorKind.ATLAS),
         Indicator.WIFI to wifiConnection(),
-    ))
+    ), pendingUploads)
 
     internal fun attach(io: PhysicalIo, config: PhysicalControlsConfig = PhysicalControlsConfig(
         buttonBcm = BuildConfig.PHYSICAL_BUTTON_BCM, pixelsBcm = BuildConfig.PHYSICAL_PIXELS_BCM,

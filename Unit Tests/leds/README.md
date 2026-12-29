@@ -24,9 +24,10 @@ driver implementation. The fixture grants access only to its own UID and cannot
 share `/dev/smi` with the running hub. Follow the
 [hub contract](../../contracts/physical-controls.md) for production setup.
 
-Four [automated tests](src/test/java/LedLogicTest.kt) cover independent mapping,
+Five [automated tests](src/test/java/LedLogicTest.kt) cover independent mapping,
 session colors, brightness/order/blinking, GRB pulse encoding/reset/alignment,
-and the delayed-kernel-buffer regression that previously left LEDs on at Stop.
+the connected Wi-Fi upload-buffer colors, and the delayed-kernel-buffer
+regression that previously left LEDs on at Stop.
 
 ## Reviewed emteria interfaces
 
@@ -90,9 +91,12 @@ preview is physical output. Preparation is temporary, with no init.d entry.
 ## Patterns and configuration
 
 - **Five colors:** red → green → blue → white → orange from the DIN end.
-- **Chase:** one green pixel moves along all five, others off.
+- **Chase:** one orange pixel moves along all five, others off.
 - **Roles:** manual selectors, defaults in physical order GLASSES, ATLAS, HR,
-  WIFI, SESSION. Each link: green connected; green/off searching; red disconnected.
+  WIFI, SESSION. Each link: green connected; orange/off searching; red disconnected.
+  Check **Pending uploads (synthetic buffer)** to make connected Wi-Fi solid
+  orange; uncheck to return it to green. Searching/disconnected states override
+  that buffer indication.
   Session: off idle, green recording, orange paused, latched red saved.
 
 Brightness defaults to **32/255**, adjustable by slider or `--ei brightness 32`.

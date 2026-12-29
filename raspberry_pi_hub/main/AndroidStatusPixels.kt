@@ -14,6 +14,10 @@ class AndroidStatusPixels(private val hub: HubApplication) {
     private var worker: ScheduledExecutorService? = null
     private var loop: StatusPixelLoop? = null
     private var generation = 0
+    private var pendingUploads: Long? = null
+    private var checkingUploads = false
+    private var nextUploadCheck = 0L
+    private var uploadReadFailed = false
     @Volatile private var snapshot = PhysicalStatus()
     var onAvailability: ((String) -> Unit)? = null
     var availability = "Status LEDs disabled"
@@ -23,7 +27,22 @@ class AndroidStatusPixels(private val hub: HubApplication) {
     private val refresh = object : Runnable {
         override fun run() {
             if (!attached) return
-            snapshot = hub.physicalControls.readStatus()
+            snapshot = hub.physicalControls.readStatus(pendingUploads)
+            if (!checkingUploads && SystemClock.elapsedRealtime() >= nextUploadCheck) {
+                checkingUploads = true
+                val epoch = generation
+                hub.inspectPendingUploads { result ->
+                    if (generation == epoch && attached) {
+                        checkingUploads = false
+                        nextUploadCheck = SystemClock.elapsedRealtime() + 1_000
+                        pendingUploads = result.getOrNull()
+                        if (result.isFailure && !uploadReadFailed)
+                            Log.w("AeroVisionPixels", "Cannot read upload queue; connected Wi-Fi stays orange", result.exceptionOrNull())
+                        uploadReadFailed = result.isFailure
+                        snapshot = hub.physicalControls.readStatus(pendingUploads)
+                    }
+                }
+            }
             main.postDelayed(this, 250)
         }
     }
@@ -41,6 +60,10 @@ class AndroidStatusPixels(private val hub: HubApplication) {
             pixelColorOrder = BuildConfig.PHYSICAL_PIXEL_COLOR_ORDER,
         )
         val epoch = ++generation
+        pendingUploads = null
+        checkingUploads = false
+        nextUploadCheck = 0L
+        uploadReadFailed = false
         val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "AeroVisionStatusPixels") }
         val owner = StatusPixelLoop(SmiStatusPixels(), config, { snapshot }) { error ->
             Log.e("AeroVisionPixels", "Status LEDs unavailable; check SMI provisioning, clock and app UID. Recording/button remain independent.", error)

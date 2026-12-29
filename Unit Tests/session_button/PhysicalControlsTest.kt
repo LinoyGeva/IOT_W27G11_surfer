@@ -144,12 +144,12 @@ class PhysicalControlsTest {
     @Test fun fiveIndependentPixelsBlinkOnlyForAttemptsAndAllowRemapping() {
         val status = PhysicalStatus(mapOf(Indicator.GLASSES to ConnectionState.DISCONNECTED,
             Indicator.ATLAS to ConnectionState.CONNECTED, Indicator.HR to ConnectionState.ATTEMPTING,
-            Indicator.WIFI to ConnectionState.CONNECTED))
-        assertEquals(listOf(PixelColor.RED, PixelColor.GREEN, PixelColor.GREEN, PixelColor.GREEN, PixelColor.OFF), status.pixels(0, config))
+            Indicator.WIFI to ConnectionState.CONNECTED), pendingUploads = 0)
+        assertEquals(listOf(PixelColor.RED, PixelColor.GREEN, PixelColor.ORANGE, PixelColor.GREEN, PixelColor.OFF), status.pixels(0, config))
         assertEquals(listOf(PixelColor.RED, PixelColor.GREEN, PixelColor.OFF, PixelColor.GREEN, PixelColor.OFF), status.pixels(500, config))
         assertEquals(status.pixels(0, config).reversed(), status.pixels(0, config.copy(order = config.order.reversed())))
         assertEquals(PixelColor.RED, PhysicalStatus().pixels(0, config)[3])
-        assertEquals(PixelColor.GREEN, PhysicalStatus(mapOf(Indicator.WIFI to ConnectionState.ATTEMPTING)).pixels(0, config)[3])
+        assertEquals(PixelColor.ORANGE, PhysicalStatus(mapOf(Indicator.WIFI to ConnectionState.ATTEMPTING)).pixels(0, config)[3])
         assertEquals(PixelColor.OFF, PhysicalStatus(mapOf(Indicator.WIFI to ConnectionState.ATTEMPTING)).pixels(500, config)[3])
         assertThrows(IllegalArgumentException::class.java) { config.copy(buttonBcm = 18) }
         assertThrows(IllegalArgumentException::class.java) { config.copy(order = List(5) { Indicator.HR }) }

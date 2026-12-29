@@ -26,22 +26,35 @@ No glasses connection is needed. The existing recording worker retains sensor
 samples, session identity, local persistence, Wi-Fi buffering and synchronization.
 Save failure keeps its existing recovery behavior and never sets the saved LED.
 
-| Pixel, in order | Green | Blinking green/off | Red | Other |
+| Pixel, in order | Green | Blinking orange/off | Red | Other |
 | --- | --- | --- | --- | --- |
 | Maverick | Bridge reports connected | SDK connecting/scanning/retrying | No connection attempt | Disabled glasses remain red |
 | Atlas | BLE connected | Scanning/connecting/retrying | No connection attempt | Freshness is separate |
 | HRM | BLE connected | Scanning/connecting/retrying | No connection attempt | Freshness is separate |
-| Wi-Fi | Wi-Fi transport associated | Radio enabling or observed supplicant scan/authentication/association | Unconnected with no observed attempt | Internet validation is separate |
+| Wi-Fi | Wi-Fi associated and live-upload queue confirmed empty | Radio enabling or observed supplicant scan/authentication/association | Unconnected with no observed attempt | Solid orange: associated with pending uploads or queue status not yet confirmed |
 | Session | Recording | — | Durable local end transaction succeeded | Paused orange; off before first session |
 
 Session red stays latched until a new session starts and resets to off on app
-restart. Wi-Fi green means network association, not guaranteed coach/backend
-reachability. Device connection states are not inferred from measurements.
+restart. Wi-Fi green means network association and a confirmed empty live-upload
+queue, not guaranteed coach/backend reachability. Device connection states are
+not inferred from measurements. All connection-attempt blinking is orange/off.
+
+Wi-Fi backlog uses the durable `recording_outbox` joined to LIVE sessions across
+**all owners**, including queued, retrying and held uploads. Synthetic fixture
+records are excluded because they never upload. Records remain pending until
+the existing uploader validates a server acknowledgment; this LED does not alter
+queue contents or retries. Disconnected/searching Wi-Fi takes priority over the
+buffer indication. Unknown/unreadable queue status stays orange while connected,
+so green never implies an unverified empty buffer.
 
 `AndroidPhysicalControls` still runs the existing 10ms button worker.
 `AndroidStatusPixels` snapshots actual state on the main thread every 250ms and
 runs a **separate** 50ms LED worker. `StatusPixelLoop` sends changed frames only;
-blinking uses monotonic phase. Pixel initialization/write/blackout failures latch
+live-upload counts are polled asynchronously on the existing recording worker,
+at most once per second with one read outstanding; no SQLite reads run on the
+main or LED thread. During recording, Wi-Fi color can change as records enter
+the queue and batches are acknowledged.
+Blinking uses monotonic phase. Pixel initialization/write/blackout failures latch
 only the LED output off and log `AeroVisionPixels`; button, sampling, recording
 and upload are independent. GPIO errors retain the existing `AeroVisionButton`
 failure boundary. Foreground service/wake lifetime covers either hardware worker.
@@ -189,8 +202,8 @@ service before Android delivered its startup callback. Earlier foreground
 promotion alone did not fix that race. The Activity now leaves shutdown to the
 service's existing state-check tick, which runs after foreground entry. The final
 cold launch stayed in one process with phone, button and sensor services all
-foreground and no new crash/hardware error in its process log. Installed APK
-SHA256 matches the tested artifact:
+foreground and no new crash/hardware error in its process log. That startup-race
+checkpoint's installed APK SHA256 matched its tested artifact:
 `44ee29adb5d3d890909d37a7da4565a08eaf0bd0c12c8b7cdcc2229ec894f401`.
 The 147-test/build/lint checks above also pass after this minimal correction.
 
@@ -206,8 +219,32 @@ without a new crash or button/LED error; local open-session and pending-upload
 counts returned to zero. The operator left the final session LED red and idle.
 
 HR/coach-view continuity while blinking, actual sensor-LED disconnect/reconnect,
-Wi-Fi loss/reconnect, actual reboot ordering and physical fault injection remain
-separate acceptance checks until recorded.
+Wi-Fi association loss/reconnect, actual reboot ordering and storage/GPIO fault
+injection remain separate acceptance checks until recorded.
+
+### Orange attempts and Wi-Fi upload buffer — 2026-12-29
+
+The latest color-policy build is installed, with matching host/Pi APK SHA256
+`e50e9767ab6f49eae83c826ed06a995b59f5487735321539104d514a78113353`.
+149 hub tests were discovered (one optional skip, zero failures/errors); five
+standalone LED tests, debug/release APK builds and lint pass. Coverage includes
+orange/off attempts, Wi-Fi status precedence, unknown/read-failure behavior,
+all-owner held/retrying queue contents, reopen persistence, acknowledgments and
+excluding synthetic recordings from the upload-buffer indication.
+
+The operator confirmed searching LEDs blink orange and connected/empty Wi-Fi is
+green. An explicitly approved bench fault temporarily rejected only the hub UID's
+IPv4/IPv6 traffic, with a two-minute automatic restoration watchdog. Radio
+association and ADB stayed available. A short **real LIVE** recording was saved;
+the durable live queue contained seven records and the operator confirmed solid
+orange Wi-Fi after saving. No fake LIVE rows were inserted.
+
+After manually restoring network access, both temporary test chains were verified
+absent. The durable queue drained to zero and the operator confirmed green Wi-Fi.
+Firestore contains the same ended session with five real Atlas samples. The app
+process stayed unchanged and logged no runtime/pixel-driver error. It was left
+idle with zero open sessions/pending live uploads; no persistent network policy,
+recording lifecycle or upload/retry behavior was changed by this feature.
 
 ### Historical native Android evaluation — 2026-12-27
 
