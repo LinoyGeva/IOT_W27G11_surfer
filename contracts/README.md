@@ -1,5 +1,14 @@
 # Data contracts
 
+The [Wi-Fi provisioning prototype](wifi-provisioning.md) defines the implemented
+command engine, Android GATT/Wi-Fi boundary and browser integration, including
+debug-only pairing authorization and pending headless/runtime checks. It does
+not alter recording/upload identity.
+
+The [phone equipment contract](phone-equipment.md) defines the Glasses/Atlas/HR
+selectors, Pi-owned discovery, readiness, draft restoration and reviewed Finish.
+Wi-Fi remains manual and the current Pi surfer identity is unchanged.
+
 The [current Firestore database design](firestore.md) is the canonical storage
 reference: actual document paths/fields, backend writers, identity mapping,
 sharing initialization, private receipts/jobs, read behavior and known gaps.
@@ -140,3 +149,10 @@ tuples plus UUIDs preserve paging precision; cursor binding, normalization,
 idempotency and admin authorization require backend checks. Query/recovery
 semantics and synthetic review commands live in the
 [backend log guide](../cloud/README.md#admin-logs).
+
+- [Phone controller accounts](controller-accounts.md): signed BLE handover, offline upload authority and sequential coach setup.
+
+- [Physical session controls](physical-controls.md): button/LED logic, proposed wiring and pending Android driver/bench work.
+
+- [Logging catalogue and policy](logging.md): what is stored today, proposed event types/triggers/messages, upload gaps and retention proposals.
+- Admin session browsing includes all groups/surfers, with Ungrouped fallback, through read-only `/session-groups`, `/surfers` and session APIs; coach/surfer restrictions and owner-only writes are preserved.

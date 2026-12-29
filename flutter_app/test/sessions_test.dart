@@ -61,6 +61,9 @@ class SessionsApi extends DashboardApi {
     final uri = Uri.parse(path);
     if (method == 'GET') {
       if (failReads) throw const ApiException('Synthetic network failure.');
+      if (uri.path == '/session-groups') {
+        return {'items': groupBadges, 'next_cursor': null};
+      }
       if (uri.path == '/groups') {
         return {
           'items': [
@@ -82,6 +85,7 @@ class SessionsApi extends DashboardApi {
                   'user_id': 'surfer-$i',
                   'display_name': 'Synthetic surfer $i',
                 },
+                'matching_groups': groupBadges,
               },
           ],
           'next_cursor': null,
@@ -308,5 +312,22 @@ void main() {
     expect(find.text('This session is unavailable.'), findsOneWidget);
     expect(find.text('Session details'), findsNothing);
     expect(find.text('Synthetic session 1'), findsNothing);
+  });
+  testWidgets('offline session time warning appears in list and details', (
+    tester,
+  ) async {
+    final api = SessionsApi();
+    api.views.first['session']['time_quality'] = 'device_unverified';
+    await mount(tester, api);
+    expect(
+      find.text('Time unverified · timestamps use the Pi clock'),
+      findsOneWidget,
+    );
+    await click(tester, find.text('Details').first);
+    expect(
+      find.text('Time unverified · timestamps use the Pi clock'),
+      findsWidgets,
+    );
+    expect(tester.takeException(), isNull);
   });
 }

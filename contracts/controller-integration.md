@@ -13,11 +13,21 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 
 ## Confirmed behavior
 
-- A side **tap starts recording**; another side **tap stops recording**.
-- A side **swipe switches HUD windows**. It never starts/stops a recording or
-  changes its session ID. Keep the existing page order and source availability.
-- The top recording sign follows actual local recording state. It is on only
-  after local session creation commits; it turns off after a committed stop.
+- A side **tap starts recording**; another side **tap pauses capture**. While
+  still signed in, tapping again resumes the same session UUID and start time.
+  Swiping while paused, or **End session** next to Sign out, finalizes it; the
+  following tap starts a fresh session. Signing out also ends a paused session.
+- A side **swipe switches HUD windows while recording**. Either swipe direction
+  **ends a paused session immediately**, without another confirmation. A swipe
+  with no open session does nothing. Keep the existing active page order and
+  source availability. Ignore gestures during disk/account work and debounce
+  taps following a swipe so its tail cannot start a fresh session accidentally.
+- The top session sign follows actual local recording state: gray hollow circle
+  with no open session, red filled circle only after local creation commits or
+  resume succeeds, amber pause bars after pause drains accepted callbacks.
+  Final end switches to the gray circle only after its local transaction commits.
+  Routine start/paused labels are absent from the glasses HUD; accessibility
+  descriptions and PU controls still name the state and actions.
   It does not represent Wi-Fi, cloud synchronization or glasses connectivity.
 - The Pi saves telemetry only while recording is on. The HUD/sensor connection
   state is separate; displaying a value does not imply it was recorded.
@@ -31,21 +41,60 @@ results/limitations to the [hub verification](../raspberry_pi_hub/README.md#veri
 
 | State/event | Required result |
 | --- | --- |
-| OFF + tap | Allocate a new session UUID; commit owner, start time and upload intent locally; then show recording ON. |
+| No open session + tap | Allocate a new session UUID; commit owner, start time and upload intent locally; then show recording ON. |
+| Paused session + tap | Resume capture with the original owner, UUID and UTC/monotonic clock anchor; durably queue Recording status; show ON after the worker accepts resume. |
 | ON + sample callback | In one serialized recording generation, assign ID and Pi reception time once; durably append the original sample and queue its upload. |
-| ON + tap | Serialize against callbacks, close the capture boundary, commit `ended_at` and an end intent locally; then show OFF. |
-| Any state + swipe | Change HUD window only. |
+| ON + tap | Close the capture boundary and drain accepted callbacks, then show OFF. Retain the open session; durably queue Paused status; do not set `ended_at` or queue an end. |
+| Open or paused session + confirmed End session | Drain accepted callbacks, commit immutable `ended_at` and an end intent, then clear the open session. |
+| Paused session + swipe (either direction) | Commit the final end and end upload intent without another confirmation, then clear the open session; next tap creates a fresh UUID. |
+| Paused session + Sign out | Commit the final end before clearing authentication; retain the original owner and queued data. |
+| Successful explicit sign-in | Finish any paused session before unlocking Start. The next Start creates a new UUID, including when signing in as the same surfer. |
+| Failed/canceled sign-in | Keep the prior account and paused session. Show a retryable error in the popup; only a verified surfer connection closes it automatically. |
+| ON + swipe | Change HUD window only; retain session UUID and recording state. |
+| No open session + swipe | Do nothing; ignore an immediate trailing tap using the gesture debounce. |
 | ON + Wi-Fi/glasses/sensor loss | Keep the recording state; other sensors continue. Show source/transport status independently. |
 | OFF + sample callback | Do not append session telemetry, including callbacks queued from an older recording generation. |
-| OFF + pending uploads | Keep syncing the stopped session; recording stays OFF. |
+| OFF + pending uploads | Keep syncing retained session data; capture stays OFF. |
 | Restart | Recover the durable queue before capture; recording stays OFF, never an automatic new session. |
 
-**Implemented:** Start after Stop creates a new session, rather than resuming
-the ended session. Stop is immediate; the former long-tap/confirmation flow must
-not intercept it. Long-tap has no recording action. Gesture handling uses monotonic
+Pause keeps the session open in the backend (`ended_at: null`). New controller
+Starts declare `state_tracking: true`, and successful pause/resume commit a durable
+`PUT /controller/sessions/{id}/state` intent before acknowledging the control.
+Payload: `contract_version`, `session_id`, increasing per-session `state_sequence`,
+`state` (`paused` or `recording`) and original UTC `changed_at` derived from the
+session's monotonic anchor. See [wire schemas](controller.schema.json). No fabricated
+samples fill pauses; elapsed session interval still includes them. Only final End
+creates the immutable `user_stop` operation.
+
+The queue prioritizes Start and status ahead of unprepared sensor batches. It keeps
+only the latest unsent state per session, while an already prepared HTTP request
+keeps its exact ID/body until acknowledged. Sequence gaps are expected after
+coalescing. This bounds offline status backlog while preserving retries and samples.
+End supersedes unsent status; recovery/fault ends cannot precede the last durable
+status change or sensor sample.
+
+The backend checks owner/device scope for every state request and retry. A receipt
+at `sessions/{id}/controller_states/{state_sequence}` binds the sequence to the
+immutable payload; identical retry returns the original acceptance time and
+conflicting content is rejected. Older out-of-order states may be acknowledged
+without replacing the newest state. A completed session always remains Ended.
+Status writes never advance telemetry `last_received_at`, change ownership or
+reinitialize sharing. Server fields and receipt paths are owned by the
+[Firestore design](firestore.md).
+
+With backend connectivity, the coach's authorized live snapshot/SSE refresh shows
+Recording/Paused explicitly; chart freeze does not freeze the controller status.
+Offline changes become visible after upload. The UI labels this as last confirmed
+status and retains last measured values. Older controllers/sessions without state
+tracking show Status unknown; stale/missing data is never treated as proof of Pause.
+The account popup blocks gestures while open and cannot be dismissed during a
+sign-in request. Its errors distinguish account mismatch, email verification,
+surfer role and connectivity. Passwords are cleared on error/dismissal.
+
+Glasses long-tap has no recording action. Gesture handling uses monotonic
 time and a 350 ms tap debounce after a tap or swipe; busy recording/account
-operations block side input. The wearer sequence is verified in the hub guide;
-this is not an exhaustive guarantee against every hardware duplicate gesture.
+operations block side input. Earlier start/end wearer evidence is historical;
+the revised pause/resume sequence still requires a physical Pi/glasses check.
 
 Implemented restart recovery: retain the interrupted session's UUID and samples, mark
 it locally as interrupted, and close it at its last durable sample reception
@@ -157,7 +206,8 @@ sample beyond the final end. Never rewrite an event time to make it fit. Store
 immutable fingerprints using full original timestamp precision; native Firestore
 storage precision must not make different retries compare equal.
 
-`received_at` is Pi reception time, assigned once on capture. `started_at` and
+`received_at` is Pi application reception time encoded as UTC, assigned once on
+capture. Session `time_quality` identifies a calibrated or unverified source. `started_at` and
 `ended_at` are local capture boundaries, not HTTP arrival times. `accepted_at`
 on receipts, log `uploaded_at`, and session `last_received_at` use server
 acceptance time. Only newly accepted telemetry advances `last_received_at`,
@@ -165,6 +215,60 @@ nondecreasingly; identical retries never make an old session look fresh.
 `ended_at` says capture stopped, not that every local sample has synchronized.
 Network status must never change it. Keep missing fields null and genuine zeros
 zero; do not record UI rounding, stale display repeats or synthesized gap samples.
+
+### Application clock calibration
+
+`HubApplication` owns one `ControllerClock`, alongside recording and upload.
+The serial network worker calibrates at app initialization, on network return
+and periodically. `GET /api/v1/controller/time?nonce=<uuid>` returns only
+`contract_version: 1`, the request `nonce`, and server UTC `server_time`.
+This public, uncached infrastructure endpoint needs no account and reads/writes
+no Firestore data. All session operations retain their existing authorization.
+Query/reply models are `ClockQuery`/`ClockReply` in the controller schema.
+
+The client uses the configured HTTPS backend (debug HTTP only for emulators),
+rejects mismatched/noncanonical replies and slow round trips, and estimates UTC
+at the request/response midpoint. Capture then advances UTC with Android
+elapsed realtime, including sleep. This is an application clock; it neither
+changes Android system time nor requires root, privileged permissions or ADB.
+Refresh, timeout and retry limits are owned by [Parameters](../Parameters/README.md).
+
+**Live Start works offline, including after reboot without calibration.** A
+cached signed-in surfer (or configured capture-only owner) and available storage
+are still required. If calibration is valid, Start uses application UTC and
+`time_quality: network_calibrated`. Otherwise it uses the Pi's system date and
+`time_quality: device_unverified`; the PU and dashboard show **Time unverified**.
+The backend stores the reported provenance, not a proof of clock accuracy.
+Missing quality from legacy producers is read as `unknown`, never upgraded to
+calibrated automatically. This optional Start field is part of the immutable
+request fingerprint; changing quality under an existing ID conflicts.
+
+Mock input stays separate. Cache reuse requires the same backend, Android
+boot count and nondecreasing elapsed clock. If boot identity cannot be read,
+calibration works for the running process but is not cached for reuse.
+After reboot, cached calibration is rejected, but recording remains available
+with unverified Pi time. An unavailable refresh retains a valid same-boot
+calibration when one exists.
+
+Each session freezes its UTC/monotonic anchor at creation. Later calibration
+changes affect only future sessions, never existing samples, paused-session
+resume, buffered uploads or the final end. An unverified session stays
+unverified even when Wi-Fi returns; Start/sample/end IDs and payloads remain
+unchanged for upload and retries. A later session can use calibrated time.
+Local SQLite adds a nullable `recordings.time_quality` column without editing
+legacy outbox/request bodies. The dashboard labels session dates as unverified
+and omits exact live sample-age claims for `device_unverified`; it does not
+bypass the existing freshness/availability rules or invent fresh readings.
+
+HTTPS certificate checks remain enabled. If Android's date is so far wrong
+that TLS fails, capture still works locally with unverified time; calibration
+and upload wait until the OS date/network permits HTTPS. The OS may need an
+approximate date through device setup/working network time.
+This app-level calibration does not repair Android's NTP service or provide a
+hardware RTC. Network round-trip bounds are not a measured sensor-clock accuracy.
+If power is lost before any calibration, the true calendar date cannot be
+reconstructed from relative timings alone. The chosen fallback is to upload
+the original Pi date marked unverified, rather than discard or block recording.
 
 Controller logs will use the existing `LogInput`/`SystemLog` contracts and admin
 reader, but log upload authorization/producer attribution needs agreement before
@@ -206,7 +310,7 @@ owns operational commands and retry/hold UI details.
 | Gesture delivery | Controlled physical tap/swipe/tap passed; optical agreement and exhaustive gesture/debounce cases remain pending. |
 | Sensor fields | Confirm `heading_deg` reference/mounting, heel/trim signs, integer `cog_deg` compatibility and unavailable BPM representation. Do not silently round or rename fields to fit. |
 | Motion | Live acquisition is not connected. Confirm timing/source clock/units; current latest reading uses one whole event, not independent vector clocks. See the DB design's reader limits. |
-| Clock changes | 9C anchors reception UTC at Start and advances by Android elapsed realtime; verify synchronization/timing and agree future tolerance. Wall-clock changes do not reorder a recording. |
+| Clock changes | App UTC is calibrated over the backend time endpoint and anchored at Start. Verify long offline drift, sleep/reboot and physical sensor timing; wall-clock changes do not reorder a recording. |
 | Logs | Agree producer identity, component registry and controller log upload permissions. |
 | Sharing while fully offline | Defaults are copied at first server creation acceptance, since the Pi cannot know the authoritative list at offline tap time. No createTime/versioned-default resolver exists. Confirm this behavior with the teammate. |
 
@@ -260,3 +364,28 @@ also includes a log for a future authorized log path. It is documentation/test
 input, not an uploader or hardware evidence. Record actual verification results
 in the component guide that owns them. Web/UI improvements remain planned work
 after the integration checkpoints; they are not replaced by this branch.
+
+## Phone-assigned controller authorization
+
+The [controller account contract](controller-accounts.md) adds signed device-scoped authorization without copying the dashboard Firebase credentials. Manual original-owner authentication remains supported for legacy unbound queue records; stored surfer UUIDs alone cannot authorize them. Session/sample payload and retry rules remain unchanged.
+
+## Pause/resume visibility verification (2026-12-28)
+
+This checkpoint passes 100 isolated backend emulator tests, 162 dashboard tests,
+25 contract schema tests and 142 JVM tests (one optional integration test skipped).
+The 13 checks discovered from `Unit Tests/session_button/` remain registered in
+the hub Gradle test source set. Debug/release/test APKs and the Firebase bundle
+build, and Flutter analysis is clean.
+
+Backend/Hosting were published before replacing the idle, privately backed-up Pi
+app. Actual SQLite migration adds state columns without removing data. The user
+confirmed coach Recording and Paused, then same-session Resume back to Recording.
+Firestore retains the open Paused state without setting ended_at; private receipts
+confirm Paused → Recording → Paused, and final End stores Ended/ended_at. The test
+finished with no open local session or pending uploads. Existing HR samples were
+retained; status/end writes did not fabricate telemetry freshness.
+
+A physical Wi-Fi outage was not injected in this checkpoint. Offline queue
+coalescing/reopen, exact prepared-request retry and recovery boundaries have SQLite
+coverage; delayed/out-of-order/conflicting status and ended-session protection have
+emulator coverage. These are distinct from measured physical outage latency.

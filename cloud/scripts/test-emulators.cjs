@@ -1,4 +1,12 @@
-const { readFileSync, writeFileSync, unlinkSync } = require("node:fs");
+const {
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  existsSync,
+  chmodSync,
+  statSync,
+} = require("node:fs");
+const { generateKeyPairSync } = require("node:crypto");
 const { resolve } = require("node:path");
 const { spawnSync } = require("node:child_process");
 
@@ -21,6 +29,18 @@ config.emulators = {
 const generated = resolve(root, ".firebase-test.generated.json");
 const controller = process.argv.includes("--controller");
 writeFileSync(generated, JSON.stringify(config, null, 2));
+const secretFile = resolve(root, "cloud/.secret.local");
+const previousSecret = existsSync(secretFile)
+  ? { bytes: readFileSync(secretFile), mode: statSync(secretFile).mode & 0o777 }
+  : null;
+const signing = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const secret = signing.privateKey.export({ type: "pkcs8", format: "pem" });
+writeFileSync(
+  secretFile,
+  `HUB_SIGNING_KEY_B64=${Buffer.from(secret).toString("base64")}\n`,
+  { mode: 0o600 },
+);
+chmodSync(secretFile, 0o600);
 try {
   const result = spawnSync(
     process.execPath,
@@ -37,9 +57,22 @@ try {
         ? "node scripts/controller-emulator-test.cjs"
         : "node --test --test-concurrency=1 tests/*.test.cjs",
     ],
-    { stdio: "inherit", cwd: resolve(__dirname, "..") },
+    {
+      stdio: "inherit",
+      cwd: resolve(__dirname, ".."),
+      env: {
+        ...process.env,
+        HUB_TEST_SIGNING_PUBLIC: signing.publicKey
+          .export({ type: "spki", format: "pem" })
+          .toString(),
+      },
+    },
   );
   process.exitCode = result.status ?? 1;
 } finally {
   unlinkSync(generated);
+  if (previousSecret) {
+    writeFileSync(secretFile, previousSecret.bytes);
+    chmodSync(secretFile, previousSecret.mode);
+  } else unlinkSync(secretFile);
 }

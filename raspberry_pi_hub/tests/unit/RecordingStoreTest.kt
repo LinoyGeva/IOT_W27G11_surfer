@@ -219,6 +219,49 @@ class RecordingStoreTest {
         }
     }
 
+    @Test fun workerPauseResumeKeepsIdentityAndClockAnchorWithoutEndOrPausedSamples() {
+        val file = folder.newFile()
+        val db = JdbcRecordingDatabase(file)
+        val mono = AtomicLong(100)
+        var configuredOwner = owner
+        val worker = RecordingWorker({ RecordingStore(db) }, { configuredOwner }, { it() }, {},
+            wallClock = { at }, monotonicClock = mono::get)
+        fun control(action: ((Result<Unit>) -> Unit) -> Unit) {
+            val done = CountDownLatch(1)
+            var result: Result<Unit>? = null
+            action { result = it; done.countDown() }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            result!!.getOrThrow()
+        }
+        val session = start(worker)
+        worker.capture(session.sessionId, "heart_rate", hr, 101)
+        mono.set(200)
+        control { worker.pause(session.sessionId, it) }
+        assertEquals(listOf("start", "heart_rate", "state"), worker.storeForSync()!!.pending().map { it.kind })
+        worker.capture(session.sessionId, "heart_rate", hr, 201)
+        configuredOwner = "00000000-0000-4000-8000-000000000902"
+        mono.set(300)
+        control { worker.resume(session.sessionId, it) }
+        worker.capture(session.sessionId, "heart_rate", hr, 202) // Delayed callback from the pause.
+        worker.capture(session.sessionId, "heart_rate", hr, 301)
+        mono.set(400)
+        control { worker.pause(session.sessionId, it) }
+        mono.set(500)
+        control { worker.stop(session.sessionId, it) }
+        val next = start(worker)
+        assertNotEquals(session.sessionId, next.sessionId)
+        assertEquals(configuredOwner, next.ownerId)
+        worker.close()
+        assertTrue(db.closed.await(5, TimeUnit.SECONDS))
+        RecordingStore(JdbcRecordingDatabase(file)).use { store ->
+            val pending = store.pending().filter { it.sessionId == session.sessionId }
+            assertEquals(listOf("start", "heart_rate", "heart_rate", "end"), pending.map { it.kind })
+            assertTrue(pending.all { it.ownerId == owner })
+            assertEquals(at.plusNanos(201).toString(), JSONObject(pending[2].payload).getString("received_at"))
+            assertEquals(at.plusNanos(400).toString(), JSONObject(pending.last().payload).getString("ended_at"))
+        }
+    }
+
     @Test fun liveWorkerNeedsOwnerAndReservedDiskSpaceBeforeClaimingRecording() {
         for ((configured, space) in listOf("" to Long.MAX_VALUE, owner to 0L)) {
             val db = JdbcRecordingDatabase(folder.newFile())
@@ -228,6 +271,98 @@ class RecordingStoreTest {
             assertTrue(done.await(5, TimeUnit.SECONDS))
             worker.close()
             assertTrue(db.closed.await(5, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun failedResumeFinalizesForRecoveryInsteadOfLeavingAnUnreachableOpenSession() {
+        val db = JdbcRecordingDatabase(folder.newFile())
+        var space = Long.MAX_VALUE
+        val worker = RecordingWorker({ RecordingStore(db) }, { owner }, { it() }, {},
+            wallClock = { at }, monotonicClock = { 100 }, freeBytes = { space })
+        val session = start(worker)
+        val paused = CountDownLatch(1)
+        worker.pause(session.sessionId) { paused.countDown() }
+        assertTrue(paused.await(5, TimeUnit.SECONDS))
+        space = 0
+        val resumed = CountDownLatch(1)
+        var succeeded = true
+        worker.resume(session.sessionId) { succeeded = it.isSuccess; resumed.countDown() }
+        assertTrue(resumed.await(5, TimeUnit.SECONDS))
+        assertFalse(succeeded)
+        assertEquals("storage_error", JSONObject(worker.storeForSync()!!.pending().last().payload).getString("reason"))
+        worker.close()
+        assertTrue(db.closed.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun offlineStartRecordsUnverifiedTimeAndCalibrationNeverRetimestampsThatSession() {
+        val db = JdbcRecordingDatabase(folder.newFile())
+        val mono = AtomicLong(100)
+        val piTime = at.minusSeconds(500_000)
+        val nonce = "00000000-0000-4000-8000-000000000901"
+        val clock = ControllerClock(ControllerEndpoints.cloud("clock-tests"), 7, MemoryClockStorage(), mono::get,
+            ControllerTransport { _, _, _, _, _ -> ControllerResponse(200, JSONObject()
+                .put("contract_version", 1).put("nonce", nonce).put("server_time", at.toString()).toString()) },
+            { nonce }, wallClock = { piTime })
+        val worker = RecordingWorker({ RecordingStore(db) }, { owner }, { it() }, {},
+            wallClock = { piTime }, monotonicClock = mono::get, liveTime = clock::recordingTime)
+        val session = start(worker)
+        assertFalse(clock.ready)
+        assertEquals(piTime, session.startedAt)
+        assertEquals(RecordingTimeQuality.DEVICE_UNVERIFIED, session.timeQuality)
+        val originalStart = worker.storeForSync()!!.pending().single()
+        assertEquals("device_unverified", JSONObject(originalStart.payload).getString("time_quality"))
+        worker.capture(session.sessionId, "heart_rate", hr, 1_000_000_100)
+        mono.set(2_000_000_100)
+        clock.networkAvailable(); clock.refreshIfDue()
+        assertEquals(at, clock.now())
+        mono.set(3_000_000_100)
+        val ended = CountDownLatch(1)
+        worker.stop(session.sessionId) { ended.countDown() }
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        val payloads = worker.storeForSync()!!.pending()
+        assertEquals(originalStart, payloads.first())
+        assertEquals(piTime.plusSeconds(1).toString(), JSONObject(payloads[1].payload).getString("received_at"))
+        assertEquals(piTime.plusSeconds(3).toString(), JSONObject(payloads.last().payload).getString("ended_at"))
+        val next = start(worker)
+        assertEquals(at.plusSeconds(1), next.startedAt)
+        assertEquals(RecordingTimeQuality.NETWORK_CALIBRATED, next.timeQuality)
+        assertNotEquals(session.sessionId, next.sessionId)
+        worker.close()
+        assertTrue(db.closed.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test fun additiveTimeQualityMigrationPreservesLegacyRowsAndPersistedRetryBodies() {
+        val file = folder.newFile()
+        val original = RecordingStore(JdbcRecordingDatabase(file))
+        val session = original.start(owner, RecordingMode.LIVE, at, 100)
+        original.append(session, "heart_rate", at.plusSeconds(1), hr)
+        original.stop(session.sessionId, at.plusSeconds(2))
+        val before = original.pending()
+        val request = RecordingUploads(original).next(owner)!!
+        original.close()
+        // Reproduce the previous on-disk schema using the test-only modern SQLite driver.
+        JdbcRecordingDatabase(file).use { it.execute("ALTER TABLE recordings DROP COLUMN time_quality") }
+        RecordingStore(JdbcRecordingDatabase(file)).use { reopened ->
+            assertEquals(before, reopened.pending())
+            assertEquals(request, RecordingUploads(reopened).next(owner))
+            assertFalse(JSONObject(reopened.pending().first().payload).has("time_quality"))
+            assertNull(reopened.database.query("SELECT time_quality FROM recordings").single().single())
+        }
+    }
+
+    @Test fun recordingTimeQualityCannotChangeWithinTheSameSession() {
+        RecordingStore(JdbcRecordingDatabase(folder.newFile())).use { store ->
+            val session = store.start(owner, RecordingMode.LIVE, at, 100, RecordingTimeQuality.DEVICE_UNVERIFIED)
+            assertThrows(IllegalStateException::class.java) {
+                store.append(session.copy(timeQuality = RecordingTimeQuality.NETWORK_CALIBRATED),
+                    "heart_rate", at.plusSeconds(1), hr)
+            }
+            store.append(session, "heart_rate", at.plusSeconds(1), hr)
+            store.stop(session.sessionId, at.plusSeconds(2))
+            val requests = RecordingUploads(store)
+            val first = requests.next(owner)!!
+            assertEquals("device_unverified", JSONObject(first.payload).getString("time_quality"))
+            assertEquals(first, requests.next(owner))
         }
     }
 

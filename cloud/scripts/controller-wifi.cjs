@@ -11,7 +11,8 @@ function permitted(kind, method, path) {
     "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key",
     "/securetoken.googleapis.com/v1/token?key=demo-key",
   ].includes(path);
-  if (method === "GET") return path === `${api}/me`;
+  if (method === "GET") return path === `${api}/me` ||
+    new RegExp(`^${api}/controller/time\\?nonce=[0-9a-f-]{36}$`).test(path);
   if (method === "PUT") return new RegExp(`^${session}(/end)?$`).test(path);
   return method === "POST" && new RegExp(`^${session}/samples$`).test(path);
 }

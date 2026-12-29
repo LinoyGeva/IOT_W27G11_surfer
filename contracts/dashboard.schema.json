@@ -550,6 +550,9 @@
         }
       }
     },
+    "RecordingTimeQuality": {
+      "enum": ["network_calibrated", "device_unverified", "unknown"]
+    },
     "Session": {
       "type": "object",
       "additionalProperties": false,
@@ -561,7 +564,11 @@
         "ended_at": {"$ref": "#/$defs/NullableTimestamp"},
         "last_received_at": {"$ref": "#/$defs/NullableTimestamp"},
         "display_name": {"type": ["string", "null"]},
-        "sharing_revision": {"type": "integer", "minimum": 0}
+        "sharing_revision": {"type": "integer", "minimum": 0},
+        "time_quality": {"$ref": "#/$defs/RecordingTimeQuality"},
+        "recording_state": {"enum": ["recording", "paused", "ended", "unknown"]},
+        "recording_state_changed_at": {"$ref": "#/$defs/NullableTimestamp"},
+        "recording_state_uploaded_at": {"$ref": "#/$defs/NullableTimestamp"}
       }
     },
     "AtlasSample": {

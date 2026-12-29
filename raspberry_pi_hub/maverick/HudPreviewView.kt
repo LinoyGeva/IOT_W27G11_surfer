@@ -37,6 +37,7 @@ class HudPreviewView(context: Context) : View(context) {
             paint.style = Paint.Style.FILL
             paint.color = when (mark) {
                 is HudSessionDot -> Color.RED
+                is HudRing -> mark.colorArgb
                 is HudRect -> mark.colorArgb
                 is HudStroke -> mark.colorArgb ?: contentColor
                 else -> contentColor
@@ -48,6 +49,11 @@ class HudPreviewView(context: Context) : View(context) {
                     canvas.drawRect(mark.x, mark.y, mark.x + mark.width, mark.y + mark.height, paint)
                 }
                 is HudSessionDot -> canvas.drawCircle(mark.centerX, mark.centerY, mark.radius, paint)
+                is HudRing -> {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 2f
+                    canvas.drawCircle(mark.centerX, mark.centerY, mark.radius, paint)
+                }
                 is HudStroke -> {
                     paint.strokeWidth = mark.thickness.toFloat()
                     canvas.drawLine(mark.x1, mark.y1, mark.x2, mark.y2, paint)

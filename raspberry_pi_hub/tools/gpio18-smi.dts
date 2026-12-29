@@ -1,0 +1,36 @@
+// GPIO18-only SMI output. Unlike the stock smi overlay, claims GPIO18 only.
+/dts-v1/;
+/plugin/;
+/ {
+    compatible = "brcm,bcm2711";
+    fragment@0 {
+        target = <&gpio>;
+        __overlay__ {
+            av_led_test_pin: av_led_test_pin {
+                brcm,pins = <18>;
+                brcm,function = <5>; // ALT1: SMI SD10
+                brcm,pull = <0>;
+            };
+        };
+    };
+    fragment@1 {
+        target = <&smi>;
+        __overlay__ {
+            pinctrl-names = "default";
+            pinctrl-0 = <&av_led_test_pin>;
+            assigned-clocks = <&clocks 42>; // BCM2835_CLOCK_SMI
+            assigned-clock-rates = <125000000>;
+            status = "okay";
+        };
+    };
+    fragment@2 {
+        target = <&soc>;
+        __overlay__ {
+            av_led_test_smi_dev {
+                compatible = "brcm,bcm2835-smi-dev";
+                smi_handle = <&smi>;
+                status = "okay";
+            };
+        };
+    };
+};

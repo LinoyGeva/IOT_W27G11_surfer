@@ -9,6 +9,7 @@ import 'history_store.dart';
 import 'layout_surface.dart';
 import 'playback_time.dart';
 import 'preferences.dart';
+import 'session_browser.dart';
 import 'telemetry_widgets.dart';
 import 'telemetry_chart.dart';
 import 'telemetry_values.dart';
@@ -257,6 +258,11 @@ class _HistoryViewState extends State<HistoryView> {
             Text(
               'Common range: ${formatTime(store.commonStart!.toIso8601String(), timezone)} – ${formatTime(store.commonEnd!.toIso8601String(), timezone)}',
             ),
+          for (final item in items)
+            if (sessionTimeNotice(item['metadata']['session'] as Json) != null)
+              Text(
+                '${name(item)} · ${sessionTimeNotice(item['metadata']['session'] as Json)}',
+              ),
           if (store.cursor != null)
             SelectableText(
               'Playback time: ${formatTime(store.cursor!.toIso8601String(), timezone)}',

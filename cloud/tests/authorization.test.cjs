@@ -588,7 +588,7 @@ test("leaving clears old sharing in bounded jobs, including open sessions, witho
   );
 });
 
-test("admin provisioning keeps a stable UUID and does not bypass session privacy", async () => {
+test("admin provisioning keeps a stable UUID and grants global session reads only", async () => {
   const admin = await account("coach");
   const first = await provisionAdmin(
     project,
@@ -605,15 +605,28 @@ test("admin provisioning keeps a stable UUID and does not bypass session privacy
   await signInAgain(admin);
   assert.equal((await api(admin, "GET", "/me")).user.user_type, "admin");
   const surfer = await account();
+  const session = await seedSession(surfer);
+  assert.equal(
+    (await api(admin, "GET", `/sessions/${session}`)).owner.user_id,
+    surfer.user.user_id,
+  );
+  assert.ok(
+    (await api(admin, "GET", "/surfers?mode=live")).items.some(
+      (row) => row.user.user_id === surfer.user.user_id,
+    ),
+  );
+  assert.ok(
+    (await api(admin, "GET", "/sessions?mode=live")).items.some(
+      (row) => row.session.session_id === session,
+    ),
+  );
   await api(
     admin,
-    "GET",
-    `/sessions/${await seedSession(surfer)}`,
-    undefined,
+    "PATCH",
+    `/sessions/${session}`,
+    { display_name: "Not the owner" },
     404,
   );
-  assert.deepEqual((await api(admin, "GET", "/surfers?mode=live")).items, []);
-  assert.deepEqual((await api(admin, "GET", "/sessions?mode=live")).items, []);
   await assert.rejects(provisionAdmin(project, surfer.uid, "Unsafe promotion"));
 });
 
@@ -3044,7 +3057,7 @@ function controllerBatch(
 const uploadBatch = (owner, body, status = 200) =>
   api(owner, "POST", controllerPath(body.session_id, "/samples"), body, status);
 
-test("controller routes are absent outside the two local demo emulator projects", () => {
+test("controller mutations stay gated while clock metadata remains public", () => {
   const local = {
     FUNCTIONS_EMULATOR: "true",
     GCLOUD_PROJECT: project,
@@ -3066,14 +3079,71 @@ test("controller routes are absent outside the two local demo emulator projects"
     const app = require("../lib/app").createApp();
     const routes = app._router.stack.find((layer) => layer.name === "router")
       .handle.stack;
-    assert.equal(
-      routes.some((layer) => layer.route?.path.startsWith("/controller/")),
-      false,
+    const controllerRoutes = routes.filter((layer) =>
+      layer.route?.path.startsWith("/controller/"),
     );
+    assert.deepEqual(
+      controllerRoutes.map((layer) => layer.route.path),
+      ["/controller/time"],
+    );
+    assert.deepEqual(Object.keys(controllerRoutes[0].route.methods), ["get"]);
   } finally {
     if (previous === undefined) delete process.env.FUNCTIONS_EMULATOR;
     else process.env.FUNCTIONS_EMULATOR = previous;
   }
+});
+
+test("offline time quality is stored atomically, visible to the owner and immutable across retries", async () => {
+  const owner = await account();
+  const id = randomUUID();
+  const body = {
+    contract_version: 1,
+    session_id: id,
+    started_at: "2026-12-13T08:00:00Z",
+    time_quality: "device_unverified",
+  };
+  const ack = await api(owner, "PUT", controllerPath(id), body);
+  assert.deepEqual(await api(owner, "PUT", controllerPath(id), body), ack);
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id),
+    { ...body, time_quality: "network_calibrated" },
+    409,
+  );
+  const invalidId = randomUUID();
+  await api(
+    owner,
+    "PUT",
+    controllerPath(invalidId),
+    { ...body, session_id: invalidId, time_quality: "guessed" },
+    422,
+  );
+  const batch = controllerBatch(id, "atlas", "2026-12-13T08:00:01Z");
+  await uploadBatch(owner, batch);
+  await uploadBatch(owner, batch);
+  await api(owner, "PUT", controllerPath(id, "/end"), {
+    contract_version: 1,
+    session_id: id,
+    ended_at: "2026-12-13T08:00:03Z",
+    reason: "user_stop",
+  });
+  const view = await api(owner, "GET", `/sessions/${id}`);
+  validate("SessionMetadata", view);
+  assert.equal(view.session.time_quality, "device_unverified");
+  assert.equal(
+    Date.parse(view.session.started_at),
+    Date.parse(body.started_at),
+  );
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get()).get("time_quality"),
+    "device_unverified",
+  );
+  const { id: legacy } = await controllerStart(owner);
+  assert.equal(
+    (await db.doc(`sessions/${legacy}`).get()).get("time_quality"),
+    "unknown",
+  );
 });
 
 test("controller start/end/samples require verified surfer auth and isolate every owner's retries", async () => {
@@ -3567,4 +3637,236 @@ test("late new batches change history versions while identical and regrouped ret
   assert.equal(await manifest(), after);
   await uploadBatch(owner, { ...batch, batch_id: randomUUID() });
   assert.equal(await manifest(), after);
+});
+
+test("global admin reads include ungrouped and other-group sessions, telemetry and fresh SSE revocation", async () => {
+  const admin = await account("coach"),
+    coach = await account("coach"),
+    otherCoach = await account("coach");
+  await provisionAdmin(project, admin.uid, "Global read admin");
+  await signInAgain(admin);
+  const grouped = await account(),
+    ungrouped = await account(),
+    outside = await account();
+  const north = await group(coach, "North"),
+    south = await group(otherCoach, "South");
+  await approve(coach, grouped, north.group_id);
+  await approve(otherCoach, outside, south.group_id);
+  const live = await seedSession(ungrouped),
+    ended = await seedSession(outside, true);
+  await db
+    .doc(`sessions/${ended}`)
+    .update({ started_at: Timestamp.fromMillis(Date.now() - 60000) });
+  await sample(live, "heart_rate", Date.now(), { bpm: 91 });
+  const directory = await api(admin, "GET", "/session-groups?limit=1");
+  assert.equal(directory.items.length, 1);
+  assert.ok(directory.next_cursor);
+  const next = await api(
+    admin,
+    "GET",
+    "/session-groups?limit=1&cursor=" +
+      encodeURIComponent(directory.next_cursor),
+  );
+  assert.equal(next.items.length, 1);
+  assert.notEqual(directory.items[0].group_id, next.items[0].group_id);
+  await api(coach, "GET", "/session-groups", undefined, 403);
+  await api(null, "GET", "/session-groups", undefined, 401);
+  const people = (await api(admin, "GET", "/surfers?mode=live")).items;
+  assert.equal(people.length, 3);
+  assert.deepEqual(
+    people.find((x) => x.user.user_id === ungrouped.user.user_id)
+      .matching_groups,
+    [],
+  );
+  const filtered = (
+    await api(admin, "GET", `/surfers?mode=live&group_id=${north.group_id}`)
+  ).items;
+  assert.deepEqual(
+    filtered.map((x) => x.user.user_id),
+    [grouped.user.user_id],
+  );
+  assert.equal(
+    (await api(admin, "GET", `/sessions/${live}/latest`)).metrics.heart_rate
+      .value,
+    91,
+  );
+  await api(admin, "GET", `/history/manifest?session_ids=${ended}`);
+  assert.ok(
+    (await sessionPages(admin, "mode=history&limit=1")).some(
+      (x) => x.session.session_id === ended,
+    ),
+  );
+  await api(coach, "GET", `/sessions/${live}`, undefined, 404);
+  await api(coach, "GET", `/sessions/${ended}`, undefined, 404);
+  await api(ungrouped, "GET", `/sessions/${ended}`, undefined, 404);
+  await api(
+    admin,
+    "PATCH",
+    `/sessions/${ended}`,
+    { display_name: "Admin read only" },
+    404,
+  );
+  const response = await fetch(base + `/live/events?session_ids=${live}`, {
+    headers: { Authorization: `Bearer ${admin.token}` },
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  try {
+    await event(reader, "sync_required");
+    await db.doc(`users/${admin.user.user_id}`).update({ user_type: "coach" });
+    await event(reader, "access_revoked");
+    await api(admin, "GET", `/sessions/${live}`, undefined, 404);
+    await api(admin, "GET", "/session-groups", undefined, 403);
+  } finally {
+    await reader.cancel();
+  }
+});
+
+const captureStatus = (
+  id,
+  sequence,
+  state = "paused",
+  changed_at = "2026-12-13T08:00:05Z",
+) => ({
+  contract_version: 1,
+  session_id: id,
+  state_sequence: sequence,
+  state,
+  changed_at,
+});
+test("controller pause/resume reaches coach metadata without ending or refreshing telemetry", async () => {
+  const owner = await account(),
+    coach = await account("coach"),
+    outsider = await account("coach");
+  const g = await group(coach);
+  await approve(coach, owner, g.group_id);
+  const id = randomUUID(),
+    start = {
+      contract_version: 1,
+      session_id: id,
+      started_at: "2026-12-13T08:00:00Z",
+      state_tracking: true,
+    };
+  await api(owner, "PUT", controllerPath(id), start);
+  let view = await api(coach, "GET", `/sessions/${id}`);
+  assert.equal(view.session.recording_state, "recording");
+  const pause = captureStatus(id, 1),
+    ack = await api(owner, "PUT", controllerPath(id, "/state"), pause);
+  validate("controller/SessionStateAck", ack);
+  const snapshot = await api(coach, "GET", `/live/snapshot?session_ids=${id}`);
+  view = snapshot.items[0].metadata;
+  validate("SessionMetadata", view);
+  assert.equal(view.session.recording_state, "paused");
+  assert.equal(view.session.ended_at, null);
+  assert.equal(view.session.last_received_at, null);
+  assert.ok(view.session.recording_state_uploaded_at);
+  assert.deepEqual(
+    await api(owner, "PUT", controllerPath(id, "/state"), pause),
+    ack,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    { ...pause, state: "recording" },
+    409,
+  );
+  await uploadBatch(
+    owner,
+    controllerBatch(id, "atlas", "2026-12-13T08:00:04Z"),
+  );
+  await api(owner, "PUT", controllerPath(id), start); // Start retry never resets Paused.
+  assert.equal(
+    (await api(coach, "GET", `/sessions/${id}`)).session.recording_state,
+    "paused",
+  );
+  const received = (await db.doc(`sessions/${id}`).get()).get(
+    "last_received_at",
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 2, "recording", "2026-12-13T08:00:08Z"),
+  );
+  await api(owner, "PUT", controllerPath(id, "/state"), pause); // Older retry cannot regress Resume.
+  assert.equal(
+    (await api(coach, "GET", `/sessions/${id}`)).session.recording_state,
+    "recording",
+  );
+  assert.ok(
+    (await db.doc(`sessions/${id}`).get())
+      .get("last_received_at")
+      .isEqual(received),
+  );
+  await api(outsider, "GET", `/sessions/${id}`, undefined, 404);
+  await api(null, "PUT", controllerPath(id, "/state"), pause, 401);
+  await api(coach, "PUT", controllerPath(id, "/state"), pause, 403);
+  const other = await account();
+  await api(other, "PUT", controllerPath(id, "/state"), pause, 404);
+  const direct = await fetch(
+    `http://127.0.0.1:8180/v1/projects/${project}/databases/(default)/documents/sessions/${id}/controller_states/1`,
+    { headers: { Authorization: `Bearer ${owner.token}` } },
+  );
+  assert.equal(direct.status, 403);
+});
+
+test("buffered status is monotonic, retry-safe and never reopens an ended session", async () => {
+  const owner = await account(),
+    { id } = await controllerStart(owner);
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get()).get("recording_state"),
+    "unknown",
+  );
+  const latest = captureStatus(id, 4, "recording", "2026-12-13T08:00:20Z");
+  await api(owner, "PUT", controllerPath(id, "/state"), latest);
+  await api(owner, "PUT", controllerPath(id, "/state"), captureStatus(id, 1));
+  assert.equal(
+    (await db.doc(`sessions/${id}`).get()).get("recording_state"),
+    "recording",
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 5, "paused", "2026-12-13T08:00:10Z"),
+    422,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/end"),
+    controllerEnd(id, "2026-12-13T08:00:15Z"),
+    422,
+  );
+  await api(owner, "PUT", controllerPath(id, "/end"), controllerEnd(id));
+  const ended = (await db.doc(`sessions/${id}`).get()).data();
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 3, "paused", "2026-12-13T08:00:15Z"),
+  );
+  await api(owner, "PUT", controllerPath(id, "/state"), latest);
+  const after = (await db.doc(`sessions/${id}`).get()).data();
+  assert.equal(after.recording_state, "ended");
+  assert.ok(
+    after.recording_state_uploaded_at.isEqual(
+      ended.recording_state_uploaded_at,
+    ),
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    captureStatus(id, 6, "paused", "2026-12-13T08:02:00Z"),
+    422,
+  );
+  await api(
+    owner,
+    "PUT",
+    controllerPath(id, "/state"),
+    { ...latest, state_sequence: 0 },
+    422,
+  );
 });

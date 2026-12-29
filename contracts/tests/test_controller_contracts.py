@@ -46,6 +46,15 @@ class ControllerContractsTest(unittest.TestCase):
             registry=REGISTRY, format_checker=FormatChecker(),
         ).validate(EXAMPLE["diagnostic_log"])
 
+    def test_capture_state_is_explicit_sequenced_and_cannot_select_server_time(self):
+        state = {"contract_version": 1, "session_id": EXAMPLE["start"]["session_id"],
+                 "state_sequence": 1, "state": "paused", "changed_at": EXAMPLE["start"]["started_at"]}
+        validator("SessionState").validate(state)
+        for fields in [{"state_sequence": 0}, {"state": "ended"}, {"uploaded_at": state["changed_at"]}]:
+            self.assertFalse(validator("SessionState").is_valid(dict(state, **fields)))
+        validator("SessionStateAck").validate({"contract_version": 1, "session_id": state["session_id"],
+            "operation": "state", "state_sequence": 1, "state": "paused", "accepted_at": state["changed_at"]})
+
     def test_controller_cannot_select_owner_sharing_or_server_times(self):
         cases = [("SessionStart", EXAMPLE["start"]), ("SessionEnd", EXAMPLE["end"]),
                  ("SampleBatch", EXAMPLE["batches"][0])]

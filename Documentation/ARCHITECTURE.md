@@ -14,6 +14,10 @@ flowchart LR
 
 The hub is one Android application running directly on the Pi. It owns acquisition, processing, local persistence, display and upload. Initial Android, Bluetooth, SDK and direct Wi-Fi checks are recorded in the [hub verification](../raspberry_pi_hub/README.md#verification); sustained operation and physical interruption testing remain pending.
 
+`HubApplication` also owns application UTC calibration beside recording and
+upload. Its [clock contract](../contracts/controller-integration.md#application-clock-calibration)
+defines initialization, offline readiness and fixed session time anchors.
+
 ## Implementation directories
 
 ```text
@@ -35,8 +39,11 @@ All four folders belong to one Android application. Device code emits readings a
 Sensor exploration lives separately in `sensor_understanding/<device_name>/`:
 bench receivers, packet investigation and hardware observations. For a future
 device, add that investigation folder and its eventual adapter directly under
-`raspberry_pi_hub/<device_name>/`. Implementation unit tests belong to the
-production module's configured test source sets, not the sensor investigations.
+`raspberry_pi_hub/<device_name>/`. Implementation unit tests belong to the production module's configured test
+source sets, not the sensor investigations. The button tests requested under
+`Unit Tests/session_button/` and LED integration tests under `Unit Tests/leds/hub/`
+are registered in the hub module's test source set. Standalone button/LED apps
+remain under `Unit Tests/` and share production LED transport sources.
 No extra package hierarchy is needed in the repository layout.
 
 The Flutter web dashboard for coaches, surfers and administrators lives

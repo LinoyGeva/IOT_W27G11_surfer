@@ -1,5 +1,18 @@
 # AeroVision web client
 
+Verified surfers can open **Connect a device** for the Android Chrome BLE/Wi-Fi
+prototype. Pi Wi-Fi is optional for Bluetooth discovery. Pairing requirements,
+current limits and the hardware test sequence are documented in the
+[provisioning contract](../contracts/wifi-provisioning.md). Automatic current-surfer, coach-selected group surfer and admin-selected any-surfer assignment follows the [account contract](../contracts/controller-accounts.md), including role-specific Home behavior and sequential coach setup. The
+[equipment extension](../contracts/phone-equipment.md) adds Pi-owned Glasses,
+Atlas and HR selection, connection status and reviewed Finish. Phone Wi-Fi
+controls are available on an explicitly provisioned managed Pi, as described in
+the provisioning contract; phone recording controls are a later checkpoint.
+
+Firebase release builds use content-hashed web bundles and an inline Flutter
+bootstrap. Hosting revalidates the entry HTML and legacy startup scripts so a
+reload picks up a new deployment without clearing sign-in/browser storage.
+
 The client provides Firebase sign-in/registration, password visibility/reset, email
 verification, interrupted-profile recovery, own profile editing, groups,
 invitation preview/consent, member/request management and Head Coach transfer.
@@ -246,3 +259,5 @@ previously timed out, so browser-level layout interactions, native close/refresh
 behavior remain manual review steps.
 This is not evidence of production deployment, hardware integration or sustained
 telemetry performance.
+
+Admin Live/History browsing uses all groups and surfers, organized as group → surfer → session, with an Ungrouped branch. A surfer belonging to multiple groups can appear in multiple branches; selection still uses one original session UUID and one session per surfer. Coach membership and surfer sharing rules remain unchanged. The [logging catalogue](../contracts/logging.md) explains saved audit events versus controller diagnostics that are not yet uploaded.

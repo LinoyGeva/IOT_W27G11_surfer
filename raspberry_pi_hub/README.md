@@ -3,15 +3,16 @@
 The native Android application integrates **live Garmin HRM + Vakaros Atlas data
 with the Maverick HUD**, extending the session UI from `ab0c7f1` with a fifth metrics page. An optional
 explicit simulator remains available. Checkpoint 9C adds durable local recording
-and tap-to-start/stop. Checkpoint 9D adds authenticated, recoverable uploads to the
-local Firebase Emulators in configured debug builds. Production uploads remain off.
+and tap-to-start/pause/resume. Checkpoint 9D adds authenticated, recoverable uploads to the
+local Firebase Emulators in configured debug builds. Explicit online builds use
+the configured Firebase HTTPS backend; unconfigured builds do not upload.
 The PU is the Android Pi screen; the coach Flutter client remains a separate
 component. The [controller contract](../contracts/controller-integration.md)
 owns the shared lifecycle and backend boundary. Initial hardware checks are
 recorded under [Verification](#verification); checkpoint 9E remains in progress.
 
 `main/` owns session state, live-source freshness, shared BLE lifecycle, the
-foreground receiver, local recording/outbox, simulation and the PU Activity. `garmin_hrm/` owns the SIG
+foreground receiver, application clock, local recording/outbox, simulation and the PU Activity. `garmin_hrm/` owns the SIG
 heart-rate decoder/adapter; `vakaros_atlas/` owns the Atlas decoder/adapter.
 `maverick/` owns HUD
 geometry, SDK rendering, the offline preview and touch translation. Gradle maps
@@ -45,6 +46,14 @@ raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon assembleDebug testDebug
 raspberry_pi_hub/gradlew -p raspberry_pi_hub --no-daemon installDebug
 ```
 
+For the configured online build, add
+`-PfirebaseConfig=../local_data/firebase/aerovision.web.json` to both Gradle
+commands. The ignored file contains public client settings as described in the
+[online guide](../cloud/README.md#online-deployment). Live Start works offline
+using the Pi's date marked unverified when calibration is unavailable. An
+unconfigured build supports capture with a configured owner and mock previews. Debug emulator
+configuration is described under [Emulator synchronization](#emulator-synchronization).
+
 Launch **AeroVision** on the Pi. The app requests Bluetooth permissions and
 automatically connects to configured glasses. On a new installation it scans for
 six seconds and connects to a single discovered Maverick; multiple matches open
@@ -62,25 +71,34 @@ offline Canvas renderer; text rasterization can differ from the glasses.
    exact BLE addresses, with name/service hints. Use **Clear selection** to disconnect/unassign just that sensor. Confirm physical identity;
    hints never select a device automatically. The selected addresses are saved
    locally on this hub; use a different address for each source.
-3. Leave **Mock data** off (the default), then **Start Session**. Each selected
+3. Leave **Mock data** off (the default). While the app is visible, each selected
    sensor scans for its saved address, connects, discovers services and enables
    notifications. Atlas acknowledges MAIN then AUX subscriptions before the
    `02 09 01` activation write, once per connection. Garmin enables `0x2A37`.
-4. The PU reports each source independently. **Connect sensors** retries service
+4. Check the status icons before **Start Session**. Idle/paused monitoring updates
+   source readiness in memory without saving samples or creating a session. Links
+   stay connected through Start/Pause/Resume/End. With phone setup enabled,
+   equipment monitoring also continues without the Pi screen. Otherwise leaving
+   the app stops idle monitoring; active recording continues in the
+   foreground service. **Connect sensors** retries service
    startup after permission or foreground-start errors; connection failures
-   retry automatically. Missing selections remain available to choose during a
-   session. On Android 11, enable system location services for scanning.
+   retry automatically. End any open session before changing equipment.
+   On Android 11, enable system location services for scanning.
 
 The [connected-device foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types#connected-device) owns both GATT links and a renewable partial wake lock,
 so live acquisition continues when the Activity pauses or the display sleeps.
-The existing Activity-owned Maverick SDK keeps receiving HUD frames while that
-Activity exists, including while paused; recreation reattaches and resubmits the
-current scene. Finishing/recreating the Activity no longer ends a recording.
+The application-owned Maverick SDK keeps receiving HUD frames independently of
+the optional Pi Activity. The Activity attaches its preview/status listeners;
+finishing/recreating it does not replace the SDK owner or end a recording.
 The foreground sensor service is configured to continue after task removal;
 this lifecycle still needs device verification. After process death/reboot, the
 next app launch recovers durable records and closes any interrupted recording
 at its latest durable reception time (start time if empty), leaving recording OFF.
 Nothing fabricates readings for the downtime.
+
+Phone equipment selection and its cancellation/Finish rules are owned by the
+[equipment setup contract](../contracts/phone-equipment.md). Wi-Fi configuration
+remains manual for this checkpoint; no Android device-owner change is made.
 
 Each source has its own connection, timeout, retry and reception timestamp.
 Disconnects clear only that source. Valid-packet silence makes its fields `--`
@@ -112,26 +130,42 @@ adb logcat -T 1 -v time 'AeroVisionLive:I' '*:S'
 
 ## Controls and display
 
-- **Start Session**, or a side tap while OFF: save a new local session, then
+- **Start Session**, or a side tap with no open session: save a new local session, then
   turn the recording dot ON. Live mode opens the first available metrics page
   (Blank while waiting); mock mode opens HR.
-- **Next page**, or a side swipe in either direction: HR → course/speed →
-  speed/heel/trim → Course–Heading Offset → blank → HR. Swipes never change
-  recording state, UUID or start time. Long-tap has no recording action.
-- **Stop recording**, or another side tap: close capture, save the immutable end
-  and retain pending data, then turn the dot OFF. Start afterward creates a new
-  UUID. SDK taps immediately following another tap/swipe are debounced using the
-  [configured interval](../Parameters/README.md); physical delivery remains unverified.
+- **Next page**, or a side swipe in either direction while recording:
+  HR → course/speed → speed/heel/trim → Course–Heading Offset → blank → HR,
+  retaining the same session.
+  **A swipe while paused ends the session immediately**; the next tap creates a
+  fresh session. Swiping with no open session does nothing. Long-tap has no
+  recording action.
+- **Pause recording**, or another side tap: drain accepted callbacks, then turn
+  the red dot into amber pause bars. **Resume recording**, or a tap while paused,
+  continues the same UUID and start time; no samples are captured during the pause.
+- **End session**, next to **Sign out surfer**, confirms the final end for an
+  active or paused session. The next Start/tap creates a fresh UUID. Signing out
+  also finishes a paused session; pause capture first to change accounts.
+- A successful explicit sign-in starts a fresh session on the next Start, even
+  for the same surfer. Failed sign-in preserves the previous account/session.
+  The popup stays open with an error and permits retry; while connecting its
+  controls and dismissal are disabled. A verified connection displays confirmation.
+- SDK taps immediately following another tap/swipe are debounced using the
+  [configured interval](../Parameters/README.md).
 - Android Back retains its PU confirmation dialog; its buttons or timeout
-  confirm/cancel. A side tap still stops immediately while that dialog is open.
+  confirm/cancel. A side tap pauses capture and cancels that dialog.
 
 The mapping uses Sport SDK 2.6.2 `Screen.onTouch(TouchDirection)` and enables touch
 only. See the vendor [samples](https://github.com/everysight-maverick/samples/tree/main/android)
 and [display capabilities](https://everysight.github.io/maverick_docs/sdk-engine/display/).
 The HUD uses a 640×400 `FullScreen`, configurable native vector colors and stock small text,
-fixed numeric cells, a lower metrics layout and a small red dot at the top right
-only after durable local recording starts. Saving Stop keeps the dot until the
-commit finishes; a storage failure turns it off and shows a PU error / CHECK PI.
+fixed numeric cells and a lower metrics layout. The top-right session icon is a
+gray hollow circle with no open session, a red dot after durable recording starts
+or resumes, and amber pause bars after accepted callbacks drain. The paused icon
+remains during its final end write; the gray circle appears after it commits.
+The glasses HUD omits READY, Start Session, PAUSED and Resume recording labels.
+PU controls and accessibility descriptions still name the state/actions; disk
+errors and saving feedback remain visible. A storage failure turns recording
+off and shows a PU error / CHECK PI.
 Pure in-memory HUD previews never show a recording dot.
 The blank page keeps the dot, battery and source-status icons and remains in the active session; a swipe
 returns to HR. Simulation banners, page counters and angle-unit labels are omitted.
@@ -155,13 +189,24 @@ Mock mode retains all pages so missing-value fixtures remain inspectable.
 
 Each metrics page names its required source in the PU session summary: HR needs the HR band; course/speed, speed/heel/trim and
 Course–Heading Offset need Atlas. Blank requires neither. Both source icons
-remain beside the battery on every active page and on end confirmation: a
+remain beside the battery on the start/paused screen, every active page and end confirmation: a
 heart for HR, a satellite for Atlas. A red X crosses only an unavailable source.
 HR availability needs a fresh nonzero reading without reported contact loss;
 Atlas availability needs a fresh valid packet and does not imply a GNSS fix.
 Missing/unassigned/stale HR never suppresses Atlas fields, and missing Atlas
 never suppresses BPM. In mock mode, these indicators describe the synthetic
 fixture rather than physical connections.
+
+A Wi-Fi icon appears to the left of the sensor icons on all these screens,
+using the same light-gray available and muted-gray unavailable colors.
+It is uncrossed only when Android's default network uses Wi-Fi and reports
+validated internet access. No Wi-Fi, captive portals and unconfirmed internet
+all show the same red diagonal slash, matching the unavailable sensor marks.
+This indicates Wi-Fi internet readiness;
+surfer sign-in and successful backend upload remain separate in the PU sync
+status. Network changes never start, pause or end a recording, and offline
+recording remains available. The existing glasses battery colors also remain
+visible before Start and while paused; no sensor battery field is inferred.
 
 The **Course–Heading Offset** page places COG and HDG side by side above the
 large absolute difference (one decimal degree) and a horizontal direction arrow.
@@ -216,19 +261,30 @@ is added in 9C. No readings are fabricated for an unavailable source.
 
 Each sample gets its UUID once on capture. Reception UTC is anchored at session
 start and advanced with Android elapsed-realtime nanoseconds, preserving order
-across wall-clock changes. The current BLE adapter supplies millisecond elapsed
-reception times; this is not sensor observation timing. Clock synchronization,
-reference/sign conventions and real device timing still need teammate verification.
+across wall-clock changes. Start uses calibrated application UTC when available,
+or the Pi's date marked **Time unverified**. Recording is not blocked by Wi-Fi
+or missing calibration, including after reboot. The PU shows clock readiness
+and the active session's time warning separately from upload status. Calibration
+is restored after an app restart only within the same boot/backend.
+Mock input is independent. The
+[clock contract](../contracts/controller-integration.md#application-clock-calibration)
+owns cache, refresh, timestamp preservation and TLS/OS-date limitations.
+The current BLE adapter supplies millisecond elapsed reception times; this is
+not sensor observation timing. Reference/sign conventions and real device timing
+still need teammate verification.
 Queue rows retain owner, input mode and exact payload through restart. The 9D
 uploader clears only fully acknowledged operations, in one local transaction.
-Wi-Fi has no influence on local recording; synchronization is described below.
+Losing Wi-Fi does not end or pause recording;
+upload synchronization is described below.
 
 With local synchronization configured, sign in to a verified surfer account
 created through the emulator dashboard. Its server-mapped application UUID owns
-new live recordings and remains cached for offline recording. Account changes
-are allowed only while recording is OFF; existing queued records keep their
-original owner. `-PrecordingOwnerId=SURFER_APPLICATION_UUID` remains an optional
-public fallback for capture-only builds, not authentication or upload authority.
+new live recordings and remains cached for offline recording. The
+[controller contract](../contracts/controller-integration.md#local-recording-lifecycle)
+owns pause/resume, account changes and final-end behavior; queued records keep
+their original owner. `-PrecordingOwnerId=SURFER_APPLICATION_UUID` remains an optional
+public owner fallback, not authentication or upload authority. A configured
+backend is needed for calibration/upload, not for local capture.
 Without a signed-in or explicitly configured owner, live Start reports an error
 and records nothing. Mock recordings retain their separate synthetic identity
 and are never selected for upload.
@@ -252,7 +308,8 @@ for a physical Pi; it requires no ADB forwarding or ongoing debugging connection
 [Firebase Emulators](../cloud/README.md#run-locally) on that development machine.
 Auth/Functions must be reachable at their configured local ports through the
 gateway, while the emulators themselves remain bound to loopback.
-The default host is empty (sync disabled), and release builds never enable sync.
+The default emulator host is empty (emulator sync disabled), and release builds
+never enable HTTP emulator sync. Online builds use the separately configured HTTPS endpoints.
 Only the two demo project paths and explicitly configured localhost/unicast IPv4
 hosts are accepted. Cleartext
 networking is enabled only by the debug manifest for these local emulators.
@@ -279,7 +336,7 @@ original request for retry. Timeout/lost responses retry unchanged IDs and bodie
 
 After a valid server receipt, one SQLite transaction consumes those outbox rows,
 releases their sample budget and discards the request. Fully synchronized ended
-session metadata is also removed; open capture metadata stays until Stop. There
+session metadata is also removed; open capture metadata stays until final End. There
 is no deletion before valid acknowledgment, and local acknowledgment rollback
 keeps the original intent. The backend retains its immutable retry receipts.
 This is the default local retention policy: pending data is retained until sync;
@@ -298,6 +355,100 @@ delete samples. The PU shows account, synchronization state and pending count in
 reserved space. Capture errors remain separate from network/authentication status.
 
 ## Verification
+
+The phone equipment checkpoint adds three independent source selectors and an
+application-owned glasses SDK. Its local/native results, published UI review and
+remaining hardware limits are recorded in the
+[equipment contract](../contracts/phone-equipment.md#verification).
+
+The BLE Wi-Fi provisioning prototype includes the command engine, Android GATT
+service and Chrome browser controls. Authenticated Android pairing is enabled
+only in the explicitly selected debug test build. Bounded Pi/Android Chrome
+discovery, protected Wi-Fi scanning and reconnect checks passed on 2026-12-27;
+the managed Pi Wi-Fi controls now support new and saved personal networks.
+The user confirmed joining a personal network and recovering from Pi Wi-Fi off
+using saved settings from the phone. Production headless authorization remains pending.
+Its evidence, limits and test procedure are owned by the
+[Wi-Fi provisioning contract](../contracts/wifi-provisioning.md).
+
+Paused-swipe final end and the three session-state icons were checked on the
+Raspberry Pi 4, Android 14/API 34, on 2026-12-27. Three native tests passed:
+two `HudReadyUiTest` cases and `PausedSwipeRecordingTest`. The ring-color test
+initially sampled an anti-aliased edge; sampling inside the same stroke corrected
+that assertion without changing the renderer. The gesture test uses injected
+SDK events and synthetic samples in isolated native SQLite; it never uploads
+them. That debug build and 104 JVM tests also passed, with one opt-in
+emulator integration test skipped.
+
+Separately, the wearer physically tapped Start, paused (amber bars), resumed
+(red dot), then paused and swiped to end (gray hollow circle). Native UI and
+SQLite readback confirmed active/paused/ended states, identical UUID/start time
+across Resume, a durable `user_stop` end, and a different UUID on a new start.
+The first attempt included additional user gestures, clarified before repeating
+the staged sequence; it was not a spontaneous end. HR/Atlas had no fresh samples,
+so this verifies controls and wearer-reported icons, not sensor data or optical
+latency. Application time calibration was unavailable, and these test sessions
+retained their original Pi dates marked `device_unverified`; no clock change or
+timestamp rewrite was made. Existing queued data and five account/sensor
+preference files matched the baseline at final readback. During the restart
+checks one saved sign-in was found cleared; after the user said logout was
+unintended, its original encrypted file was restored on the same Pi and the
+account loaded successfully. The logout's cause was not established. Upload
+status remained offline, so this check does not verify live cloud upload.
+Recording was left stopped. Private evidence
+is in `local_data/phone-setup/pi-20261227/EXPERIMENT.md`; the original local-build
+plan remains in `local_data/session-ui/paused-swipe/EXPERIMENT.md`.
+
+The pre-recording status bar and Wi-Fi icon passed debug/release builds,
+86 JVM tests (one opt-in emulator integration test skipped) and one Pi native
+UI test on Android API 34. The native test used synthetic display fixtures,
+checked matching PU/SDK cached frames and Wi-Fi pixels, and never started a
+recording. A normal idle run reported validated Wi-Fi, while the selected HR
+and Atlas did not provide fresh measurements. Before/after backups both held
+zero recordings/outbox entries, with saved accounts and sensor selections
+unchanged. Physical Wi-Fi loss and wearer-visible HUD acceptance remain pending.
+Local evidence is in `local_data/session-ui/display-status/EXPERIMENT.md`.
+
+The offline-start correction passed **82 JVM tests** (one opt-in emulator test
+skipped), **93 backend emulator tests**, **123 Flutter tests**, Flutter analysis,
+debug/release/test APK builds and the production web build. **Three native tests
+passed on the Pi**: an injected offline-boot recording in isolated native SQLite,
+actual HTTPS calibration, and cache boot/source checks. The offline simulation
+started without calibration, kept one UUID through pause/resume, and saved
+samples/end using the original Pi date marked `device_unverified`. No test data
+was uploaded or added to the normal queue. The app's real existing database
+gained the nullable time-quality column; pending count remained zero and account
+and sensor-selection settings were byte-identical. The API/dashboard and tested
+APK are deployed/installed. This supersedes the prior requirement to wait for
+Wi-Fi before live Start. Physical Wi-Fi loss/power-cycle tests remain user review
+checks; private evidence is under ignored `local_data/firebase/offline-recording-*`.
+
+The automatic application-clock phase passed **79 JVM tests** (one opt-in
+emulator integration skipped), **92 backend emulator tests**, debug/release
+APK builds and Android test APK compilation. **Four native tests passed on the
+Pi**: actual HTTPS calibration, isolated cache boot/source checks, and two
+synthetic sign-in dialog checks. The observed app-minus-backend time difference
+was **+248 ms** while Android system time remained **2,818,662 ms behind**.
+This is one network comparison, not a precision guarantee. No manual system-clock
+correction or ADB forwarding was used; ADB installed and observed the tests.
+The API endpoint is deployed in the existing online project and the tested APK
+is installed. Post-test queue count remained zero, with identical saved-account
+and sensor-selection settings. Private evidence is under ignored
+`local_data/firebase/network-clock-*`. Physical reboot/Wi-Fi loss, long offline
+drift and sensor timing remain outside this focused check.
+
+The sign-in/session-controls update passed **72 JVM tests** (one opt-in emulator
+test skipped), debug/release APK builds and Android test APK compilation.
+**Three focused native UI tests passed on the Raspberry Pi 4, Android API 34**:
+popup validation/mismatch/retry/success, pending-dialog lifecycle, and
+start → pause → resume with the same UUID → confirmed End. Authentication
+outcomes and SDK touch callbacks were synthetic; no real surfer password or
+wearer gesture was used. Exact before/after SQLite comparison preserved all
+**345 existing pending records**, with two additional synthetic session intents
+and no open session after cleanup. Physical pause/resume gestures and a real
+sign-in remain review checks. This supersedes the earlier tap-to-final-end
+behavior in the historical checks below. Private evidence is under ignored
+`local_data/firebase/session-controls-*`.
 
 Checkpoint 9D passed **64 local JVM tests**, debug/release APK builds and
 compilation of the Android test APK. Lint reported **0 errors and 33 warnings**
@@ -617,3 +768,16 @@ unless explicitly enabled. The wearer previously confirmed physical display
 visibility. The revised physical swipe behavior and arrow readability still need
 wearer confirmation. Local reports, screenshots and source fingerprints
 are under the ignored `local_data/session-ui/` directory.
+
+### Phone-assigned surfer accounts
+
+The [account contract](../contracts/controller-accounts.md) describes Keystore identity, encrypted scoped grants and SQLite recording bindings. Configure public `HUB_SIGNING_PUBLIC_KEY` with the Firebase build configuration; keep the backend private key out of APKs. The account checkpoint was installed on December28; [current-surfer acceptance](../contracts/controller-accounts.md#installed-current-surfer-acceptance-2026-12-28) records verified phone assignment/recording and remaining physical tests.
+
+### Physical button and status pixels
+
+The [physical controls contract](../contracts/physical-controls.md) owns setup,
+configuration and verification. The existing button lifecycle now reads GPIO23;
+five status pixels on GPIO18 use the shared, hardware-timed SMI/DMA driver.
+Build with `-PphysicalButtonEnabled=true -PphysicalPixelsEnabled=true` after
+per-app GPIO/SMI provisioning. LED writes have a separate worker and failure
+boundary. The standalone fixtures remain under [Unit Tests](<../Unit Tests/README.md>).

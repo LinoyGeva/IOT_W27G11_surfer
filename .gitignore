@@ -47,3 +47,4 @@ node_modules/
 /cloud/firebase-export-*/
 /.firebase-test.generated.json
 /.firebase-deploy.generated.json
+/cloud/.secret.local

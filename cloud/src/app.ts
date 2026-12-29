@@ -1,5 +1,5 @@
 import express, { Request, Response, NextFunction } from "express";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { actor, identify, register, updateProfile } from "./accounts";
 import { ApiError, Identity, jsonValue } from "./models";
 import * as groups from "./groups";
@@ -12,6 +12,12 @@ import * as sessions from "./sessions";
 import * as telemetry from "./telemetry";
 import { historyManifest, historySnapshot, historyStep } from "./history";
 import { liveEvents } from "./telemetry-events";
+import {
+  listAssignmentSurfers,
+  prepareHandoff,
+  commitHandoff,
+  identifyUpload,
+} from "./device-accounts";
 
 type Handler = (
   req: Request,
@@ -55,7 +61,17 @@ export function createApp() {
   }
   const controllerUploads = controller.controllerUploadsEnabled();
   if (controllerUploads)
-    app.use("/api/v1/controller", express.json({ limit: "128kb" }));
+    app.use(
+      "/api/v1/controller",
+      express.json({
+        limit: "128kb",
+        verify: (_req, res, buffer) => {
+          (res as Response).locals.uploadDigest = createHash("sha256")
+            .update(buffer)
+            .digest("hex");
+        },
+      }),
+    );
   app.use(express.json({ limit: "16kb" }));
   const router = express.Router();
   const route = (
@@ -67,7 +83,27 @@ export function createApp() {
     router[method](path, (req, res, next) => {
       Promise.resolve()
         .then(async () => {
-          const identity = await identify(req.headers.authorization);
+          const identity = path.startsWith("/controller/sessions/")
+            ? await identifyUpload(
+                req.headers.authorization,
+                uuid(req.params.id),
+                {
+                  method: req.method,
+                  path: req.path,
+                  digest:
+                    res.locals.uploadDigest ??
+                    (Buffer.isBuffer(
+                      (req as Request & { rawBody?: Buffer }).rawBody,
+                    )
+                      ? createHash("sha256")
+                          .update(
+                            (req as Request & { rawBody: Buffer }).rawBody,
+                          )
+                          .digest("hex")
+                      : ""),
+                },
+              )
+            : await identify(req.headers.authorization);
           if (input) validate(input, req.body);
           const result = await handler(req, identity, res);
           if (!res.headersSent) res.json(jsonValue(result));
@@ -75,6 +111,19 @@ export function createApp() {
         .catch(next);
     });
   };
+  // Public infrastructure metadata only. No account, app data or Firestore access.
+  router.get("/controller/time", (req, res, next) => {
+    try {
+      validate("controller/ClockQuery", req.query);
+      res.json({
+        contract_version: 1,
+        nonce: req.query.nonce,
+        server_time: new Date().toISOString(),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
   route(
     "post",
     "/registration",
@@ -85,6 +134,18 @@ export function createApp() {
     logs.logOptions(identity),
   );
   if (controllerUploads) {
+    route("get", "/controller/surfers", async (req, identity) =>
+      listAssignmentSurfers(identity, req.query),
+    );
+    route("post", "/controller/handoffs", async (req, identity) =>
+      prepareHandoff(identity, req.body),
+    );
+    router.post("/controller/handoffs/commit", (req, res, next) => {
+      Promise.resolve()
+        .then(() => commitHandoff(req.body))
+        .then((result) => res.json(result))
+        .catch(next);
+    });
     route("put", "/controller/sessions/:id", async (req, identity) => {
       validate("Empty", req.query);
       return controller.start(identity, uuid(req.params.id), req.body);
@@ -92,6 +153,10 @@ export function createApp() {
     route("put", "/controller/sessions/:id/end", async (req, identity) => {
       validate("Empty", req.query);
       return controller.end(identity, uuid(req.params.id), req.body);
+    });
+    route("put", "/controller/sessions/:id/state", async (req, identity) => {
+      validate("Empty", req.query);
+      return controller.captureState(identity, uuid(req.params.id), req.body);
     });
     route("post", "/controller/sessions/:id/samples", async (req, identity) => {
       validate("Empty", req.query);
@@ -188,6 +253,9 @@ export function createApp() {
         req.body.expected_revision,
       ),
     "LayoutReset",
+  );
+  route("get", "/session-groups", async (req, identity) =>
+    sessions.listSessionGroups(identity, req.query),
   );
   route("get", "/groups", async (req, identity) => {
     const p = page(req.query);

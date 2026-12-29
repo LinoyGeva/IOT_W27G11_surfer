@@ -10,8 +10,14 @@ import 'settings.dart';
 import 'sessions.dart';
 import 'layout_guard.dart';
 import 'logs_view.dart';
+import 'device_setup_page.dart';
+import 'device_setup_store.dart';
+import 'device_setup_transport.dart';
+import 'device_setup_platform.dart';
+import 'device_home.dart';
 
 enum Destination {
+  home,
   live,
   history,
   liveLogs,
@@ -19,9 +25,11 @@ enum Destination {
   groups,
   management,
   settings,
+  deviceSetup,
 }
 
 const titles = {
+  Destination.home: 'Home',
   Destination.live: 'Live',
   Destination.history: 'History',
   Destination.liveLogs: 'Live Logs',
@@ -29,6 +37,7 @@ const titles = {
   Destination.groups: 'Groups',
   Destination.management: 'Group Management',
   Destination.settings: 'Settings',
+  Destination.deviceSetup: 'Connect a device',
 };
 
 class CloseMenuIntent extends Intent {
@@ -44,12 +53,14 @@ class DashboardShell extends StatefulWidget {
     required this.refreshProfile,
     required this.profileSaved,
     required this.signOut,
+    this.deviceTransport,
   });
   final DashboardApi api;
   final Json me;
   final PreferencesStore preferences;
   final Future<void> Function() refreshProfile, signOut;
   final void Function(Json) profileSaved;
+  final DeviceSetupTransport? deviceTransport;
   @override
   State<DashboardShell> createState() => _DashboardShellState();
 }
@@ -63,15 +74,19 @@ class _DashboardShellState extends State<DashboardShell> {
     debugLabel: 'Navigation choices',
     traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
   );
-  Destination selected = Destination.groups;
-  final visited = <Destination>{Destination.groups};
+  Destination selected = Destination.home;
+  final visited = <Destination>{Destination.home};
+  late final DeviceSetupStore deviceSetup;
+  String? setupConfirmation;
   bool canManage = false;
   String? historySession;
   StreamSubscription<void>? updates;
   String get role => widget.me['user']['user_type'] as String;
   List<Destination> get allowed => [
+    Destination.home,
     if (role != 'surfer') Destination.live,
     Destination.history,
+    Destination.deviceSetup,
     if (role == 'admin') ...[Destination.liveLogs, Destination.historicalLogs],
     Destination.groups,
     if (role != 'surfer' && canManage) Destination.management,
@@ -80,10 +95,17 @@ class _DashboardShellState extends State<DashboardShell> {
   @override
   void initState() {
     super.initState();
+    deviceSetup = DeviceSetupStore(
+      widget.deviceTransport ?? createDeviceSetupTransport(),
+    )..addListener(_deviceChanged);
+    if (role == 'admin') selected = Destination.groups;
     final screen = Uri.base.queryParameters['screen'];
     if (screen == 'history') selected = Destination.history;
     if (screen == 'live' && role != 'surfer') selected = Destination.live;
     if (screen == 'settings') selected = Destination.settings;
+    if (screen == 'deviceSetup') {
+      selected = Destination.deviceSetup;
+    }
     if (role == 'admin' && screen == 'liveLogs') {
       selected = Destination.liveLogs;
     }
@@ -96,6 +118,10 @@ class _DashboardShellState extends State<DashboardShell> {
       (_) => unawaited(loadMemberships()),
       onError: (_) {},
     );
+  }
+
+  void _deviceChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> loadMemberships() async {
@@ -141,6 +167,8 @@ class _DashboardShellState extends State<DashboardShell> {
   @override
   void dispose() {
     unawaited(updates?.cancel());
+    deviceSetup.removeListener(_deviceChanged);
+    deviceSetup.dispose();
     trigger.dispose();
     drawerScope.dispose();
     super.dispose();
@@ -169,6 +197,13 @@ class _DashboardShellState extends State<DashboardShell> {
           key: scaffold,
           appBar: AppBar(
             title: Text('AeroVision · ${titles[selected]}'),
+            actions: [
+              if (role == 'surfer')
+                PiSessionIndicator(
+                  store: deviceSetup,
+                  openSetup: () => navigate(Destination.deviceSetup),
+                ),
+            ],
             leading: IconButton(
               focusNode: trigger,
               tooltip: 'Open navigation',
@@ -237,6 +272,35 @@ class _DashboardShellState extends State<DashboardShell> {
     ),
   );
   Widget page(Destination destination) {
+    if (destination == Destination.home) {
+      return DeviceHome(
+        store: deviceSetup,
+        coach: role != 'surfer',
+        setupConfirmation: setupConfirmation,
+        name: widget.me['user']['display_name'] as String,
+        openSetup: () => navigate(Destination.deviceSetup),
+        openHistory: () => navigate(Destination.history),
+      );
+    }
+    if (destination == Destination.deviceSetup &&
+        allowed.contains(destination) &&
+        visited.contains(destination)) {
+      return DeviceSetupPage(
+        verified: widget.me['email_verified'] == true,
+        active: selected == destination,
+        store: deviceSetup,
+        api: widget.api,
+        me: widget.me,
+        onFinished: () {
+          if (role != 'surfer') {
+            setupConfirmation =
+                'Setup complete for ${deviceSetup.assignedName ?? 'the selected surfer'}.';
+            deviceSetup.disconnect();
+          }
+          navigate(Destination.home);
+        },
+      );
+    }
     if ((destination == Destination.live ||
             destination == Destination.history) &&
         visited.contains(destination) &&

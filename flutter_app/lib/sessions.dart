@@ -7,6 +7,8 @@ import 'api.dart';
 import 'format_time.dart';
 import 'preferences.dart';
 import 'session_browser.dart';
+import 'session_recording_status.dart';
+import 'admin_session_groups.dart';
 import 'ui.dart';
 import 'live_view.dart';
 import 'layout_preview.dart';
@@ -189,10 +191,12 @@ class _SessionsPageState extends State<SessionsPage> {
               onChanged: browser.loading ? null : (_) => browser.toggle(view),
             ),
             time('Started', session['started_at']),
+            if (sessionTimeNotice(session) != null)
+              Text(sessionTimeNotice(session)!),
             time('Ended', session['ended_at']),
             if (widget.mode == 'live') ...[
               Text(
-                'Recording: open · uploads: ${view['upload_health'] == 'never' ? 'none received' : view['upload_health']}',
+                '${recordingStateLabel(session)} · uploads: ${view['upload_health'] == 'never' ? 'none received' : view['upload_health']}',
               ),
               time('Last accepted upload', session['last_received_at']),
             ],
@@ -237,6 +241,8 @@ class _SessionsPageState extends State<SessionsPage> {
           ),
           Text('Surfer: ${view['owner']['display_name']}'),
           time('Started', view['session']['started_at']),
+          if (sessionTimeNotice(view['session'] as Json) != null)
+            Text(sessionTimeNotice(view['session'] as Json)!),
           time('Ended', view['session']['ended_at']),
           SelectableText('Session ID: ${sessionId(view)}'),
           Wrap(spacing: 6, children: badges(view)),
@@ -400,9 +406,11 @@ class _SessionsPageState extends State<SessionsPage> {
                   'Group',
                   browser.groupId,
                   [
-                    const DropdownMenuItem(
+                    DropdownMenuItem(
                       value: '',
-                      child: Text('All my groups'),
+                      child: Text(
+                        widget.role == 'admin' ? 'All groups' : 'All my groups',
+                      ),
                     ),
                     for (final g in browser.groups)
                       DropdownMenuItem(
@@ -421,9 +429,13 @@ class _SessionsPageState extends State<SessionsPage> {
                   'Surfer',
                   browser.surferId,
                   [
-                    const DropdownMenuItem(
+                    DropdownMenuItem(
                       value: '',
-                      child: Text('All authorized surfers'),
+                      child: Text(
+                        widget.role == 'admin'
+                            ? 'All surfers'
+                            : 'All authorized surfers',
+                      ),
                     ),
                     for (final s in browser.surfers)
                       DropdownMenuItem(
@@ -530,7 +542,19 @@ class _SessionsPageState extends State<SessionsPage> {
                 browser.cursor == null ? 'No sessions match these filters.' : 'No matches in this page. Continue to check older sessions.',
               ),
             ),
-          for (final view in browser.sessions) card(view),
+          if (widget.role == 'admin' &&
+              browser.error == null &&
+              !browser.loading)
+            AdminSessionGroups(
+              groups: browser.groups,
+              surfers: browser.surfers,
+              sessions: browser.sessions,
+              groupId: browser.groupId,
+              surferId: browser.surferId,
+              sessionCard: card,
+            )
+          else
+            for (final view in browser.sessions) card(view),
           if (browser.cursor != null && !browser.loading)
             Center(
               child: OutlinedButton(

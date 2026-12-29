@@ -27,6 +27,10 @@ come from backend code or explicitly invoked trusted setup/test tools. The
 admin clients. The Admin SDK bypasses these rules, so authorization is enforced
 by the backend on requests and live delivery.
 
+The public controller [clock bootstrap](controller-integration.md#application-clock-calibration)
+returns infrastructure UTC metadata only. It does not access Firestore or grant
+access to application data. Calibration adds no collections or sample fields.
+
 Demo controller routes are mounted with `FUNCTIONS_EMULATOR=true`, project
 `demo-aerovision` or `demo-aerovision-test`, and both Auth/Firestore emulator hosts.
 Online controller routes are disabled by default and require
@@ -97,8 +101,12 @@ Source: [sharing.ts](../cloud/src/sharing.ts),
 | `session_id` | UUID string | Immutable session identity, created by the backend |
 | `user_id` | UUID string | Immutable owner; must resolve to a surfer |
 | `started_at` | Timestamp | Immutable Pi capture start |
-| `ended_at` | Timestamp or null | Null when open; immutable once accepted by controller End |
+| `time_quality` | string | Controller-reported `network_calibrated` or `device_unverified`; `unknown` for legacy producers. Immutable with controller Start; absence on older stored sessions reads as `unknown`. |
+| `ended_at` | Timestamp or null | Null when open, including paused capture; immutable once accepted by controller End |
 | `last_received_at` | Timestamp or null | Initially null; server commit time when new telemetry is accepted |
+| `recording_state` | string | `recording`, `paused`, `ended`, or `unknown`; explicit controller status, never inferred from missing telemetry. Old open sessions without tracking read as `unknown`; ended sessions read as `ended`. |
+| `recording_state_changed_at` | Timestamp or null | Pi capture-state change time from the fixed session clock anchor; separate from sensor reception time |
+| `recording_state_uploaded_at` | Timestamp or null | Server acceptance time of the latest applied status; late/identical retries do not refresh it |
 | `display_name` | string or null | Initially null; owner-only rename patches this field |
 | `sharing_revision` | integer | Initially zero; advances on sharing replacement or cleanup |
 
@@ -123,8 +131,11 @@ an accepted sample. Buffered samples are still accepted after End when their
 original `received_at` falls inside the inclusive recording interval. New data
 updates `last_received_at`; identical sample retries do not refresh upload health.
 
-Coach/admin session reads require approved common-group access to the surfer.
-Admin status does not grant global session access. Surfers can read their own
+Coach session reads require approved common-group access to the surfer.
+Admins may read all existing surfers and their open/ended sessions, including
+ungrouped surfers, independently of membership and peer-sharing grants. This
+read scope is checked again for every live delivery and does not grant owner-only
+rename/sharing or group-management permissions. Surfers can read their own
 ended history, or another surfer's ended history through an explicit grant and
 current common approved membership. Surfers cannot use the live telemetry API.
 Owner rename/sharing operations can also apply to open sessions. Sharing grants
@@ -214,7 +225,7 @@ and [log registry](logs.json).
 `context`, and nullable `stack_trace`. Both time fields are native Timestamps:
 event time versus first server acceptance time. Application audit writes use
 producer `dashboard-api`, level `INFO`, component `OTHER` and record the original
-component/actor in context. Logs are readable only by admins.
+component/actor in context. Persisted cloud logs are readable only by admins. The planned [user-safe BLE diagnostics](logging.md#required-offline-bluetooth-diagnostics) are a separate scoped projection for the phone setting up the Pi, not access to this collection.
 
 The internal trusted `acceptLog` helper validates/sanitizes input, normalizes
 unknown levels/components to `UNKNOWN`/`OTHER` while retaining their original
@@ -222,7 +233,7 @@ text in context, and adds private `_ingest_fingerprint`. That field is absent
 from ordinary application audits and excluded from public log responses.
 Identical helper retries keep the original upload time; conflicting content under
 an existing ID returns 409. There is no controller log-upload route or Pi log
-synchronization yet. A log may have `session_id: null`.
+synchronization yet. A log may have `session_id: null`. The [logging catalogue](logging.md) distinguishes current writers, local-only diagnostics and proposed controller events.
 
 ## Private receipts and workflow documents
 
@@ -232,7 +243,8 @@ with the data they protect; there is no implemented pruning/retention or TTL pol
 | Document path | Stored fields / purpose |
 | --- | --- |
 | `session_creations/{session_id}` | `fingerprint`: immutable internal creation identity |
-| `sessions/{session_id}/controller_state/recording` | `start_position`, `start_fingerprint`, `latest_position`, `end_position`, `end_fingerprint`, `end_reason`, `start_ack`, `end_ack` |
+| `sessions/{session_id}/controller_state/recording` | `start_position`, `start_fingerprint`, `latest_position`, `state_sequence`, `state_position`, `end_position`, `end_fingerprint`, `end_reason`, `start_ack`, `end_ack` |
+| `sessions/{session_id}/controller_states/{state_sequence}` | Private immutable `fingerprint` and status `ack` (`contract_version`, `session_id`, `operation: state`, `state_sequence`, `state`, `accepted_at`); retries recheck ownership/device scope. No direct client reads/writes. |
 | `controller_samples/{sample_id}` | `session_id`, `stream`, `fingerprint`: global immutable sample identity across sessions/streams |
 | `controller_batches/{batch_id}` | `fingerprint`, `ack`: immutable batch contents and original acknowledgment |
 | `membership_cleanup/{group_id}_{user_id}` | `job_id`, `status`: current cleanup lock (`pending`/`done`) |
@@ -295,3 +307,16 @@ independent motion-vector lookup do not describe this implementation. Production
 device pairing policy, physical sensor interpretation, controller log uploads and
 the validation/reader gaps above remain separate work; this documentation update
 does not implement them.
+
+## Device account assignment (2026-12-27)
+
+See [account contract](controller-accounts.md) for authorization and signatures. Backend-private collections, globally denied to direct clients:
+
+| Path | Fields |
+| --- | --- |
+| `controller_devices/{deviceUUID}` | `device_id`, pinned `public_key` (base64url SPKI), `revoked`, `active_grant_id`, `pending_grant_id`, `created_at`, monotonic `setup_sequence` |
+| `controller_grants/{grantUUID}` | Signed claims except `upload_token`, plus `issuer_uid`, `state` (pending/active/retired/superseded), `token_hash`, `cutoff`, `revoked`, `created_at`, optional `accepted_at` |
+| `controller_grants/{grantUUID}/session_slots/{sequence}` | Immutable `session_id`; positive decimal sequence document ID |
+| `controller_handoffs/{deviceUUID}_{nonceUUID}` | Requester `uid`, `fingerprint`, cached `claims` excluding upload token, `created_at` |
+
+`controller_state/recording` additionally stores optional `device_grant_id` and `device_session_sequence`. The composite handoff ID, decimal slot ID and per-session status sequence ID are intentional exceptions to UUID document naming. Grant secrets are reconstructed server-side from the signing key; only their hashes are stored. Assignment uses existing relationship queries, a single-field `auth_identities.user_id` lookup and direct document reads: no new composite index. Existing global deny rules cover all new paths.

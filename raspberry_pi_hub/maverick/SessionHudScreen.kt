@@ -59,6 +59,12 @@ class SessionHudScreen(private val onSideInput: (SideInput) -> Unit, initialColo
                     setForegroundColor(EvsColor.Red)
                     setFillColor(EvsColor.Red)
                 })
+                is HudRing -> add(Ellipse().apply {
+                    setEllipseInfo(mark.centerX, mark.centerY, mark.radius)
+                    setForegroundColor(mark.colorArgb)
+                    setPenThickness(2)
+                    setFillColor(EvsColor.Black)
+                })
                 is HudStroke -> add(Line(mark.x1, mark.y1, mark.x2, mark.y2).apply {
                     setForegroundColor(mark.colorArgb ?: color)
                     setPenThickness(mark.thickness)
