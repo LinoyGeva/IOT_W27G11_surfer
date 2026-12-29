@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+fixture_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$fixture_dir/../../raspberry_pi_hub/gradlew" -p "$fixture_dir" "$@"

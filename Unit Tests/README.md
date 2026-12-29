@@ -46,3 +46,16 @@ raspberry_pi_hub/gradlew -p raspberry_pi_hub testDebugUnitTest --tests org.aerov
 
 The opt-in actual GPIO check stays in `raspberry_pi_hub/tests/android/SessionButtonAndroidTest.kt`;
 it is an Android/hardware check, not a unit test. No test source is duplicated.
+
+## Standalone controller hardware fixtures
+
+These are separate Android apps, as requested before production integration:
+
+- [Button fixture](button/README.md): real GPIO23 input, a labeled synthetic
+  session/counter, fixture-only local save, and automated classification tests.
+- [LED fixture](leds/README.md): five-pixel preview, manual status inputs,
+  native GPIO18 SMI/DMA output, hardware preflight/cleanup, and automated mapping
+  and transport tests.
+
+They have their own package IDs and no network permission. Installing them does
+not replace the hub. Their demo sessions/statuses are not production telemetry.
