@@ -398,7 +398,9 @@ class SessionActivity : ComponentActivity() {
     private fun ensureSensors() {
         val wanted = controller.state.liveSensorsWanted
         if (!wanted) {
-            if (sensorServiceRequested) stopService(Intent(this, LiveSensorService::class.java))
+            // The service observes this state on its own tick and stops after it
+            // has entered foreground. Cancelling a pending foreground start here
+            // makes Android crash the app during rapid pause/resume at startup.
             sensorServiceRequested = false
             return
         }

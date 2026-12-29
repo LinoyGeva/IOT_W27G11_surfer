@@ -176,16 +176,38 @@ The corrected build passes 147 discovered hub tests (one optional skip, zero
 failures/errors), debug/release/Android-test APK builds and lint. Four standalone
 LED tests pass against the shared production waveform/native build too.
 
-Full controlled resume/same-ID/save/new-ID, real sensor/coach continuity while
-blinking, Wi-Fi loss/reconnect, startup/reboot and physical fault injection remain
-separate acceptance checks until recorded. A cold sensor-service foreground deadline
-failure was observed during installation; foreground promotion now precedes BLE
-adapter construction, and the corrected build requires a repeated runtime check.
-The initial integrated build was installed and provisioned on the Pi. ADB was
-lost after its Wi-Fi address changed; the final startup correction and persistent
-LED ready hook have not yet been installed. Reconnect before replacing the APK,
-install the reviewed hooks, then repeat the remaining controlled tests. Do not
-infer reboot readiness from the successful temporary SMI setup.
+The final build and both root-owned ready hooks are now installed. GPIO23 reads
+released HIGH with pull-up; GPIO18 SMI reports 125,000,003Hz under the hub UID.
+The LED hook was invoked twice: first preparation succeeded, and the second
+validated/reused the same-boot setup. This verifies hook execution/idempotence,
+not an actual reboot. App files/account preferences and recordings were backed
+up before updates; no local data was discarded. The operator confirmed long-press
+save/red before the final reinstall, and open-session/pending counts were zero.
+
+Runtime inspection found the Activity cancelling a requested sensor foreground
+service before Android delivered its startup callback. Earlier foreground
+promotion alone did not fix that race. The Activity now leaves shutdown to the
+service's existing state-check tick, which runs after foreground entry. The final
+cold launch stayed in one process with phone, button and sensor services all
+foreground and no new crash/hardware error in its process log. Installed APK
+SHA256 matches the tested artifact:
+`44ee29adb5d3d890909d37a7da4565a08eaf0bd0c12c8b7cdcc2229ec894f401`.
+The 147-test/build/lint checks above also pass after this minimal correction.
+
+The final build also passed the controlled physical flow with glasses off:
+start/green → pause/orange → resume/green → four-second save/red → new
+session/green → four-second save/red. Local snapshots proved resume retained
+the same UUID and original start time (`paused` sequence1 → `recording`
+sequence2). The trace contained exactly SHORT, SHORT, SHORT, LONG, SHORT, LONG;
+neither long release generated another action. Firestore contains both ended
+sessions with distinct IDs and 231/15 real Atlas samples respectively. No HR
+samples were present. The same app process stayed alive through the entire flow
+without a new crash or button/LED error; local open-session and pending-upload
+counts returned to zero. The operator left the final session LED red and idle.
+
+HR/coach-view continuity while blinking, actual sensor-LED disconnect/reconnect,
+Wi-Fi loss/reconnect, actual reboot ordering and physical fault injection remain
+separate acceptance checks until recorded.
 
 ### Historical native Android evaluation — 2026-12-27
 
