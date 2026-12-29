@@ -158,7 +158,7 @@ class PhysicalControlsTest {
         val writes = mutableListOf<List<PixelColor>>(); val events = mutableListOf<ButtonGesture>()
         var high = true; var readFailure = false; var closed = 0; var failures = 0
         val io = object : PhysicalIo {
-            override fun open(config: PhysicalControlsConfig) { assertEquals(17, config.buttonBcm); assertEquals(18, config.pixelsBcm) }
+            override fun open(config: PhysicalControlsConfig) { assertEquals(23, config.buttonBcm); assertEquals(18, config.pixelsBcm) }
             override fun buttonHigh(): Boolean { check(!readFailure); return high }
             override fun pixels(colors: List<PixelColor>) { writes += colors }
             override fun close() { closed++ }

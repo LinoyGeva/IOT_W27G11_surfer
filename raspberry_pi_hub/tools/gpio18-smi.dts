@@ -1,4 +1,4 @@
-// Standalone bench fixture only. Unlike the stock smi overlay, claims GPIO18 only.
+// GPIO18-only SMI output. Unlike the stock smi overlay, claims GPIO18 only.
 /dts-v1/;
 /plugin/;
 / {

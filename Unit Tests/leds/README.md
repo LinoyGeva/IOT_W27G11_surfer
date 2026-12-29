@@ -19,6 +19,11 @@ Requires SDK 36, JDK 17+ and Android NDK **28.2.13676358** under `ANDROID_HOME`
 selects this independent project. Native builds support macOS/Linux hosts and
 arm64 Android API30+. APK: `build/outputs/apk/debug/leds-tests-debug.apk`.
 
+The fixture compiles the hub’s shared waveform/JNI sources, preserving a single
+driver implementation. The fixture grants access only to its own UID and cannot
+share `/dev/smi` with the running hub. Follow the
+[hub contract](../../contracts/physical-controls.md) for production setup.
+
 Four [automated tests](src/test/java/LedLogicTest.kt) cover independent mapping,
 session colors, brightness/order/blinking, GRB pulse encoding/reset/alignment,
 and the delayed-kernel-buffer regression that previously left LEDs on at Stop.
@@ -39,7 +44,7 @@ this fixture does not weaken SELinux or grant the app general root access.
 | SMI | Matching vendor `bcm2835_smi` and `bcm2835_smi_dev` modules installed; DT node disabled by default; configfs runtime overlays supported |
 | DMA allocation | Kernel driver reserves a channel through DMAengine; no hardcoded channel. Observed SMI allocation `dma0chan1`, existing MMC and HDMI audio allocations unchanged |
 
-The custom [overlay](tools/gpio18-smi.dts) selects **GPIO18 ALT1 / SD10 only**.
+The custom [overlay](../../raspberry_pi_hub/tools/gpio18-smi.dts) selects **GPIO18 ALT1 / SD10 only**.
 Do not substitute the stock SMI overlay: it claims GPIO2–25, including button pins.
 The helper verifies the reviewed kernel, unused pin, driver binding, actual clock
 within 125MHz ±100ppm, DMA ownership and unchanged GPIO17/GPIO23 before granting
@@ -68,8 +73,9 @@ stopped, from the repository root, substituting `PI_ADDRESS`:
 
 ```sh
 mkdir -p "Unit Tests/leds/build/overlay"
-dtc -@ -I dts -O dtb -o "Unit Tests/leds/build/overlay/gpio18-smi.dtbo" "Unit Tests/leds/tools/gpio18-smi.dts"
+dtc -@ -I dts -O dtb -o "Unit Tests/leds/build/overlay/gpio18-smi.dtbo" raspberry_pi_hub/tools/gpio18-smi.dts
 adb -s PI_ADDRESS install -r "Unit Tests/leds/build/outputs/apk/debug/leds-tests-debug.apk"
+adb -s PI_ADDRESS push raspberry_pi_hub/tools/provision-status-pixels.sh /data/local/tmp/aerovision-provision-pixels.sh
 adb -s PI_ADDRESS push "Unit Tests/leds/tools/smi-test.sh" /data/local/tmp/aerovision-smi-test.sh
 adb -s PI_ADDRESS push "Unit Tests/leds/build/overlay/gpio18-smi.dtbo" /data/local/tmp/aerovision-gpio18-smi.dtbo
 adb -s PI_ADDRESS shell 'sushell -c "sh /data/local/tmp/aerovision-smi-test.sh check"'
@@ -125,7 +131,7 @@ modules, removes readiness and restores GPIO18's original input bias. It refuses
 to force-unload busy modules. Kernel clock programming can remain at the requested
 rate while disabled; no boot setting persists. The kernel emits overlay-removal
 memory-leak warnings for modified live properties, so this runtime technique is a
-bench fixture, not an approved production boot/provisioning design.
+bench limitation; avoid repeatedly removing/reapplying live overlays.
 
 ## Bench evidence — 2026-12-29 host date
 
@@ -151,3 +157,8 @@ APK build, four automated tests and lint pass. Scope excludes real connection
 events, production session controls, streaming while blinking, long-duration
 stress, electrical/waveform measurements and an enforcing-SELinux image. Verify
 those before integrating the driver into the hub.
+
+Hub-specific mapping/failure-isolation tests live in [`hub/`](hub/) and run in the
+main hub’s Gradle test source set, not this standalone app. The earlier bench
+evidence above describes commit `2db3183`; current production integration
+evidence is maintained in the [hardware contract](../../contracts/physical-controls.md).

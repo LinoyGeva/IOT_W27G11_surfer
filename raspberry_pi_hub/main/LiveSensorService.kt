@@ -29,6 +29,8 @@ class LiveSensorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // Meet Android's foreground deadline before constructing Bluetooth adapters.
+        startReceiverForeground()
         selection = SensorSelection(this)
         hr = GarminHrm(this, {
             if (hrStatus != it) log("source=hr address=$hrAddress status=$it")
@@ -65,7 +67,6 @@ class LiveSensorService : Service() {
             check(requiredBluetoothPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
                 "Bluetooth permission required"
             }
-            startReceiverForeground()
             // An explicit phone selection retries now instead of waiting for an old
             // exponential backoff. Ongoing sessions never accept this reconfiguration.
             if (intent?.action == RECONNECT_SOURCE && !controller.state.hasSession) {

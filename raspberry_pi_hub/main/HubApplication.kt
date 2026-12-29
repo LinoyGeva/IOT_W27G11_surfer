@@ -14,6 +14,7 @@ class HubApplication : Application() {
     val deviceKeys by lazy { AndroidDeviceAccounts(this) }
     val deviceAccounts by lazy { DeviceAccounts(deviceKeys, deviceKeys::signUpload) }
     val physicalControls by lazy { AndroidPhysicalControls(this) }
+    val statusPixels by lazy { AndroidStatusPixels(this) }
     val equipment: HubEquipment by lazy { HubEquipment(this) }
     private val endpoints: ControllerEndpoints? by lazy {
         when {

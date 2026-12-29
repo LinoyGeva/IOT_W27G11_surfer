@@ -31,15 +31,17 @@ class AndroidPhysicalControls(private val hub: HubApplication) {
     private val refresh = object : Runnable {
         override fun run() {
             if (executor == null) return
-            snapshot = PhysicalStatus.from(hub.controller.state, mapOf(
-                Indicator.GLASSES to hub.equipment.glassesConnection(),
-                Indicator.HR to hub.equipment.sensorConnection(SensorKind.HR),
-                Indicator.ATLAS to hub.equipment.sensorConnection(SensorKind.ATLAS),
-                Indicator.WIFI to wifiConnection(),
-            ))
+            snapshot = readStatus()
             main.postDelayed(this, 250)
         }
     }
+
+    internal fun readStatus(): PhysicalStatus = PhysicalStatus.from(hub.controller.state, mapOf(
+        Indicator.GLASSES to hub.equipment.glassesConnection(),
+        Indicator.HR to hub.equipment.sensorConnection(SensorKind.HR),
+        Indicator.ATLAS to hub.equipment.sensorConnection(SensorKind.ATLAS),
+        Indicator.WIFI to wifiConnection(),
+    ))
 
     internal fun attach(io: PhysicalIo, config: PhysicalControlsConfig = PhysicalControlsConfig(
         buttonBcm = BuildConfig.PHYSICAL_BUTTON_BCM, pixelsBcm = BuildConfig.PHYSICAL_PIXELS_BCM,

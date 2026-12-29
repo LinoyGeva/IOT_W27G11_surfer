@@ -1,5 +1,7 @@
 package org.aerovision.ledtest
 
+import org.aerovision.hub.SmiWaveform
+
 import android.app.Activity
 import android.os.*
 import android.util.Log

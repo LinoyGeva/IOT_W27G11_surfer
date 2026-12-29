@@ -115,7 +115,9 @@ class SessionActivity : ComponentActivity() {
         glasses.onChoose = { devices ->
             glassesPicker?.dismiss()
             glassesPicker = AlertDialog.Builder(this).setTitle("Glasses")
-                .setItems(devices.map { it.name ?: "Maverick" }.toTypedArray()) { _, index ->
+                .setItems(devices.map {
+                    try { it.name ?: "Maverick" } catch (_: SecurityException) { "Maverick" }
+                }.toTypedArray()) { _, index ->
                     if (!controller.state.configurationBusy) glasses.connectDevice(devices[index])
                 }.show()
         }

@@ -41,7 +41,9 @@ bench receivers, packet investigation and hardware observations. For a future
 device, add that investigation folder and its eventual adapter directly under
 `raspberry_pi_hub/<device_name>/`. Implementation unit tests belong to the production module's configured test
 source sets, not the sensor investigations. The button tests requested under
-`Unit Tests/session_button/` are registered in the hub module's test source set.
+`Unit Tests/session_button/` and LED integration tests under `Unit Tests/leds/hub/`
+are registered in the hub module's test source set. Standalone button/LED apps
+remain under `Unit Tests/` and share production LED transport sources.
 No extra package hierarchy is needed in the repository layout.
 
 The Flutter web dashboard for coaches, surfers and administrators lives

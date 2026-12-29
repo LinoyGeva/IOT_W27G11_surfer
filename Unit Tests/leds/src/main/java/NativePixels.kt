@@ -1,9 +1,12 @@
 package org.aerovision.ledtest
 
+import org.aerovision.hub.NativeStatusPixels
+
+/** The fixture and hub use exactly the same driver with separate root-owned readiness. */
 object NativePixels {
-    init { System.loadLibrary("aerovision_led_test") }
-    external fun report(): String
-    external fun open(gpio: Int, cycles: Int): Long
-    external fun write(handle: Long, samples: ShortArray)
-    external fun close(handle: Long)
+    fun report(): String = NativeStatusPixels.report()
+    fun open(gpio: Int, cycles: Int): Long = NativeStatusPixels.open(
+        gpio, cycles, "/data/misc/aerovision-led-test/ready")
+    fun write(handle: Long, frame: ShortArray) = NativeStatusPixels.write(handle, frame)
+    fun close(handle: Long) = NativeStatusPixels.close(handle)
 }

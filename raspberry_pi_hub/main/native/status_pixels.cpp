@@ -57,7 +57,7 @@ struct Output {
 static void exception(JNIEnv *env,const std::exception &e) {
     env->ThrowNew(env->FindClass("java/io/IOException"),e.what());
 }
-extern "C" JNIEXPORT jstring JNICALL Java_org_aerovision_ledtest_NativePixels_report(JNIEnv *env,jobject) {
+extern "C" JNIEXPORT jstring JNICALL Java_org_aerovision_hub_NativeStatusPixels_report(JNIEnv *env,jobject) {
     std::ostringstream out;
     const auto *hw=rpi_hw_detect(); // Revision lookup only. Does not initialize rpi_ws281x.
     out<<"uid="<<getuid()<<" Pi="<<(hw?hw->desc:"unrecognized")<<"\n";
@@ -68,24 +68,30 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_aerovision_ledtest_NativePixels_re
     }
     out<<"PWM: requires /dev/mem + verified peripheral/DMA reservation. No PWM output enabled.\n"
        <<"SPI0: requires configured spidev and GPIO10 MOSI; not routed to GPIO18.\n"
-       <<"SMI candidate: GPIO18=SD10; kernel owns DMA. Requires fixture-only one-pin overlay, module ABI and clock checks.\n"
+       <<"SMI candidate: GPIO18=SD10; kernel owns DMA. Requires reviewed one-pin overlay, module ABI and clock checks.\n"
        <<"rpi_ws281x sources linked for Android evaluation; init/render are never called.\n"
-       <<"Real output starts only through the explicit prepared-SMI hardware test.\n"
+       <<"Physical output requires reviewed per-app SMI provisioning.\n"
        <<"Direct Pi 3.3V to 5V WS2812B DIN has no guaranteed high-level margin.";
     return env->NewStringUTF(out.str().c_str());
 }
-extern "C" JNIEXPORT jlong JNICALL Java_org_aerovision_ledtest_NativePixels_open(JNIEnv *env,jobject,jint gpio,jint cycles) {
+extern "C" JNIEXPORT jlong JNICALL Java_org_aerovision_hub_NativeStatusPixels_open(JNIEnv *env,jobject,jint gpio,jint cycles,jstring readiness) {
     try {
         if(gpio<8||gpio>23||cycles<8||cycles>40) throw std::runtime_error("Invalid SMI pin/timing");
         struct stat metadata{};
-        const char *marker="/data/misc/aerovision-led-test/ready";
-        if(stat(marker,&metadata)<0) error("Run the standalone SMI preparation script first");
+        const char *raw=env->GetStringUTFChars(readiness,nullptr);
+        if(!raw) return 0;
+        const std::string markerPath(raw);
+        env->ReleaseStringUTFChars(readiness,raw);
+        if(markerPath!="/data/misc/aerovision-pixels/ready" && markerPath!="/data/misc/aerovision-led-test/ready")
+            throw std::runtime_error("Unsupported SMI readiness location");
+        const char *marker=markerPath.c_str();
+        if(stat(marker,&metadata)<0) error("Run SMI provisioning for this app first");
         if(metadata.st_uid!=0 || (metadata.st_mode&0022)) throw std::runtime_error("Readiness marker must be root-owned and not writable by app");
-        if(readText(marker)!="SMI_TEST_GPIO="+std::to_string(gpio)+"\nCLOCK_HZ=125000000\n")
+        if(readText(marker)!="SMI_GPIO="+std::to_string(gpio)+"\nCLOCK_HZ=125000000\n")
             throw std::runtime_error("GPIO/clock mismatch with reviewed SMI fixture setup");
         auto output=std::make_unique<Output>(); output->gpio=gpio; output->cycles=cycles;
         output->fd=::open("/dev/smi",O_RDWR|O_CLOEXEC);
-        if(output->fd<0) error("Cannot open /dev/smi for test package");
+        if(output->fd<0) error("Cannot open /dev/smi for this app");
         if(flock(output->fd,LOCK_EX|LOCK_NB)<0) error("SMI is already in use");
         output->original=settings(output->fd);
         Settings desired=output->original;
@@ -101,7 +107,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_org_aerovision_ledtest_NativePixels_open
         return reinterpret_cast<jlong>(output.release());
     } catch(const std::exception &e) { exception(env,e); return 0; }
 }
-extern "C" JNIEXPORT void JNICALL Java_org_aerovision_ledtest_NativePixels_write(JNIEnv *env,jobject,jlong handle,jshortArray array) {
+extern "C" JNIEXPORT void JNICALL Java_org_aerovision_hub_NativeStatusPixels_write(JNIEnv *env,jobject,jlong handle,jshortArray array) {
     try {
         auto *output=reinterpret_cast<Output*>(handle);
         if(!output||output->fd<0) throw std::runtime_error("SMI not open");
@@ -120,6 +126,6 @@ extern "C" JNIEXPORT void JNICALL Java_org_aerovision_ledtest_NativePixels_write
         usleep(static_cast<useconds_t>(frame.size()*output->cycles*8/1000+500));
     } catch(const std::exception &e) { exception(env,e); }
 }
-extern "C" JNIEXPORT void JNICALL Java_org_aerovision_ledtest_NativePixels_close(JNIEnv *,jobject,jlong handle) {
+extern "C" JNIEXPORT void JNICALL Java_org_aerovision_hub_NativeStatusPixels_close(JNIEnv *,jobject,jlong handle) {
     delete reinterpret_cast<Output*>(handle);
 }

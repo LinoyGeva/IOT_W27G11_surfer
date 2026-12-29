@@ -54,8 +54,8 @@ These are separate Android apps, as requested before production integration:
 - [Button fixture](button/README.md): real GPIO23 input, a labeled synthetic
   session/counter, fixture-only local save, and automated classification tests.
 - [LED fixture](leds/README.md): five-pixel preview, manual status inputs,
-  native GPIO18 SMI/DMA output, hardware preflight/cleanup, and automated mapping
-  and transport tests.
+  shared native GPIO18 SMI/DMA output and transport tests. Production mapping,
+  cleanup and failure-isolation tests in [`leds/hub/`](leds/hub/) run with the hub.
 
 They have their own package IDs and no network permission. Installing them does
 not replace the hub. Their demo sessions/statuses are not production telemetry.

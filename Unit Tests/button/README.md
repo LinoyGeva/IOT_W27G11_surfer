@@ -2,8 +2,8 @@
 
 An isolated Android app (`org.aerovision.buttontest`) for the emteria Pi 4.
 This phase tests real GPIO input against a **synthetic** session and sample counter.
-It does not control the hub, connect sensors or upload to Firebase. Production
-integration, including its GPIO17 → GPIO23 migration, is deferred.
+It does not control the hub, connect sensors or upload to Firebase. The production GPIO23 integration reuses the original hub button lifecycle; see
+the [hardware contract](../../contracts/physical-controls.md).
 
 ## Build and automated checks
 
@@ -96,4 +96,4 @@ and Android lint passed. Releasing the fixture restored GPIO23's original
 input/pull-down state; starting it without preparation reported an error safely.
 The production database matched its pre-test copy byte-for-byte. This evidence
 does not verify the production session
-lifecycle or sensor streaming through GPIO23; that is the next integration phase.
+lifecycle or sensor streaming through GPIO23; see the contract for integration evidence.

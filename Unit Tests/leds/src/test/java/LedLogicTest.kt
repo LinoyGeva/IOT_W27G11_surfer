@@ -1,5 +1,7 @@
 package org.aerovision.ledtest
 
+import org.aerovision.hub.SmiWaveform
+
 import org.junit.Assert.*
 import org.junit.Test
 

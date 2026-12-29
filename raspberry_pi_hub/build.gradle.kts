@@ -93,12 +93,19 @@ val hudBrightness = providers.gradleProperty("hudBrightness").getOrElse("200").t
     require(it in 1..255) { "hudBrightness must be between 1 and 255" }
 }
 
-// Button opt-in additionally requires per-pin emteria provisioning. Pixels stay disabled.
+// Hardware opt-ins require separately provisioned, per-app GPIO/SMI access.
 val physicalButtonEnabled = providers.gradleProperty("physicalButtonEnabled").getOrElse("false").also { require(it in setOf("true", "false")) }
-val physicalButtonBcm = providers.gradleProperty("physicalButtonBcm").getOrElse("17").toInt().also { require(it in 0..27) }
+val physicalButtonBcm = providers.gradleProperty("physicalButtonBcm").getOrElse("23").toInt().also { require(it in 0..27) }
+val physicalPixelsEnabled = providers.gradleProperty("physicalPixelsEnabled").getOrElse("false").also { require(it in setOf("true", "false")) }
 val physicalDebounceMillis = providers.gradleProperty("physicalDebounceMillis").getOrElse("50").toLong().also { require(it in 10..200) }
 val physicalPixelsBcm = providers.gradleProperty("physicalPixelsBcm").getOrElse("18").toInt().also { require(it in 0..27 && it != physicalButtonBcm) }
 val physicalLongPressMillis = providers.gradleProperty("physicalLongPressMillis").getOrElse("1500").toLong().also { require(it in 500..10000) }
+val physicalBlinkMillis = providers.gradleProperty("physicalBlinkMillis").getOrElse("500").toLong().also { require(it in 100..2000) }
+val physicalPixelBrightness = providers.gradleProperty("physicalPixelBrightness").getOrElse("32").toInt().also { require(it in 0..255) }
+val physicalPixelCycles = providers.gradleProperty("physicalPixelCycles").getOrElse("20").toInt().also { require(it in 8..40) }
+val physicalPixelColorOrder = providers.gradleProperty("physicalPixelColorOrder").getOrElse("GRB").also {
+    require(it.length == 3 && it.toSet() == setOf('R', 'G', 'B'))
+}
 val physicalPixelOrder = providers.gradleProperty("physicalPixelOrder").getOrElse("GLASSES,ATLAS,HR,WIFI,SESSION").also {
     require(it.split(',').size == 5 && it.split(',').toSet() == setOf("GLASSES", "ATLAS", "HR", "WIFI", "SESSION"))
 }
@@ -120,6 +127,18 @@ val buildPhysicalProbe = if (nativePhysicalProbe == "true") tasks.register<Build
     inputs.file("$sdk/ndk/28.2.13676358/source.properties")
     commandLine("sh", rootDir.resolve("tools/build-physical-probe.sh").absolutePath,
         "$sdk/ndk/28.2.13676358", physicalProbeOutput.get().asFile.absolutePath)
+} else null
+
+val statusPixelsOutput = layout.buildDirectory.dir("statusPixels")
+val buildStatusPixels = if (physicalPixelsEnabled == "true") tasks.register<BuildPhysicalProbe>("buildStatusPixels") {
+    libraries.set(statusPixelsOutput.map { it.dir("jniLibs") })
+    inputs.file("main/native/status_pixels.cpp")
+    inputs.dir("main/native/rpi_ws281x")
+    inputs.file("tools/build-status-pixels.sh")
+    val sdk = providers.environmentVariable("ANDROID_HOME").getOrElse(rootDir.resolve("../local_data/android-sdk").absolutePath)
+    inputs.file("$sdk/ndk/28.2.13676358/source.properties")
+    commandLine("sh", rootDir.resolve("tools/build-status-pixels.sh").absolutePath,
+        "$sdk/ndk/28.2.13676358", statusPixelsOutput.get().asFile.absolutePath)
 } else null
 
 abstract class PrepareSdkKey : DefaultTask() {
@@ -155,9 +174,14 @@ android {
         buildConfigField("boolean", "NATIVE_PHYSICAL_PROBE", "false")
         buildConfigField("int", "PHYSICAL_BUTTON_BCM", physicalButtonBcm.toString())
         buildConfigField("boolean", "PHYSICAL_BUTTON_ENABLED", physicalButtonEnabled)
+        buildConfigField("boolean", "PHYSICAL_PIXELS_ENABLED", physicalPixelsEnabled)
         buildConfigField("long", "PHYSICAL_DEBOUNCE_MILLIS", "${physicalDebounceMillis}L")
         buildConfigField("int", "PHYSICAL_PIXELS_BCM", physicalPixelsBcm.toString())
         buildConfigField("long", "PHYSICAL_LONG_PRESS_MILLIS", "${physicalLongPressMillis}L")
+        buildConfigField("long", "PHYSICAL_BLINK_MILLIS", "${physicalBlinkMillis}L")
+        buildConfigField("int", "PHYSICAL_PIXEL_BRIGHTNESS", physicalPixelBrightness.toString())
+        buildConfigField("int", "PHYSICAL_PIXEL_CYCLES", physicalPixelCycles.toString())
+        buildConfigField("String", "PHYSICAL_PIXEL_COLOR_ORDER", "\"$physicalPixelColorOrder\"")
         buildConfigField("String", "PHYSICAL_PIXEL_ORDER", "\"$physicalPixelOrder\"")
         buildConfigField("boolean", "SIMULATOR_ENABLED", simulatorEnabled)
         buildConfigField("boolean", "PAIRED_WIFI_SETUP", "false")
@@ -189,7 +213,7 @@ android {
             kotlin.directories.apply { clear(); addAll(listOf("main", "maverick", "garmin_hrm", "vakaros_atlas")) }
             res.directories.apply { clear(); add("main/res") }
         }
-        getByName("test").kotlin.directories.apply { clear(); addAll(listOf("tests/unit", "../Unit Tests/session_button")) }
+        getByName("test").kotlin.directories.apply { clear(); addAll(listOf("tests/unit", "../Unit Tests/session_button", "../Unit Tests/leds/hub")) }
         getByName("androidTest").kotlin.directories.apply { clear(); add("tests/android") }
         getByName("debug") {
             manifest.srcFile("tests/appearance/AndroidManifest.xml")
@@ -219,4 +243,10 @@ if (buildPhysicalProbe != null) {
     }
     // Include license and every file-specific copyright notice with the evaluation APK.
     android.sourceSets.getByName("debug").assets.srcDir("main/native/notices")
+}
+if (buildStatusPixels != null) {
+    androidComponents.onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildStatusPixels, BuildPhysicalProbe::libraries)
+    }
+    android.sourceSets.getByName("main").assets.srcDir("main/native/notices")
 }

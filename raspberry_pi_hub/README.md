@@ -775,4 +775,9 @@ The [account contract](../contracts/controller-accounts.md) describes Keystore i
 
 ### Physical button and status pixels
 
-The [physical controls contract](../contracts/physical-controls.md) owns the tested button/LED logic, configuration and next bench checklist. The button-only sysfs driver and foreground service are implemented behind `-PphysicalButtonEnabled=true`, with per-pin emteria provisioning required. Pixel output remains disabled. An opt-in debug JNI probe now compiles upstream rpi_ws281x for Android and inspects read-only hardware metadata; see the contract for build and inspection commands.
+The [physical controls contract](../contracts/physical-controls.md) owns setup,
+configuration and verification. The existing button lifecycle now reads GPIO23;
+five status pixels on GPIO18 use the shared, hardware-timed SMI/DMA driver.
+Build with `-PphysicalButtonEnabled=true -PphysicalPixelsEnabled=true` after
+per-app GPIO/SMI provisioning. LED writes have a separate worker and failure
+boundary. The standalone fixtures remain under [Unit Tests](<../Unit Tests/README.md>).

@@ -5,7 +5,8 @@
 # emteria Pi 4 only. One-time/boot root setup; the Android app only reads value.
 set -eu
 state=/data/misc/aerovision-button
-pin=${1:-$(cat "$state/bcm" 2>/dev/null || echo 17)}
+previous=$(cat "$state/bcm" 2>/dev/null || true)
+pin=${1:-$(cat "$state/bcm" 2>/dev/null || echo 23)}
 case "$pin" in ''|*[!0-9]*) echo 'Invalid BCM pin' >&2; exit 1;; esac
 [ "$pin" -le 27 ] || exit 1
 [ "$(id -u)" = 0 ] || { echo 'Run with emteria sushell' >&2; exit 1; }
@@ -63,5 +64,23 @@ chmod 644 "$marker" "$state/bcm"
 chown "$app_uid:$app_uid" "$node/value"
 chmod 400 "$node/value"
 complete=true
+# Retire only our former input after the replacement is ready. Session/app must be stopped.
+if [ -n "$previous" ] && [ "$previous" != "$pin" ]; then
+    case "$previous" in *[!0-9]*) echo 'Previous BCM metadata invalid; old pin left untouched' >&2;;
+    *)
+        old_number=$((base + previous))
+        old_node=/sys/class/gpio/gpio$old_number
+        old_marker=$state/$previous.ready
+        if [ -f "$old_marker" ] && [ "$(cat "$old_marker")" = "pinctrl-bcm2711:$previous:$old_number:pull-up" ] &&
+            [ "$(cat "$old_node/direction" 2>/dev/null)" = in ] && [ "$(stat -c %u "$old_node/value" 2>/dev/null)" = "$app_uid" ]; then
+            chown 0:0 "$old_node/value"
+            chmod 600 "$old_node/value"
+            echo "$old_number" > /sys/class/gpio/unexport
+            rm "$old_marker"
+            echo "BUTTON_RETIRED bcm=$previous sysfs=$old_number"
+        fi
+    ;;
+    esac
+fi
 echo "BUTTON_READY bcm=$pin sysfs=$number uid=$app_uid input=pull-up"
 echo "$verified"

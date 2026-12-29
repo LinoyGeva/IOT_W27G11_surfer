@@ -6,18 +6,23 @@ enum class PixelColor(val rgb: Int) { OFF(0), GREEN(0x00ff00), RED(0xff0000), OR
 enum class ButtonGesture { DOWN, SHORT, LONG }
 
 data class PhysicalControlsConfig(
-    val buttonBcm: Int = 17,
+    val buttonBcm: Int = 23,
     val pixelsBcm: Int = 18,
     val order: List<Indicator> = Indicator.entries.toList(),
     val debounceMillis: Long = 50,
     val longPressMillis: Long = 1_500,
     val blinkHalfPeriodMillis: Long = 500,
+    val pixelBrightness: Int = 32,
+    val pixelCycles: Int = 20,
+    val pixelColorOrder: String = "GRB",
 ) {
     init {
         require(buttonBcm in 0..27 && pixelsBcm in 0..27 && buttonBcm != pixelsBcm)
         require(order.size == 5 && order.toSet() == Indicator.entries.toSet())
         require(debounceMillis in 10..200 && longPressMillis in 500..10_000 && longPressMillis > debounceMillis)
         require(blinkHalfPeriodMillis in 100..2_000)
+        require(pixelBrightness in 0..255 && pixelCycles in 8..40)
+        require(pixelColorOrder.length == 3 && pixelColorOrder.toSet() == setOf('R', 'G', 'B'))
     }
 }
 
